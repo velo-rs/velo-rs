@@ -77,36 +77,63 @@ jobs:
           tools/test_map.py out/test
           tools/test_emulator.py out/test/test.vpak out/emulated
 
-      - name: Package release build
+      - name: Collect the release files
         if: github.ref_type == 'tag'
         run: |
           version=${GITHUB_REF_NAME#v}
-          package="$RUNNER_TEMP/package"
-          mkdir -p dist "$package/licenses"
-          cp "$VELO_OUTPUT/velo-fw.bin" "$VELO_OUTPUT/velo-page.bin" "$VELO_OUTPUT/velo-fw-$version.elf" LICENSE README.md "$package/"
-          cp crates/velo-core/fonts/OFL*.txt crates/velo-core/icons/LICENSE-Material-Symbols.txt "$package/licenses/"
-          cd "$package"
-          zip -r "$GITHUB_WORKSPACE/dist/velo-rs-$version-$VELO_VARIANT.zip" .
+          mkdir -p dist/licenses
+          cp "$VELO_OUTPUT/velo-fw.bin" "$VELO_OUTPUT/velo-page.bin" "$VELO_OUTPUT/velo-fw-$version.elf" LICENSE README.md dist/
+          cp crates/velo-core/fonts/OFL*.txt crates/velo-core/icons/LICENSE-Material-Symbols.txt dist/licenses/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.ref_type == 'tag'
         with:
           name: firmware-${{ matrix.variant }}
-          path: dist/*.zip
+          path: dist
           if-no-files-found: error
 
+  # Signs both builds, so that people without the key can send them to their units. Only this job gets to see the key.
   publish:
     if: github.ref_type == 'tag'
     needs: [checks, firmware]
     runs-on: ubuntu-24.04
+    environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: firmware-*
-          merge-multiple: true
           path: dist
+
+      - name: Build the signing tool
+        run: cargo build --locked --release -p ota
+
+      - name: Sign
+        env:
+          OTA_KEY: ${{ secrets.OTA_KEY }}
+        run: |
+          if [ -z "$OTA_KEY" ]; then
+            echo "::error::The environment 'release' has no secret OTA_KEY. docs/DEVELOPING.md, Making a release, says how to make it. Then run this job again."
+            exit 1
+          fi
+          target/release/ota sign dist/firmware-standard
+          target/release/ota sign dist/firmware-developer
+
+      # The same files make the same ZIP file, also when this job runs again.
+      - name: Pack
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          when=$(git log -1 --format=%ct)
+          for variant in standard developer; do
+            cd "$GITHUB_WORKSPACE/dist/firmware-$variant"
+            find . -exec touch -d "@$when" {} +
+            find . -type f | LC_ALL=C sort | TZ=UTC zip -X -@ "../velo-rs-$version-$variant.zip"
+          done
 
       - name: Publish release
         env:
@@ -124,11 +151,13 @@ jobs:
               exit 0
             fi
           else
+            here="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME"
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "vélo-rs $version" --notes-file - <<'NOTES'
+              --title "vélo-rs $version" --notes-file - <<NOTES
           Choose **standard** for riding or **developer** for the demo and diagnostics.
-          Both builds include the firmware, matching web page and a debug ELF.
-          See the README for USB installation.
+
+          - **A unit with the stock firmware:** [install it by cable]($here/README.md#install).
+          - **A unit with a release:** [send it over Wi-Fi]($here/docs/MANUAL.md#updating-vélo-rs), first the firmware, then the web page. Both are signed for that.
           NOTES
           fi
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$standard" "$developer" SHA256SUMS

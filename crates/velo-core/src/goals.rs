@@ -1,7 +1,7 @@
 //! "Where to?": looking for a place and choosing a way there. The searching itself is done elsewhere
 //! (`search`, `roads`) by the thread that has the time for it; here is what the rider sees of it.
 use crate::geo::Pt;
-use crate::guide::{Aim, Finder, Way};
+use crate::guide::{Aim, Way};
 use crate::icons::Icon;
 use crate::keyboard::Keyboard;
 use crate::nav::Navigator;
@@ -220,9 +220,10 @@ impl<'a> App<'a> {
             nav.update(p, None, 0.0);
         }
         self.stop_preview();
-        let (last_id, left_at) = (self.finder.last_id, self.finder.left_at);
-        self.finder = Finder::default();
-        (self.finder.last_id, self.finder.left_at) = (last_id, left_at);
+        self.drop_round();
+        let left_at = self.finder.left_at;
+        self.finder.forget();
+        self.finder.left_at = left_at;
         self.finder.way = Some(Way { nav, aim: Aim::Place(at, name.clone()), joins: 0.0, began: 0.0 });
         (self.beeped, self.hint) = (None, None);
         if let Some(f) = self.fake.as_mut() {

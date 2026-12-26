@@ -1171,6 +1171,17 @@ mod tests {
         &r[i + 4..]
     }
 
+    #[test]
+    fn no_tab_has_the_name_of_something_on_the_page() {
+        // The address ends in the name of the open tab, and a browser scrolls to what is called so.
+        let page = include_str!("page.html");
+        let tabs: Vec<&str> = page.split("data-t=\"").skip(1).map(|t| t.split('"').next().unwrap()).collect();
+        assert!(tabs.len() > 5 && tabs.contains(&"screen"));
+        for t in tabs {
+            assert!(!page.contains(&format!(" id=\"{t}\"")), "{t}");
+        }
+    }
+
     fn signing_key() -> ed25519_compact::KeyPair {
         ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([1; 32]))
     }
@@ -1484,12 +1495,17 @@ mod tests {
         let mut mine = Setup::default();
         mine.profiles[0].name = "Été".into();
         mine.keys = setup::key_set(2);
-        let file = mine.to_file();
-        hub.setup(file.clone());
-        assert_eq!(body(&ask(&at, "GET /123456/setup")), file);
+        let mut unit = velo_core::ui::App::new(vec![], None);
+        unit.take_setup(mine.clone());
+        hub.setup(unit.setup_file());
+        let file = body(&ask(&at, "GET /123456/setup")).to_vec();
+        assert_eq!(file, mine.to_file());
+        unit.set_setup(Setup::default());
         assert!(post(&file).contains("200"));
         assert_eq!(hub.next_input(), Some(Input::Visitor("127.0.0.1".into())));
-        assert_eq!(hub.next_input(), Some(Input::Setup(Box::new(mine))));
+        let Some(Input::Setup(s)) = hub.next_input() else { panic!("no setup from the browser") };
+        unit.take_setup(*s);
+        assert_eq!(unit.config().setup, mine);
         assert!(post(&file[..60]).contains("422") && post(b"").contains("422") && post(&[7; 20_000]).contains("422"));
         assert_eq!(hub.next_input(), None);
         // The lists have as many entries as there are, and the brackets match.

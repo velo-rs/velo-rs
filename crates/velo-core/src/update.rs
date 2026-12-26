@@ -1,7 +1,8 @@
 //! Checks a firmware image that arrived over the network, before anything is written.
 //!
-//! The image has to carry an Ed25519 signature made with the key that stays on the owner's computer. The
-//! code in the address of the web page travels unencrypted; the signature is what keeps strangers out.
+//! The image has to carry an Ed25519 signature made with the key that belongs to the firmware on the unit: its owner has it,
+//! or GitHub for the releases. The code in the address of the web page travels unencrypted; the signature is what keeps
+//! strangers out, and with a release, which anybody can offer, the questions on the screen.
 use alloc::string::String;
 use alloc::vec::Vec;
 use ed25519_compact::{PublicKey, Signature, VerifyingState};

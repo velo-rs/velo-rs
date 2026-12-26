@@ -11,6 +11,8 @@ esac
 IMAGE=velo-rs-build:idf5.5.6
 docker image inspect $IMAGE >/dev/null 2>&1 || docker build -t $IMAGE docker
 mkdir -p "$DEST"
+# If a release was unpacked here, its signatures do not belong to what comes now.
+rm -f "$DEST/velo-fw.sig" "$DEST/velo-page.sig"
 export TARGET DEST FEATURE
 docker run --rm -v "$PWD":/work -v velo-rs-registry:/opt/rust/cargo/registry -w /work/firmware -e TARGET -e DEST -e FEATURE $IMAGE sh -c '
   . /opt/rust/export-esp.sh

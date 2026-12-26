@@ -1,7 +1,7 @@
 //! Shares out the large memory. The system underneath shares out the processors, by priority, but whoever asks for memory
 //! first gets it, and whoever comes last gets nothing. So everyone who needs a lot says here how much it may become and
 //! how much it has already; what the others were promised is not free for anybody else.
-use alloc::{collections::BinaryHeap, format, string::String, vec::Vec};
+use alloc::{collections::{BinaryHeap, VecDeque}, format, string::String, vec::Vec};
 use core::mem::size_of;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -90,6 +90,14 @@ pub fn may_refuse(bytes: usize) -> bool {
 
 /// Makes room for exactly `n` more, or says that there is none.
 pub fn exactly<T>(v: &mut Vec<T>, n: usize) -> Result<(), NoRoom> {
+    if v.capacity() - v.len() >= n {
+        return Ok(());
+    }
+    let _t = trying(v.len().saturating_add(n).saturating_mul(size_of::<T>()));
+    v.try_reserve_exact(n).map_err(|_| NoRoom)
+}
+/// Room for a batch of rows waiting for earlier ones to arrive.
+pub(crate) fn queue<T>(v: &mut VecDeque<T>, n: usize) -> Result<(), NoRoom> {
     if v.capacity() - v.len() >= n {
         return Ok(());
     }

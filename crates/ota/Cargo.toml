@@ -11,3 +11,6 @@ workspace = true
 [dependencies]
 velo-core = { path = "../velo-core", default-features = false }
 ed25519-compact = "2"
+
+[dev-dependencies]
+debug-page = { path = "../debug-page" }

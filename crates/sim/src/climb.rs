@@ -3,6 +3,10 @@
 use crate::*;
 use library::{desk::Desk, Library};
 use velo_core::sensors::{Pretend, Sensor, SensorEvent};
+use velo_core::sound::Sound;
+
+/// It says so at most this far before the end.
+const EARLY_M: f32 = 90.0;
 
 /// The same every time: a wave in place of chance.
 fn wave(t: f32, every: f32) -> f32 {
@@ -14,18 +18,20 @@ pub struct Rider {
     pub kg: f32,
 }
 
-/// What the storage chip is asked for, until there is nothing more. Returns how often it beeped.
-fn perform(app: &mut App, desk: &mut Desk, now: u32) -> u32 {
-    let mut beeps = 0;
+/// What the storage chip is asked for, until there is nothing more. Returns how often it beeped, and whether it said that
+/// this is the end.
+fn perform(app: &mut App, desk: &mut Desk, now: u32) -> (u32, bool) {
+    let (mut beeps, mut there) = (0, false);
     while let Some(q) = app.next_request() {
         beeps += u32::from(matches!(q, Request::Play(_)));
+        there |= q == Request::Play(Sound::Arrived);
         if Desk::takes(&q) {
             let mut out = vec![];
             desk.answer(q, &mut |_| Err("no network".into()), |e| out.push(e));
             out.into_iter().for_each(|e| app.on_net(e, now));
         }
     }
-    beeps
+    (beeps, there)
 }
 
 pub fn run(maps: Vec<Map<'static>>, r: Route, dir: &str, rider: Rider) -> Result<(), String> {
@@ -45,7 +51,7 @@ pub fn run(maps: Vec<Map<'static>>, r: Route, dir: &str, rider: Rider) -> Result
     let mut px = vec![0u16; SCREEN_W * SCREEN_H];
     let (mut m, mut v, mut t, mut pulse, mut crank) = (0.0f32, 3.0f32, 0u32, 92.0f32, 0.0f32);
     let (mut place, mut on, mut off_route, mut beeps, mut n, mut top) = (String::new(), None, 0, 0, 0, 0.0f32);
-    let mut said: Vec<(f32, u32, f32)> = vec![];
+    let (mut said, mut ends): (Vec<(f32, u32, f32)>, Vec<f32>) = Default::default();
     let mut braked = 0;
     let begin = 7 * 3600 + 1800u32;
     while m < r.length() - 1.0 && t < 40_000 {
@@ -83,12 +89,18 @@ pub fn run(maps: Vec<Map<'static>>, r: Route, dir: &str, rider: Rider) -> Result
             app.on_weather(101_325.0 * (1.0 - real / 44_330.0).powf(5.255_88), 21.0 - (h - 700.0) * 0.0065);
             app.tick(now + i * 200);
         }
-        beeps += perform(&mut app, &mut desk, now);
-        let (on_route, left) = app.outlook();
+        let (heard, there) = perform(&mut app, &mut desk, now);
+        beeps += heard;
+        if there {
+            println!("{:6.2} km: arrived, {:.0} m before the end", m / 1000.0, r.length() - m);
+            ends.push(r.length() - m);
+        }
+        // The navigation is over then, and the last metres are ridden without it.
+        let (left, on_route) = (app.outlook().1, app.outlook().0 || !ends.is_empty());
         off_route += u32::from(!on_route && t > 20);
         let bend = app.bend_card().is_some();
         let state = format!("{}{}", app.where_now(), if bend { ", slow down" } else { "" });
-        if place != state || on != Some(on_route) {
+        if place != state || on != Some(on_route) || there {
             println!("{:6.2} km {}:{:02} {:5.0} m  {state}{}", m / 1000.0, t / 3600, t / 60 % 60, h, if on_route { "" } else { "  (off the route)" });
             (place, on) = (state, Some(on_route));
             if bend || !place.contains("slow") {
@@ -116,6 +128,9 @@ pub fn run(maps: Vec<Map<'static>>, r: Route, dir: &str, rider: Rider) -> Result
     }
     app.act(velo_core::setup::Action::Finish, t * 1000);
     perform(&mut app, &mut desk, t * 1000);
+    if !matches!(ends[..], [left] if left < EARLY_M) || app.outlook().1.is_some() {
+        bad.push("the arrival");
+    }
     let rides = library.rides();
     if rides.len() != 1 || off_route > 5 {
         bad.push("the ride");

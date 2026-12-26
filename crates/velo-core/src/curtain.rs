@@ -107,6 +107,7 @@ impl App<'_> {
         self.leaving = Some(Leaving { since: now, held: None, sure: true });
         self.dirty = true;
         self.save_ride();
+        self.drop_rest();
         self.save_settings();
         self.end_power(now);
         self.send(crate::net::Request::SwitchOff);

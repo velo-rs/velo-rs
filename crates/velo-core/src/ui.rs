@@ -71,7 +71,7 @@ pub struct Gauges {
 }
 
 /// Which card: its kind, the turn it is about, and whether it belongs to a way that was looked for.
-pub(crate) type Key = (u8, usize, bool);
+pub(crate) type Key = (crate::guide::Hint, usize, bool);
 
 /// What the fingers are doing, decided by where they came down.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -143,7 +143,6 @@ impl Ask {
 pub(crate) struct Own {
     nav: Option<Navigator>,
     pub(crate) route: String,
-    finder: Finder,
     pub(crate) ride: Ride,
 }
 
@@ -315,7 +314,6 @@ pub struct App<'a> {
     /// The last hint given: on a way that was looked for or not, which turn, and which of its two hints.
     pub(crate) beeped: Option<(bool, usize, u8)>,
     pub(crate) was_off: bool,
-    pub(crate) was_there: bool,
     /// When it last beeped for leaving the route.
     pub(crate) lost_said: Option<u32>,
     pub(crate) message: Option<(String, u32)>,
@@ -439,7 +437,6 @@ impl<'a> App<'a> {
             paced: None,
             beeped: None,
             was_off: false,
-            was_there: false,
             lost_said: None,
             message: None,
             dirty: true,
@@ -634,7 +631,7 @@ impl<'a> App<'a> {
         if let Some(o) = self.own.as_mut() {
             let (new, demo) = (o.route != name, name.trim_start_matches('<') == DEMO_MAP);
             let again = demo.then(|| nav.route.clone());
-            (o.nav, o.route, o.finder) = (Some(nav), name, Finder::default());
+            (o.nav, o.route) = (Some(nav), name);
             if let Some(r) = again {
                 // The one route that may be shown now as well, also backwards.
                 self.start_demo(r);
@@ -644,7 +641,7 @@ impl<'a> App<'a> {
             }
         } else {
             self.stop_preview();
-            self.finder = Finder::default();
+            self.finder.forget();
             self.follow_rider();
             if self.route_name != name {
                 self.say(&nav.route.name, now);
@@ -670,8 +667,10 @@ impl<'a> App<'a> {
     pub(crate) fn drop_route(&mut self) {
         self.stop_preview();
         self.nav = None;
-        self.finder = Finder::default();
+        self.finder.forget();
         self.route_name.clear();
+        // Nor is the place gone on to that was the goal before a restart.
+        self.goals.waiting = false;
         self.save_settings();
         self.dirty = true;
     }
@@ -705,19 +704,19 @@ impl<'a> App<'a> {
         if pts.len() > 1 {
             pts.reverse();
             self.nav = Some(Navigator::new(Route::new("Back the same way".into(), pts, Vec::new(), Vec::new())));
-            self.finder = Finder::default();
+            self.finder.forget();
             self.route_name.clear();
         }
     }
 
     fn show_demo(&mut self, on: bool) {
-        self.finder = Finder::default();
+        self.finder.forget();
         if on {
-            let own = Own { nav: self.nav.take(), route: core::mem::take(&mut self.route_name), finder: Finder::default(), ride: core::mem::take(&mut self.ride) };
+            let own = Own { nav: self.nav.take(), route: core::mem::take(&mut self.route_name), ride: core::mem::take(&mut self.ride) };
             self.own = Some(own);
             self.send(Request::Demo);
         } else if let Some(o) = self.own.take() {
-            (self.nav, self.route_name, self.finder, self.ride) = (o.nav, o.route, o.finder, o.ride);
+            (self.nav, self.route_name, self.ride) = (o.nav, o.route, o.ride);
         }
         self.show_map();
     }
@@ -999,7 +998,7 @@ impl<'a> App<'a> {
         self.fix = Fix::default();
         self.fix_at = None;
         self.follow_rider();
-        (self.was_off, self.was_there, self.lost_said) = (false, false, None);
+        (self.was_off, self.lost_said) = (false, None);
         self.pace = Default::default();
         self.zoom = AutoZoom::default();
         self.square = None;
@@ -1041,7 +1040,7 @@ impl<'a> App<'a> {
     }
     pub(crate) fn restart_route(&mut self) {
         self.nav = self.nav.take().map(|n| Navigator::new(n.route));
-        self.finder = Finder::default();
+        self.finder.forget();
         self.beeped = None;
         (self.bend, self.bend_said) = (None, None);
         self.climbing = None;
@@ -1561,6 +1560,7 @@ impl<'a> App<'a> {
         self.step_downloads(now);
         self.step_goals(now);
         self.step_fake(now);
+        self.watch_end(self.round_over(), now);
         self.step_by_itself(now);
         self.step_sensors(now);
         self.step_power(now);
@@ -2223,7 +2223,7 @@ pub(crate) mod tests {
     fn all_pages() -> Vec<Page> {
         let s = DEMO_MAP.to_string();
         use alloc::string::ToString;
-        vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
+        vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::RideMap("2026-07-14 09.31".into()), Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
     }
 
     #[test]
@@ -2732,7 +2732,6 @@ pub(crate) mod tests {
         a.storage = Some(stored());
         a.regions = some_regions();
         let mut pages = all_pages();
-        pages.extend([Page::Zones, Page::RouteMaps]);
         pages.extend(Opt::ALL.iter().map(|o| Page::Choice(*o)));
         pages.extend((0..5).map(Page::PickAction));
         let mut reached = 0;

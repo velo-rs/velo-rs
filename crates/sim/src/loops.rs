@@ -56,8 +56,8 @@ struct Told {
     wrong: u32,
     /// Metres to go after a quarter of the ride.
     left: f32,
-    /// Seconds in which the metres to go jumped by more than 300.
-    jumps: u32,
+    /// Metres ridden when the metres to go jumped by more than 300.
+    jumps: Vec<f32>,
     turns: Vec<Pt>,
 }
 
@@ -65,7 +65,7 @@ struct Told {
 fn ride(r: &Route, path: &Route, from: f32, far: f32, d: &mut Dice) -> Told {
     let l = path.length();
     let mut n = Navigator::new(r.clone());
-    let mut t = Told { arrived: None, off: 0, wrong: 0, left: 0.0, jumps: 0, turns: vec![] };
+    let mut t = Told { arrived: None, off: 0, wrong: 0, left: 0.0, jumps: vec![], turns: vec![] };
     let (mut e, mut u, mut m, mut last) = (0.0f32, 0.0f32, 0.0f32, None::<f32>);
     let (mut second, mut quarter) = (0u32, false);
     let k = r.pts[0].metres_per_unit();
@@ -93,8 +93,8 @@ fn ride(r: &Route, path: &Route, from: f32, far: f32, d: &mut Dice) -> Told {
         }
         t.off += u32::from(m > 100.0 && matches!(s.state, State::Off | State::Joining));
         t.wrong += u32::from(s.backwards);
-        if m > 300.0 && last.is_some_and(|x| (x - s.remaining).abs() > 300.0) {
-            t.jumps += 1;
+        if last.is_some_and(|x| (x - s.remaining).abs() > 300.0) {
+            t.jumps.push(m);
         }
         last = Some(s.remaining);
         if m > far / 4.0 && !quarter {
@@ -111,7 +111,7 @@ fn ride(r: &Route, path: &Route, from: f32, far: f32, d: &mut Dice) -> Told {
     t
 }
 
-/// The only one that cannot be told apart from the others by where one is.
+/// Here a rider may mean two things: to the end of the loop, or all of it from here. The unit has to choose one and stay with it.
 const UNCLEAR: &str = "halfway, but beside its start";
 
 pub fn run(maps: Atlas, seed: u64, n: u32) -> Result<(), String> {
@@ -157,18 +157,25 @@ pub fn run(maps: Atlas, seed: u64, n: u32) -> Result<(), String> {
             let t = ride(&r, &path, from, far, &mut d);
             let e = said.entry(name).or_default();
             e.0 += 1;
-            if std::env::var("SHOW").is_ok() && (t.arrived.is_none_or(|a| a < l - 220.0) || t.off > 3 || t.wrong > 3) {
-                eprintln!("{name}: {:.0} m from the drawn start, {l:.0} m, loop {o:?}, arrived {:?}, off {}, wrong {}, to go {:.0}", metres(at(&path, from).0, r.pts[0]), t.arrived, t.off, t.wrong, t.left);
+            // What of the ride is behind the rider at the end of the first round.
+            let end = if name == UNCLEAR && t.arrived.is_some_and(|a| a < l - SLACK) { l - from } else { l };
+            // Where one round ends and the next begins there is one, a little before that place or after it. And one once it is
+            // clear where on the loop this is: two parts of it may go the same way for a while.
+            let settled = if name == UNCLEAR { 2.0 * SLACK } else { SLACK };
+            let jumps = t.jumps.iter().filter(|m| **m > settled && (SLACK..l - SLACK).contains(&(**m - end).rem_euclid(l))).count();
+            if std::env::var("SHOW").is_ok() && (t.arrived.is_none_or(|a| a < end - SLACK) || t.off > 3 || t.wrong > 3 || jumps > 0) {
+                eprintln!("{name}: {:.0} m from the drawn start, {l:.0} m, loop {o:?}, arrived {:?}, off {}, wrong {}, to go {:.0}, jumps at {:.0?}", metres(at(&path, from).0, r.pts[0]), t.arrived, t.off, t.wrong, t.left, t.jumps);
                 // The same once more, with all that happens near the start.
                 TRACE.store(true, std::sync::atomic::Ordering::Relaxed);
                 ride(&r, &path, from, far, &mut Dice(before));
                 TRACE.store(false, std::sync::atomic::Ordering::Relaxed);
             }
-            e.1[0] += u32::from(t.arrived.is_some_and(|a| a < l - SLACK));
-            e.1[1] += u32::from(t.arrived.is_none());
-            e.1[2] += u32::from(far == l && (t.left - 0.75 * l).abs() > SLACK + 40.0) + u32::from(far > l && (t.left - 0.5 * l).abs() > SLACK + 40.0);
+            e.1[0] += u32::from(t.arrived.is_some_and(|a| a < end - SLACK));
+            e.1[1] += u32::from(t.arrived.is_none_or(|a| a > end + SLACK));
+            // Close to the end of a round it may have begun with the next.
+            e.1[2] += u32::from(end - far / 4.0 > SLACK && (t.left - (end - far / 4.0)).abs() > SLACK + 40.0);
             e.1[3] += u32::from(t.off > 3 || t.wrong > 3);
-            e.1[4] += u32::from(t.jumps > 1);
+            e.1[4] += u32::from(jumps > 0);
             // Each turn on the way round has to be told, as often as one goes round.
             let want = path.cues.iter().filter(|c| c.turn != velo_core::route::Turn::Arrive).count() as u32 * (far / l) as u32;
             let got = t.turns.iter().filter(|p| path.cues.iter().any(|c| c.turn != velo_core::route::Turn::Arrive && metres(path.pts[c.point as usize], **p) < 3.0)).count() as u32;
@@ -181,7 +188,7 @@ pub fn run(maps: Atlas, seed: u64, n: u32) -> Result<(), String> {
     for (k, (c, b, want, got)) in said {
         println!("{k:28} {:>6}/{c:<2} {:>6}/{c:<2} {:>6}/{c:<2} {:>6}/{c:<2} {:>6}/{c:<2}   {got} of {want}", b[0], b[1], b[2], b[3], b[4]);
         turns = (turns.0 + got, turns.1 + want);
-        if k != UNCLEAR && b.iter().any(|b| *b > 0) {
+        if b.iter().any(|b| *b > 0) {
             bad.push(k);
         }
     }

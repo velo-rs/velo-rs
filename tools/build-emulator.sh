@@ -19,6 +19,8 @@ if [ "$WHAT" = bluetooth ]; then
   BT=/opt/esp/idf/components/bt
   export BINDGEN_EXTRA_CLANG_ARGS="-I$BT/include/esp32c3/include -I$BT/host/nimble/esp-hci/include"
 fi
+EMULATOR=velo-rs-emulator:9.2.2-20261109
+docker image inspect $EMULATOR >/dev/null 2>&1 || docker build -t $EMULATOR docker/emulator
 docker run --rm -v "$PWD":/work -v velo-rs-registry:/opt/rust/cargo/registry -w /work/firmware -e BINDGEN_EXTRA_CLANG_ARGS \
   -e ESP_IDF_SDKCONFIG_DEFAULTS="/work/firmware/sdkconfig.defaults;/work/firmware/sdkconfig.emulator$MORE" velo-rs-build:idf5.5.6 sh -c "
   . /opt/rust/export-esp.sh

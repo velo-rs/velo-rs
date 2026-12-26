@@ -15,7 +15,7 @@ nav button[aria-selected=true] { background: var(--blue); color: var(--on); font
 #state { margin-left: auto; color: var(--dim); font-size: 13px; white-space: nowrap; }
 main { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 28px; padding: 20px 16px 90px; max-width: 1160px; margin: auto; align-items: start; }
 #live { position: sticky; top: 74px; }
-#screen { width: 100%; border-radius: 12px; touch-action: none; display: block; cursor: crosshair; }
+#picture { width: 100%; border-radius: 12px; touch-action: none; display: block; cursor: crosshair; }
 .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
 .line > .push { margin-left: auto; }
 button, .button { padding: 9px 14px; font: inherit; color: inherit; background: var(--soft); border: 0; border-radius: 9px; cursor: pointer; }
@@ -97,7 +97,7 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
 </header>
 <main>
   <div id="live">
-    <canvas id="screen" width="240" height="320"></canvas>
+    <canvas id="picture" width="240" height="320"></canvas>
     <div class="line"><button data-k="left">Left</button><button data-k="power">Power</button><button data-k="right">Right</button></div>
     <p class="dim">Tap or click the screen. On the map, drag to pan and pinch or use the mouse wheel to zoom.</p>
     <label class="line" id="demo-control" hidden style="flex-wrap: nowrap; align-items: start"><input type="checkbox" id="demo" disabled style="flex: none; margin-top: 4px"> <span>Demo: a made-up ride up to Alpe d'Huez instead of the GPS</span></label>
@@ -125,14 +125,14 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
       <h2>Routes</h2>
       <form class="line" id="whereto"><input type="search" id="place" maxlength="48" placeholder="Where to? A town, a street, a pass…" size="34"><button class="main">Find on the unit</button></form>
       <label class="drop"><b>Add a route</b><br><span class="dim">Drop GPX or FIT files here, or click to choose them</span><input type="file" class="file" accept=".gpx,.fit" multiple></label>
-      <div id="routes"></div>
+      <div id="myroutes"></div>
     </section>
     <section id="t-rides" hidden>
       <h2>Rides</h2>
       <p class="dim">Start, pause and finish a ride on the unit: pull down from the top of its screen.</p>
       <div class="line" id="stockrides" hidden><button class="main" id="copyrides"></button><span class="dim">They stay where the stock firmware keeps them, too.</span></div>
       <label class="drop"><b>Add a ride</b><br><span class="dim">Drop FIT files of any bike computer here, or click to choose them</span><input type="file" class="file" id="addride" accept=".fit" multiple></label>
-      <div id="rides"></div>
+      <div id="myrides"></div>
     </section>
     <section id="t-pages" hidden>
       <h2>Pages</h2>
@@ -169,17 +169,21 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
 const $ = id => document.getElementById(id), base = location.pathname;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-let quiet = 0;
-const say = (t, keep) => { $('said').textContent = t; clearTimeout(quiet); if (!keep) quiet = setTimeout(() => $('said').textContent = '', 3500 + t.length * 40); };
+// While the unit is out of reach, that stays at the bottom: nothing that is pressed arrives, and a narrow page has no room for it above.
+const lost = 'No answer from the unit';
+let quiet = 0, missed = 0;
+const say = (t, keep) => { $('said').textContent = t; clearTimeout(quiet); if (!keep) quiet = setTimeout(() => $('said').textContent = missed > 1 ? lost : '', 3500 + t.length * 40); };
 const button = (label, f, may = true, title) => { const b = el('button', label); b.onclick = f; b.disabled = !may; if (title) b.title = title; return b; };
 
 // ---- tabs ----
+// The address names the open one. No element may have such an id, or the browser scrolls to it and hides what is above.
 const tabs = [...document.querySelectorAll('[data-t]')];
 const compact = matchMedia('(max-width: 820px)');
 const visibleTabs = () => tabs.filter(b => !b.hidden && (b.dataset.t !== 'screen' || compact.matches));
 let activeTab;
 function show(t, deferHash = false) {
   if (!visibleTabs().some(b => b.dataset.t === t)) t = 'maps';
+  if (activeTab && t !== activeTab) scrollTo(0, 0);
   activeTab = t;
   document.body.classList.toggle('live', t === 'screen');
   for (const b of tabs) {
@@ -231,7 +235,7 @@ const firstTab = location.hash.slice(1) || (compact.matches ? 'screen' : 'maps')
 show(firstTab, firstTab === 'developer');
 
 // ---- the live screen ----
-const cv = $('screen'), cx = cv.getContext('2d'), img = cx.createImageData(240, 320);
+const cv = $('picture'), cx = cv.getContext('2d'), img = cx.createImageData(240, 320);
 // The unit talks to one visitor at a time, so everything else waits while a file is on its way.
 let paused = false;
 async function screen() {
@@ -252,9 +256,15 @@ async function screen() {
       cx.putImageData(img, 0, 0);
       const now = performance.now();
       $('state').textContent = `${(1000 / (now - last)).toFixed(0)} pictures a second`;
-      last = now;
+      last = now; missed = 0;
+      if ($('said').textContent === lost) say('');
       await sleep(document.hidden ? 1000 : 30);
-    } catch { $('state').textContent = 'No answer from the unit'; await sleep(1500); }
+    } catch {
+      $('state').textContent = lost;
+      // Once is no more than a hiccup.
+      if (++missed === 2) say(lost, true);
+      await sleep(1500);
+    }
   }
 }
 async function text() {
@@ -296,7 +306,7 @@ cv.addEventListener('wheel', async e => {
   for (const d of [a, b]) await send(`${x - d},${y};${x + d},${y}`);
   await send('');
 }, { passive: false });
-$('demo').onchange = async e => { try { await fetch(base + 'input?demo=' + +e.target.checked, { method: 'POST' }); } catch { say('No answer from the unit'); } };
+$('demo').onchange = async e => { try { await fetch(base + 'input?demo=' + +e.target.checked, { method: 'POST' }); } catch { say(lost); } };
 for (const k of document.querySelectorAll('[data-k]')) {
   const press = q => fetch(base + 'input?' + q, { method: 'POST' });
   // Held for a moment, Left and Right do something else, as on the unit.
@@ -409,13 +419,13 @@ async function readStorage() {
   const ours = s.maps.reduce((a, m) => a + m.bytes, 0), used = s.total - s.free;
   $('bar').replaceChildren(...[[used - ours, '#9aa5b5'], [ours, '#4db2f0']].map(([b, c]) => { const i = el('i'); i.style.cssText = `width:${100 * b / s.total}%;background:${c}`; return i; }));
   $('room').textContent = `${size(s.free)} of ${size(s.total)} free. The maps here take ${size(ours)}.`;
-  fill('routes', s.routes.map(r => card(r.name, r.km + ' km' + (r.climb == null ? '' : `, ${r.climb} m up`),
+  fill('myroutes', s.routes.map(r => card(r.name, r.km + ' km' + (r.climb == null ? '' : `, ${r.climb} m up`),
     button('Ride it', () => post('ride', r.name)), button('Backwards', () => post('ride', '<' + r.name)), button('Save', () => save('route', r.name, '.gpx')), button('Rename', () => rename(r.name)),
     remove('delete-route', r.name, `Delete the route "${r.name}" from the unit?`))), 'No routes yet.');
   const long = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')} h`;
   $('stockrides').hidden = !s.stockRides;
   $('copyrides').textContent = s.stockRides === 1 ? 'Copy 1 ride of the stock firmware' : `Copy ${s.stockRides} rides of the stock firmware`;
-  fill('rides', s.rides.map(r => card(r.name, `${r.km} km in ${long(r.seconds)}, ${r.climb} m up`,
+  fill('myrides', s.rides.map(r => card(r.name, `${r.km} km in ${long(r.seconds)}, ${r.climb} m up`,
     button('Look at it', e => story(e.target.closest('.card'), r.name)), button('Save .fit', () => save('activity', r.name, '.fit')), button('Make it a route', () => post('again', r.name)),
     remove('delete-ride', r.name, `Delete the ride "${r.name}" from the unit? Save it first if you want to keep it.`))), 'No rides yet.');
   $('mapcount').textContent = `All map files (${s.maps.length})`;
@@ -721,6 +731,8 @@ setInterval(progress, 2000);
 // sent back whole after every change ----
 let words = null, setup = null, held = '', page = 0, cell = -1, drag = null;
 let pendingSetup = null, savingSetup = false, setupRevision = 0, refreshSetup = 0;
+// After a change the unit may have something else than what is shown here, until its setup has been read again.
+let unsure = false;
 const crc32 = b => { let c = ~0; for (const x of b) { c ^= x; for (let i = 0; i < 8; i++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; };
 const four = n => [n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24];
 function unpack(b) {
@@ -766,16 +778,16 @@ async function sendSetup(b, note) {
     try {
       const r = await fetch(base + 'setup', { method: 'POST', body: change.b });
       if (!r.ok) say(await r.text()); else if (change.note) say(change.note);
-    } catch { say('No answer from the unit.'); }
+    } catch { say(lost + '. The change did not arrive.'); }
   }
-  savingSetup = false;
+  savingSetup = false; unsure = true;
   // Give the unit's screen loop time to publish the applied setup.
-  refreshSetup = setTimeout(() => { refreshSetup = 0; readSetup(true); }, 1500);
+  refreshSetup = setTimeout(() => { refreshSetup = 0; readSetup(); }, 1500);
 }
 const changed = () => { arrange(); sendSetup(pack(setup)); };
-async function readSetup(force) {
+async function readSetup() {
   const at = document.activeElement;
-  if (paused || savingSetup || refreshSetup || drag || (!force && at.matches('select, input') && at.closest('#t-pages, #t-settings'))) return;
+  if (paused || savingSetup || refreshSetup || drag || (!unsure && at.matches('select, input') && at.closest('#t-pages, #t-settings'))) return;
   const revision = setupRevision;
   try {
     if (!words) {
@@ -784,9 +796,9 @@ async function readSetup(force) {
     }
     const b = new Uint8Array(await (await fetch(base + 'setup')).arrayBuffer());
     const received = b.join();
-    if (revision !== setupRevision || drag || !b.length || (!force && received === held)) return;
+    if (revision !== setupRevision || drag || !b.length || (!unsure && received === held)) return;
     const parsed = unpack(b);
-    if (parsed) { held = received; setup = parsed; arrange(); }
+    if (parsed) { held = received; setup = parsed; unsure = false; arrange(); }
   } catch {}
 }
 setInterval(readSetup, 4000);

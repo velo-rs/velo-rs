@@ -212,6 +212,8 @@ If you are in the wrong row, press the power button to leave it.
    - **Cancel** goes back. The ride stays paused.
    - **Discard ride** asks once more and then deletes the ride.
 
+Navigation ends with the ride ([Stopping navigation](#stopping-navigation)).
+
 **NOTE:** The unit writes the ride to its storage every five seconds. If it turns off on the way, the ride goes on when you turn it on again, until you finish it.
 
 **TIP:** If you forget to start, the unit asks you once, after about a minute of riding: **Record this ride?** Press the right button for yes. To record without asking, set **Settings > Preferences > Ride start** to **Automatic**. The ride then begins when you move, and a new one begins after a break of more than six hours.
@@ -359,6 +361,8 @@ The bar under each way shows what you ride on: cycleways (dark green), quiet str
    - **Rename** or **Delete**
 4. Ride off. If you are not on the route yet, the unit leads you to it.
 
+At the end of the route, navigation ends by itself ([Stopping navigation](#stopping-navigation)).
+
 While you follow the route, select its name on the home screen to see **Turns**, the length, the climbing and more.
 
 **TIP:** Get the maps for a route before the ride: select the route's name on the home screen and then **Route maps**. If it says **all here**, you have everything.
@@ -397,6 +401,8 @@ When you leave the route, a red prompt shows the distance and the direction back
 
 If you ride on, the unit looks for a new way after eight seconds: back to your route, or to your place.
 
+Maps and satellite positions can be some metres off, so the line on the map may run beside the road. As long as you ride along it, up to about 50 metres away, the unit takes it for your road. A wrong road that runs so close beside the right one is noticed only when it leads away from it.
+
 If you leave a route on purpose, you can turn this off:
 
 1. Select **Settings > Ride settings > Off course**.
@@ -419,7 +425,7 @@ A loop is a route that ends where it begins. It needs no special setting.
 - The unit leads you to the start of the loop. To begin somewhere else, select the route's name on the home screen and then **Join nearest point**, or just ride along the loop for 400 metres.
 - A loop that you begin somewhere else also ends there. To end it at its own start, select the route's name and then **End it at its own start**.
 - If you ride it the other way round, the unit asks once: **Reverse?** Press the right button for yes.
-- The unit counts the rounds.
+- At its end, the unit shows **Arrived**. The loop stays for another round, and the unit counts the rounds. To end it, ride away or rest there for three minutes.
 
 ### Riding back
 
@@ -438,6 +444,15 @@ While you stand still, you can watch the ride on the screen at four times its sp
 3. To end it, select **Stop preview**, or ride off.
 
 ### Stopping navigation
+
+Navigation ends by itself:
+
+- **When you are there.** The unit shows **Arrived** with the name of the place or route, and a tone sounds. The ride is still recorded. If you left a route for the place, the route goes on.
+- **When you finish the ride**, whether you save or discard it. Only a ride of less than 50 metres does not count.
+
+The end on the map is seldom exactly where you want to go. About 40 metres before it is near enough. If you stop within about 80 metres, for example at a car park, the unit waits for a minute, and then you have arrived too.
+
+To stop navigation earlier:
 
 1. On the home screen, select the name of the route or place.
 2. Select **Stop navigation**.
@@ -872,7 +887,7 @@ Select **Settings > Preferences**. These settings are the same for all profiles.
 
 ### Saving your setup
 
-Your profiles, pages, buttons and preferences fit into one file. Save it before you start over, or to bring your setup to another unit.
+The setup file holds your profiles, pages, buttons, colours, units, clock format, ride start and auto power-off. Save it before you start over, or to bring your setup to another unit. Each unit keeps its own sound, auto-brightness and time zone settings.
 
 1. Open the web page of the unit, and select **Settings**.
 2. Select **Save my setup**. The browser saves the file `velo-setup.vset`.
@@ -883,7 +898,7 @@ Your profiles, pages, buttons and preferences fit into one file. Save it before 
 1. Select **Settings > About > Start over**.
 2. Select **Start over** to confirm.
 
-This resets profiles, pages, buttons and preferences. Maps, routes, rides and the Wi-Fi password stay.
+This resets profiles, pages, buttons and preferences. Sound and auto-brightness come back on, and the time zone returns to **Where I am**. Maps, routes, rides and the Wi-Fi password stay.
 
 ## Device information
 
@@ -911,25 +926,33 @@ You can use the unit while it charges. If it is off, the charge appears for ten 
 
 ### Updating vélo-rs
 
-The unit accepts firmware and its web page over Wi-Fi only if they are signed with the key that belongs to the firmware on it.
+A new version comes over Wi-Fi, from a computer in the same network. The unit accepts only files that are signed with the key that belongs to the firmware on it: a release accepts releases, and your own build accepts what you signed. To change from one to the other, install it by cable, as described in the [README](../README.md#install).
 
-- **If you built vélo-rs yourself,** you have this key, and can use the steps below.
-- **If you installed a release,** you do not have it. Install the new version by cable, as described in the [README](../README.md#install). A release has no web page: copy routes and rides by [USB cable](#connecting-the-unit-as-a-usb-drive) instead. Maps need no key, so you can still [send them from a computer](#sending-maps-from-a-computer).
+**To update to a new release:**
 
-**To update over Wi-Fi:**
-
-1. On the unit, select **Settings > Web page**, and turn it on.
-2. On the computer, in the folder of this project:
+1. Download the file that ends in `standard.zip` from the [releases](../../../releases), and unpack it. Open a terminal in its folder.
+2. On the unit, select **Settings > Web page**, and turn it on. Use the address that it shows in the commands below. On Windows, write `curl.exe` instead of `curl`.
+3. Send the firmware:
 
    ```sh
-   target/release/ota push http://192.168.1.50/123456
+   curl -H "@velo-fw.sig" --expect100-timeout 120 --data-binary "@velo-fw.bin" http://192.168.1.50/123456/update
    ```
 
-3. The unit asks **Allow upload?** Check that it is your own request, and select **Allow**.
-4. The unit checks the file, and asks **Install update?** Select **Install**. The unit restarts.
-5. Select **Allow** once more for the matching web page.
+4. The unit asks **Allow upload?** Check that it is your own request, and select **Allow**.
+5. The unit checks the file, and asks **Install update?** Select **Install**. The unit restarts.
+6. Send the matching web page, and select **Allow** once more:
 
-After an installation by cable, the web page is still missing. Send it once with `target/release/ota page` and the address.
+   ```sh
+   curl -H "@velo-page.sig" --expect100-timeout 120 --data-binary "@velo-page.bin" http://192.168.1.50/123456/part
+   ```
+
+**If you built vélo-rs yourself,** one command in the folder of this project does steps 3 to 6:
+
+```sh
+target/release/ota push http://192.168.1.50/123456
+```
+
+After an installation by cable, the web page is still missing. Send it once, as in step 6, or with `target/release/ota page` and the address if you built vélo-rs yourself.
 
 Each question waits for 45 seconds, and only the screen and the buttons of the unit can answer it. The unit refuses an upload during a ride, during a map download, and below 15 % battery without a charger.
 

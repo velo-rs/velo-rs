@@ -32,6 +32,25 @@ impl<'a> App<'a> {
         self.dirty |= self.fix.time_s.is_none() && minute(self.clock.here) != minute(Some(t));
         self.clock.here = Some(t);
     }
+    /// Prefer the receiver as soon as it has both the day and the time.
+    pub(crate) fn utc(&self) -> Option<u32> {
+        self.fix.unix().or_else(|| self.by_clock())
+    }
+    /// How many seconds the time of day is ahead of UTC.
+    pub(crate) fn ahead(&self) -> i32 {
+        self.utc().map_or(0, |t| self.zone.ahead(t))
+    }
+    /// The time of day where the rider is, in seconds.
+    pub(crate) fn local_time(&self) -> Option<u32> {
+        self.local_time_in(0)
+    }
+    /// The clocks may change between now and the end of the ride.
+    pub(crate) fn local_time_in(&self, seconds: u32) -> Option<u32> {
+        let now = self.utc();
+        let time = self.fix.time_s.or_else(|| now.map(|t| t % 86_400))?;
+        let ahead = now.map_or(0, |t| self.zone.ahead(t.saturating_add(seconds)));
+        Some(((time + seconds % 86_400) as i32 + ahead).rem_euclid(86_400) as u32)
+    }
     /// Unix time by the co-processor's clock.
     pub(crate) fn by_clock(&self) -> Option<u32> {
         u32::try_from(self.clock.here? as i64 + self.clock.known?.0).ok()
@@ -78,6 +97,34 @@ mod tests {
             }
         }
         (t, saved)
+    }
+
+    #[test]
+    fn arrival_uses_the_offset_at_the_end_of_the_ride() {
+        use crate::figures::Figure;
+        use crate::route::Route;
+        use crate::sun::days;
+        use crate::zones::Choice;
+        let points = vec![Pt::from_lat_lon(45.0, 6.0), Pt::from_lat_lon(45.01, 6.0)];
+        let mut a = App::new(vec![], Some(Route::new("Hill".into(), points, vec![], vec![])));
+        let left = a.seconds_to_go().unwrap() as u32;
+        assert!((60..3600).contains(&left));
+        assert_eq!(a.known(Figure::Arrival).unwrap().1, "TIME TO GO");
+        for (city, day, utc, before, after) in [
+            ("Paris", days(2027, 3, 28), 3600, "1:59", "3:00"),
+            ("Paris", days(2027, 10, 31), 3600, "2:59", "2:00"),
+            ("Kolkata", days(2027, 3, 27), 66_600, "23:59", "0:00"),
+        ] {
+            a.zone = Choice::named(true, city);
+            let at = day * 86_400 + utc;
+            a.fix = fix(true, Some(at - left));
+            assert_eq!(a.arrival().as_deref(), Some(after));
+            assert_eq!(a.known(Figure::Arrival).unwrap().0.0, after);
+            a.fix = fix(true, Some(at - 1));
+            assert_eq!(a.known(Figure::Clock).unwrap().0.0, before);
+            a.fix = fix(true, Some(at));
+            assert_eq!(a.known(Figure::Clock).unwrap().0.0, after);
+        }
     }
 
     #[test]

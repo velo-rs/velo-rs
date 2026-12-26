@@ -100,7 +100,7 @@ pub enum Request {
     DeleteStockMap(String),
     /// Lines for the log of the ride (see `log`).
     Log(Vec<u8>),
-    /// The ride is over: keep it as a file, or not. With the hours that the clock is ahead of UTC, for its name.
+    /// Whether to keep the ride, and the offset from UTC in seconds at the start, for its name.
     EndRide { keep: bool, ahead: i32 },
     /// A line for the file about the battery (see `power`).
     Battery(String),

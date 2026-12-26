@@ -116,9 +116,9 @@ fn laps(l: &Log) -> Vec<(u32, Lap)> {
     v
 }
 
-/// How long the file will be; nothing if there is hardly anything to the ride.
+/// Use the same distance as Finish. A fast rider can reach it in just a few fixes.
 pub fn size(l: &Log) -> Option<usize> {
-    l.last.filter(|p| l.points >= 10 && p.metres >= crate::record::MIN_SAVE_M)?;
+    l.last.filter(|p| p.metres >= crate::record::MIN_SAVE_M)?;
     let kinds: usize = KINDS.iter().map(|k| 6 + 3 * k.1.len()).sum();
     let events = 2 + 2 * l.pauses as usize;
     Some(14 + kinds + length(&FILE_ID) + events * length(&EVENT) + l.points as usize * length(&RECORD) + laps(l).len() * length(&LAP) + TAIL)
@@ -180,6 +180,9 @@ impl Writer {
 }
 /// The ride as a FIT file, all at once.
 pub fn write((l, points): &(Log, Vec<Point>)) -> Option<Vec<u8>> {
+    if l.points as usize != points.len() {
+        return None;
+    }
     let mut w = Writer::begin(l)?;
     let mut o = Vec::new();
     for p in points {
@@ -709,7 +712,7 @@ mod tests {
             assert!(read(&g, true).is_err());
         }
         l.0.points = 5;
-        assert!(write(&l).is_none(), "nothing to it");
+        assert!(write(&l).is_none(), "point count disagrees with the file header");
     }
 
     #[test]

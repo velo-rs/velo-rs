@@ -5,5 +5,7 @@ CONFIG_ETH_USE_OPENETH=y
 CONFIG_MBEDTLS_HARDWARE_AES=n
 CONFIG_MBEDTLS_HARDWARE_SHA=n
 CONFIG_MBEDTLS_HARDWARE_MPI=n
-# Its network card has room for a few packets only and drops the rest of a burst.
+# Its network card drops what does not fit into its buffers, and with the usual 4 each upload waits for lost packets most of the
+# time. These have room for all that may be on the way.
+CONFIG_ETH_OPENETH_DMA_RX_BUFFER_NUM=16
 CONFIG_LWIP_TCP_WND_DEFAULT=11520

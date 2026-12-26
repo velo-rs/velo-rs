@@ -555,6 +555,11 @@ impl<'a> App<'a> {
     /// Asks for what the open page shows, if that is not here yet.
     pub(crate) fn fetch_for_page(&mut self) {
         match self.pages.last().map(|o| o.page.clone()) {
+            Some(Page::Whole(id)) if self.getting.is_none() && self.wifi_ready() => {
+                if self.whole_size.as_ref().is_none_or(|w| w.0 != id || w.1.is_err()) {
+                    self.ask_size(id);
+                }
+            }
             Some(Page::Regions(_)) if self.regions.is_empty() => {
                 self.region_note = None;
                 self.send(Request::Regions);
@@ -952,7 +957,7 @@ impl<'a> App<'a> {
                 v
             }
             Page::RegionMore(id) => {
-                let squares = self.outline.as_ref().filter(|o| o.id == *id).map_or(&[][..], |o| &o.squares);
+                let squares = self.region_squares(id);
                 let (here, all) = (self.squares_here(id, squares), squares.len());
                 let sum = self.storage.as_ref().and_then(|s| s.sum(id));
                 let own = sum.map_or(0, |s| s.goes);
@@ -1062,7 +1067,7 @@ impl<'a> App<'a> {
                     self.paragraph(&mut v, "Bluetooth sensors pause during download.");
                     return v;
                 }
-                let squares = self.outline.as_ref().filter(|o| o.id == *id).map_or(&[][..], |o| &o.squares);
+                let squares = self.region_squares(id);
                 let (here, all) = (self.squares_here(id, squares), squares.len());
                 let room = self.storage.as_ref().map(|s| s.free.saturating_sub(crate::storage::KEEP_FREE));
                 let (mut full, complete) = (false, self.region_complete(id, squares));
@@ -1624,7 +1629,7 @@ impl<'a> App<'a> {
                 self.back(true);
             }
             Act::EndRide(keep) => {
-                self.end_ride(keep, now);
+                self.end_all(keep, now);
                 self.back(true);
             }
             Act::DeleteRide(n) => {

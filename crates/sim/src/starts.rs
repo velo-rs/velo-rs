@@ -11,6 +11,7 @@ use velo_core::net::{NetEvent, Request};
 use velo_core::roads::{find, Goal};
 use velo_core::route::Route;
 use velo_core::setup::Opt;
+use velo_core::sound::Sound;
 use velo_core::ui::App;
 
 #[derive(Default)]
@@ -20,6 +21,7 @@ struct Told {
     ways: u32,
     /// How far along the route the way ends, and the metres ridden of it when it said that it is finished.
     joins: f32,
+    ridden: f32,
     finished: Option<f32>,
     /// How much of the route had been ridden by then, from 0 to 1. The way to a loop may run along it already.
     seen: f32,
@@ -38,7 +40,7 @@ fn ride(maps: &Atlas, r: &Route, home: Pt, d: &mut Dice) -> Option<Told> {
     // Every 25 m of the route: whether one has been there. Not the stretch that leads to a loop and back from it.
     let (from, to) = velo_core::round::round(r).map_or((0.0, r.length()), |o| (o.from, o.to));
     let places: Vec<Pt> = (0..=((to - from) / 25.0) as usize).map(|i| at(r, from + i as f32 * 25.0).0).collect();
-    let seen = std::cell::RefCell::new(vec![false; places.len()]);
+    let (seen, there) = (std::cell::RefCell::new(vec![false; places.len()]), std::cell::Cell::new(false));
     let mut step = |a: &mut App, p: Pt, c: f32, v: f32| {
         for (s, q) in seen.borrow_mut().iter_mut().zip(&places) {
             *s |= q.units_to(p) * k < 20.0;
@@ -48,8 +50,10 @@ fn ride(maps: &Atlas, r: &Route, home: Pt, d: &mut Dice) -> Option<Told> {
         a.on_fix(Fix { pos: Some(Pt::new(p.x + (e / k) as i32, p.y + (u / k) as i32)), speed_mps: v, course: (v > 0.5).then_some(c), ..Fix::default() }, now);
         a.tick(now + 500);
         now += 1000;
-        let asked = std::iter::from_fn(|| a.next_request()).filter_map(|q| if let Request::FindWay(i, w, g, _) = q { Some((i, w, g)) } else { None }).last();
-        let (i, w, g) = asked?;
+        let all: Vec<Request> = std::iter::from_fn(|| a.next_request()).collect();
+        // What a rider hears. A route that is over is not there any more.
+        there.set(there.get() || all.contains(&Request::Play(Sound::Arrived)));
+        let (i, w, g) = all.into_iter().filter_map(|q| if let Request::FindWay(i, w, g, _) = q { Some((i, w, g)) } else { None }).next_back()?;
         let start = matches!(g, Goal::Rejoin { start: true, .. });
         let way = find(maps, w, &g, || usize::MAX);
         let kept = way.as_ref().ok().cloned();
@@ -75,9 +79,14 @@ fn ride(maps: &Atlas, r: &Route, home: Pt, d: &mut Dice) -> Option<Told> {
     if metres(r.pts[0], *way.pts.last()?) < 60.0 {
         t.joins = 0.0;
     }
-    let mut follow = |a: &mut App, p: &Route, from: f32, to: f32, t: &mut Told, on: bool| {
+    let mut follow = |a: &mut App, p: &Route, from: f32, to: f32, rest: f32, t: &mut Told, on: bool| {
         let mut m = from;
-        while m < to && t.finished.is_none() {
+        // The rest is seconds at its end, which may be a little farther off on the unit.
+        while m < to + rest * 6.5 && t.finished.is_none() {
+            let (q, c) = at(p, if m.min(to) > p.length() { m.min(to) - p.length() } else { m.min(to) });
+            t.ways += u32::from(step(a, q, c, if m < to { 6.5 } else { 0.0 }).is_some());
+            t.ridden += if on && m < to { 6.5 } else { 0.0 };
+            m += 6.5;
             // The unit has ended the way as this is the route already: from here on one goes along that.
             if !on && !a.on_a_way() {
                 if let Some(n) = a.nav.as_ref().filter(|n| n.renewed == 0).and_then(|n| n.status()).filter(|n| n.state == State::On) {
@@ -85,44 +94,40 @@ fn ride(maps: &Atlas, r: &Route, home: Pt, d: &mut Dice) -> Option<Told> {
                     return;
                 }
             }
-            let (q, c) = at(p, if m > p.length() { m - p.length() } else { m });
-            t.ways += u32::from(step(a, q, c, 6.5).is_some());
-            m += 6.5;
-            if let Some(n) = a.nav.as_ref().and_then(|n| n.status()) {
-                if n.arrived && t.finished.is_none() {
-                    t.finished = Some(if on { m - from } else { 0.0 });
-                    t.at_home = metres(q, home);
-                    t.seen = seen.borrow().iter().filter(|s| **s).count() as f32 / places.len() as f32;
-                    if std::env::var("SHOW").is_ok() {
-                        let v = a.nav.as_ref().unwrap();
-                        eprintln!("  arrived at {m:.0} m ({on}): along {:.0} of {:.0}, rounds {}, counted anew {}", n.along, v.route.length(), v.rounds, v.renewed);
-                    }
+            if there.get() {
+                t.finished = Some(t.ridden);
+                t.at_home = metres(q, home);
+                t.seen = seen.borrow().iter().filter(|s| **s).count() as f32 / places.len() as f32;
+                if std::env::var("SHOW").is_ok() {
+                    eprintln!("  arrived at {m:.0} m ({on}), rounds {:?}", a.nav.as_ref().map(|v| (v.rounds, v.renewed)));
                 }
-                t.lost += u32::from(on && m > from + 200.0 && t.finished.is_none() && (metres(n.snapped, q) > 60.0 || matches!(n.state, State::Off | State::Joining) || n.backwards));
-                if on && std::env::var("SHOW").is_ok() && m > from + 200.0 && t.finished.is_none() && (metres(n.snapped, q) > 60.0 || !matches!(n.state, State::On | State::Finished) || n.backwards) {
+            }
+            if let Some(n) = a.nav.as_ref().and_then(|n| n.status()) {
+                t.lost += u32::from(on && t.ridden > 200.0 && t.finished.is_none() && (metres(n.snapped, q) > 60.0 || matches!(n.state, State::Off | State::Joining) || n.backwards));
+                if on && std::env::var("SHOW").is_ok() && t.ridden > 200.0 && t.finished.is_none() && (metres(n.snapped, q) > 60.0 || !matches!(n.state, State::On | State::Finished) || n.backwards) {
                     let r = &a.nav.as_ref().unwrap().route;
                     eprintln!("  {m:.0} m: {:?}, along {:.0} of {:.0}, {:.0} m from where one is, off by {:.0}, backwards {}", n.state, n.along, r.length(), metres(n.snapped, q), n.off_by, n.backwards);
                 }
             }
         }
     };
-    follow(&mut a, &way, 0.0, way.length(), &mut t, false);
+    follow(&mut a, &way, 0.0, way.length(), 0.0, &mut t, false);
     if std::env::var("SHOW").is_ok() {
         eprintln!("  joined at {:.0}, loop {:?}", t.joins, velo_core::round::round(r));
     }
-    // A loop is ridden all the way round from there, anything else to its end.
+    // On its first metres it is settled whether a loop begins there. Then it is ridden all the way round from there, anything
+    // else to its end.
+    let (from, l, first) = (t.joins, r.length(), 100.0);
+    follow(&mut a, r, from, from + first, 0.0, &mut t, true);
     let round = velo_core::round::round(r);
-    match round.filter(|o| t.joins >= 300.0 && t.joins + 45.0 >= o.from && t.joins <= o.to) {
+    match round.filter(|_| a.nav.as_ref().is_some_and(|n| n.renewed > 0)) {
         // Without the stretch that leads to it.
         Some(o) => {
-            let p = velo_core::round::begun_at(r, o, t.joins.clamp(o.from, o.to)).unwrap();
-            follow(&mut a, &p, 0.0, p.length() + 80.0, &mut t, true);
-            t.finished = t.finished.map(|f| f / p.length() * r.length());
+            let p = velo_core::round::begun_at(r, o, from.clamp(o.from, o.to)).unwrap();
+            follow(&mut a, &p, first, p.length() + 80.0, 70.0, &mut t, true);
+            t.finished = t.finished.map(|f| f / p.length() * l);
         }
-        None => {
-            let (from, l) = (t.joins, r.length());
-            follow(&mut a, r, from, if round.is_some() { from + l + 80.0 } else { l }, &mut t, true);
-        }
+        None => follow(&mut a, r, from + first, if round.is_some() { from + l + 80.0 } else { l }, 70.0, &mut t, true),
     }
     Some(t)
 }
@@ -172,10 +177,7 @@ pub fn run(maps: Atlas, seed: u64, n: u32) -> Result<(), String> {
                 // All of it, and not lost for more than a moment.
                 let part = t.finished.map_or(-1.0, |f| f / (l - if kind == "loop" { 0.0 } else { t.joins }));
                 // It may end at their own door, if not much is left out.
-                // Joined just where the stretch to a loop ends: it may be brought back to its drawn start, or not.
-                let edge = velo_core::round::round(&r).is_some_and(|o| o.from > 0.0 && (t.joins - o.from).abs() < 60.0);
-                let right = part > 0.0 && part < 1.1 && (t.seen > 0.9 || t.seen > 0.74 && t.at_home < 300.0) && t.lost <= 20;
-                let right = right || edge;
+                let right = part > 0.0 && part < 1.1 && (t.seen > 0.9 || t.seen > 0.74 && t.at_home < 300.0) && t.lost <= 3;
                 bad += u32::from(!right);
                 println!("{kind}: {l:.0} m, {first:.0} m from its start; start {}, joins {:.0}, ways {}, finished after {:.0} % with {:.0} % of it seen, {:.0} m from home, lost {}{}", t.start, t.joins, t.ways, t.finished.map_or(-1.0, |f| f / (l - if kind == "loop" { 0.0 } else { t.joins }) * 100.0), t.seen * 100.0, t.at_home, t.lost, if right { "" } else { "   NOT RIGHT" });
             }

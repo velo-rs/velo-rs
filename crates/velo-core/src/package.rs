@@ -171,9 +171,19 @@ impl Package {
             }
             LEAF => {
                 let count = u16::from_be_bytes([p[3], p[4]]) as usize;
+                // Each cell needs a two-byte pointer and at least four bytes of its own.
+                // A damaged count must never turn the pointer table into rows.
+                let first = 8 + 2 * count;
+                if first + 4 * count > PAGE {
+                    return Err(Error::Unlike);
+                }
+                patient(self.wait, || crate::memory::queue(&mut self.rows, count).is_ok()).map_err(|_| Error::NoRoom)?;
                 for i in 0..count {
-                    let at = p.get(8 + 2 * i..10 + 2 * i).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize);
-                    let row = at.and_then(|a| p.get(a..)).and_then(|c| self.row(c, want));
+                    let at = u16::from_be_bytes([p[8 + 2 * i], p[9 + 2 * i]]) as usize;
+                    if at < first {
+                        return Err(Error::Unlike);
+                    }
+                    let row = p.get(at..).and_then(|c| self.row(c, want));
                     self.rows.push_back(row.ok_or(Error::Unlike)??);
                 }
                 self.leaves = (self.leaves + 1).min(EARLY);
@@ -305,8 +315,9 @@ pub fn date(s: &str) -> Option<u32> {
     Some((years + before + day - 1) * 86_400 + secs)
 }
 
-#[cfg(test)]
-pub mod tests {
+/// Small offline packages for the tests and the simulator.
+#[cfg(not(target_os = "espidf"))]
+pub mod sample {
     use super::*;
     use alloc::vec;
 
@@ -322,7 +333,7 @@ pub mod tests {
     /// Writes a package the way the tool behind them does: one page after the other, and the pages of a page's
     /// first tile before it.
     /// The table has one inner page, and the index is at the end.
-    pub fn sample(tiles: &[(At, Vec<u8>)]) -> Vec<u8> {
+    pub fn package(tiles: &[(At, Vec<u8>)]) -> Vec<u8> {
         let mut pages: Vec<Vec<u8>> = vec![vec![0; PAGE], vec![0; PAGE]];
         pages[0][..16].copy_from_slice(b"SQLite format 3\0");
         pages[0][16] = 0x10;
@@ -455,6 +466,14 @@ pub mod tests {
         pages[0][100..].copy_from_slice(&p[100..]);
         pages.concat()
     }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    pub use super::sample::package as sample;
+    use alloc::vec;
+
     pub fn at(z: u8, x: u32, y: u32) -> At {
         At { z, x, y }
     }
@@ -470,6 +489,16 @@ pub mod tests {
             p.feed(c, &mut |_| true, &mut |a, s, d| out.push((a, s, d)))?;
         }
         Ok(out)
+    }
+
+    #[test]
+    fn a_bad_row_count_cannot_turn_the_page_header_into_thousands_of_rows() {
+        let mut page = [0; PAGE];
+        page[0] = LEAF;
+        page[3..5].copy_from_slice(&2044u16.to_be_bytes());
+        let mut p = Package::resume(2);
+        assert_eq!(p.feed(&page, &mut |_| true, &mut |_, _, _| panic!()), Err(Error::Unlike));
+        assert!(p.rows.is_empty());
     }
 
     #[test]

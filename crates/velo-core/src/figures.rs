@@ -182,15 +182,6 @@ impl<'a> App<'a> {
         Units { miles: o(Opt::Units), half_day: o(Opt::Hours) }
     }
 
-    /// The time of day where the rider is, in seconds.
-    pub(crate) fn local_time(&self) -> Option<u32> {
-        self.fix.time_s.or_else(|| self.by_clock().map(|t| t % 86_400)).map(|t| (t as i32 + self.ahead()).rem_euclid(86_400) as u32)
-    }
-    /// How many seconds the time of day is ahead of UTC.
-    pub(crate) fn ahead(&self) -> i32 {
-        let now = self.fix.day.zip(self.fix.time_s).map(|(d, t)| d * 86_400 + t).or_else(|| self.by_clock());
-        now.map_or(0, |t| self.zone.ahead(t))
-    }
     /// Whether it follows the route now, and how many seconds it thinks are left; for the simulator.
     pub fn outlook(&self) -> (bool, Option<f32>) {
         (self.status().is_some_and(|s| matches!(s.state, State::On | State::Finished)), self.seconds_to_go())
@@ -291,10 +282,10 @@ impl<'a> App<'a> {
             Figure::Grade => (tenths(self.grade()?), "GRADE %"),
             Figure::Climbed => (up(r.climbed), pick("CLIMBED M", "CLIMBED FT", u.miles)),
             Figure::Time => (took(r.moving_ms), "RIDING"),
-            Figure::Arrival => match (self.seconds_to_go()?, self.local_time()) {
-                (s, Some(t)) => (plain(u.clock((t + s as u32) % 86_400)), "ARRIVAL"),
+            Figure::Arrival => match self.arrival() {
+                Some(t) => (plain(t), "ARRIVAL"),
                 // Without the time of day at least how long it takes.
-                (s, None) => (hours(s as u32), "TIME TO GO"),
+                None => (hours(self.seconds_to_go()? as u32), "TIME TO GO"),
             },
             Figure::Altitude => (up(r.height?), pick("ALT. M", "ALT. FT", u.miles)),
             Figure::ClimbLeft => (up(self.climb_left()?), pick("CLIMB, M", "CLIMB, FT", u.miles)),

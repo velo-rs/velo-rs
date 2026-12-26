@@ -221,6 +221,17 @@ impl<S: Store> Download<S> {
         self.put_converted(id, data.map(|d| (d.len(), convert(d, id))))
     }
 
+    /// The last tiles of a resumed square may all be empty, for example along a coast.
+    /// Their replies still complete the map that is already on the chip.
+    pub fn worth_keeping(&self) -> bool {
+        self.detail > 0 || self.plan.skipped > 0 && self.count == self.plan.tiles.len()
+    }
+    /// Progress of the entire map, including the tiles already saved before a stop.
+    pub fn progress(&self) -> crate::net::NetEvent {
+        let skipped = self.plan.skipped;
+        crate::net::NetEvent::Progress { done: skipped + self.count, total: skipped + self.plan.tiles.len(), bytes: self.received }
+    }
+
     /// Tiles handed in so far.
     pub fn count(&self) -> usize {
         self.count
@@ -468,7 +479,7 @@ mod tests {
     use crate::pack::Pack;
 
     fn tile() -> Vec<u8> {
-        mvt::tests::sample(&[("transportation", &[(2, &[("class", "primary")], &[(0, 1000), (1000, 1500), (4000, 1000)])])])
+        mvt::sample::tile(&[("transportation", &[(2, &[("class", "primary")], &[(0, 1000), (1000, 1500), (4000, 1000)])])])
     }
     fn place() -> Pt {
         Pt::from_lat_lon(47.27, 11.4)
@@ -545,7 +556,7 @@ mod tests {
         // A tile of real size: many separate roads.
         let pts: Vec<Vec<(i32, i32)>> = (0..60).map(|i| vec![(i * 9, 0), (4000 - i * 31, 4000)]).collect();
         let f: Vec<_> = pts.iter().map(|p| (2, &[("class", "minor")][..], &p[..])).collect();
-        let big = mvt::tests::sample(&[("transportation", &f)]);
+        let big = mvt::sample::tile(&[("transportation", &f)]);
         let n = plan.tiles.iter().take_while(|t| d.put(**t, Some(&big)).unwrap()).count();
         assert!(d.full && n > 10 && n < plan.tiles.len());
         d.finish().unwrap();

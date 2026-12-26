@@ -332,7 +332,7 @@ dependencies = [
 
 [[package]]
 name = "debug-page"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "library",
  "miniz_oxide",
@@ -889,7 +889,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "library"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "velo-core",
 ]
@@ -1464,7 +1464,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "velo-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ed25519-compact",
  "libm",
@@ -1473,7 +1473,7 @@ dependencies = [
 
 [[package]]
 name = "velo-fw"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "debug-page",
  "embuild",

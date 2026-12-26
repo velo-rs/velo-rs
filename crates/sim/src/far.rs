@@ -46,7 +46,7 @@ pub fn place(maps: &Atlas, d: &mut Dice, near: Option<(Pt, f32)>) -> Option<Pt> 
 }
 
 pub fn run(maps: Atlas, seed: u64, n: u32, back: bool, only: (Option<f32>, Option<f32>), compare: bool, rough: (f32, u32), lean: Lean) -> Result<(), String> {
-    let (mut found, mut not) = (0, 0);
+    let (mut found, mut not, mut gaps) = (0, 0, vec![]);
     let mut d = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     for km in [2.0f32, 5.0, 10.0, 20.0, 35.0, 55.0, 80.0].into_iter().filter(|k| only.0.is_none_or(|o| o == *k)) {
         let (mut tiles, mut overview, mut worse, mut hurried, mut steps): (Vec<usize>, Vec<usize>, Vec<f32>, usize, [f32; 3]) = Default::default();
@@ -105,7 +105,7 @@ pub fn run(maps: Atlas, seed: u64, n: u32, back: bool, only: (Option<f32>, Optio
             *if what == "found" || what == "You are there already" { &mut found } else { &mut not } += n;
         }
         if ms.is_empty() {
-            println!("{km:2.0} km: no pairs on this map");
+            gaps.push(format!("{km} km"));
             continue;
         }
         let count = ms.len();
@@ -126,6 +126,9 @@ pub fn run(maps: Atlas, seed: u64, n: u32, back: bool, only: (Option<f32>, Optio
         println!("{km:2.0} km: {said:?}; {:.0} ms, worst {:.0}; {} KB; {:.2} times the straight line; {} detail tiles, most {}; {} overview tiles, most {}; hurried {hurried}{quality}; steps {steps:.0?}",
             ms[count / 2], ms[count - 1], peak >> 10, ratio.get(ratio.len() / 2).unwrap_or(&0.0),
             tiles[count / 2], tiles[count - 1], overview[count / 2], overview[count - 1]);
+    }
+    if !gaps.is_empty() {
+        println!("not tried: ways of {}, for which this map is too small", gaps.join(", "));
     }
     // Some places on a small map can only be reached over a road that leaves it.
     if not * 20 <= found && found > 0 { Ok(()) } else { Err(format!("seed {seed}: {not} of {} ways not found", found + not)) }

@@ -40,17 +40,17 @@ You need a GEOID CC700 Pro, a USB cable, Python 3, [esptool](https://docs.espres
 
 ### 1. Get the firmware
 
-**Build it yourself** to have everything, with the unit's web page and with updates over Wi-Fi. This also needs [Rust](https://rustup.rs), Docker, and about 20 GB of free space for the build image.
+**Download a release.** Get the file that ends in `standard.zip` from the [releases](../../releases), and unpack it into a folder `out` here.
+
+**Or build it yourself.** This also needs [Rust](https://rustup.rs), Docker, and about 20 GB of free space for the build image.
 
 ```sh
 cargo build --release            # the tools for the computer
 target/release/ota keygen        # once: your own keys, which updates are signed with
-./build-firmware.sh              # makes out/velo-fw.bin
+./build-firmware.sh              # makes out/velo-fw.bin and out/velo-page.bin
 ```
 
 Keep `keys/ota.key` to yourself, and keep a copy. Without it, you can update only by cable.
-
-**Or download a release.** Get the file that ends in `standard.zip` from the [releases](../../releases), and put its `velo-fw.bin` into a folder `out` here. The unit accepts its web page and updates over Wi-Fi only if they are signed with the key that belongs to its firmware. The key of the releases is private, so with a release you do without the web page, and update by cable.
 
 There are two builds. **Standard** is for riding. **Developer** adds a demo ride and tools for testing. To build it, run `./build-firmware.sh developer`, which makes `out/developer/velo-fw.bin`.
 
@@ -79,10 +79,15 @@ The unit then starts with vélo-rs. If something interrupts the command, the sto
 
 Follow [Getting started](docs/MANUAL.md#getting-started) in the manual: Wi-Fi, maps, sensors, and the first ride.
 
-If you built the firmware yourself, send the web page once. On the unit, turn on **Settings > Web page**, and use the address it shows:
+Then send the web page once. On the unit, turn on **Settings > Web page**. On the computer, use the address that the unit shows, and select **Allow** on the unit:
 
 ```sh
-target/release/ota page http://192.168.1.50/123456
+cd out                           # with a release; on Windows, write curl.exe instead of curl
+curl -H "@velo-page.sig" --expect100-timeout 120 --data-binary "@velo-page.bin" http://192.168.1.50/123456/part
+```
+
+```sh
+target/release/ota page http://192.168.1.50/123456        # with your own build
 ```
 
 Later versions come over Wi-Fi: [Updating vélo-rs](docs/MANUAL.md#updating-vélo-rs).

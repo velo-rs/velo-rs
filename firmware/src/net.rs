@@ -458,17 +458,15 @@ impl Worker {
         let tiles = &plan.tiles;
         let mut lines = std::mem::take(&mut self.lines);
         let (fast, tasks) = (Hurry::now(), Table::now());
-        let (events, count) = (self.events.clone(), tiles.len());
+        let events = self.events.clone();
         let r = {
             let d = &mut d;
-            let mut i = 0;
             let store = |item: tiles::Item, tile| {
-                i += 1;
                 let more = d.put_converted(item.id, tile).map_err(|_| "Writing the map failed")?;
                 // Every message makes the screen draw, so not one for each tile.
                 if clock() - told > 1_000_000 {
                     told = clock();
-                    let _ = events.send(Event::Net(NetEvent::Progress { done: i, total: count, bytes: d.received }));
+                    let _ = events.send(Event::Net(d.progress()));
                 }
                 if !more {
                     log!("map: {}", if d.full { "the space is full; the edge is left out" } else { "download limit reached" });
@@ -485,15 +483,18 @@ impl Worker {
         log!("map: {:.1} s for {}; {times}", (clock() - began) as f32 / 1e6, d.count());
         log!("map: of a core each: {}", tasks.since());
         let (detail, stored) = (d.detail, d.stored);
-        if detail == 0 {
+        if !d.worth_keeping() {
             return Err(if stop.load(Relaxed) { "Stopped: nothing to keep yet" } else { NO_ANSWER }.into());
         }
+        // The last periodic report can be a second behind the file.
+        let progress = d.progress();
         let len = d.finish().map_err(|_| "Writing the map failed")?;
         log!("map: {detail} detailed tiles, {stored} bytes, file {len}");
         // It has just been read back and compared.
         draft.checked = true;
         let t = clock();
         let name = draft.finish_piece(None, piece);
+        let _ = events.send(Event::Net(progress));
         log!("map: in its place after {:.1} s", (clock() - t) as f32 / 1e6);
         name
     }

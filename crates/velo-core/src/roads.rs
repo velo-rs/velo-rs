@@ -51,6 +51,7 @@ impl Need {
 pub(crate) const NONE: u32 = u32::MAX;
 pub(crate) const LOST: &str = "No way was found";
 pub(crate) const TOO_MANY: &str = "There are too many roads in between";
+pub(crate) const THERE: &str = "You are there already";
 /// Said only when a second try, with the map's own tiles out of the way, has not helped either.
 pub(crate) const TOO_LITTLE: &str = "Not enough memory to find a way";
 
@@ -1062,7 +1063,7 @@ impl Roads {
             }
         }
         if pts.len() < 2 {
-            return Err("You are there already");
+            return Err(THERE);
         }
         let r = Route::new(String::new(), pts, vec![], vec![]);
         let mut cues = Vec::new();
@@ -1386,11 +1387,11 @@ fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Resu
     let joints = joints.map(|j| tidied(&mut pts, j));
     pts.dedup();
     if pts.len() < 2 {
-        return Err("You are there already".into());
+        return Err(THERE.into());
     }
     let r = Route::from_search(pts).map_err(|_| TOO_LITTLE)?;
     if matches!(goal, Goal::To(_)) && r.length() < 15.0 {
-        return Err("You are there already".into());
+        return Err(THERE.into());
     }
     let cues = match joints {
         _ if effort.plain => vec![],

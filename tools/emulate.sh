@@ -14,8 +14,8 @@ if [ -z "$KEEP" ]; then # KEEP=1 restarts with the flash as the last run left it
   dd if="$3" of="$W/flash.bin" bs=4096 seek=$((0x7f0000 / 4096)) conv=notrunc status=none
   dd if="$2" of="$W/flash.bin" bs=4096 seek=$((0xd000 / 4096)) conv=notrunc status=none
 fi
-docker run --rm --name velo-rs-emulator-${PORT:-8180} -p 127.0.0.1:${PORT:-8180}:8080 ${NRF:+-p 127.0.0.1:$NRF:7000} ${MON:+-p 127.0.0.1:$MON:7001} -v "$W":/emu velo-rs-build:idf5.5.6 sh -c "
-  timeout ${5:-20} /opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa -nographic ${REBOOT:--no-reboot} \
+docker run --rm --name velo-rs-emulator-${PORT:-8180} -p 127.0.0.1:${PORT:-8180}:8080 ${NRF:+-p 127.0.0.1:$NRF:7000} ${MON:+-p 127.0.0.1:$MON:7001} -v "$W":/emu velo-rs-emulator:9.2.2-20261109 sh -c "
+  timeout ${5:-20} /opt/qemu/bin/qemu-system-xtensa -nographic ${REBOOT:--no-reboot} \
     ${MON:+-chardev socket,id=look,host=0.0.0.0,port=7001,server=on,wait=off -mon chardev=look,mode=readline} \\
     $([ -z "$NRF$MON" ] || echo "-serial mon:stdio") ${NRF:+-serial tcp:0.0.0.0:7000,server=on,wait=off} \\
     -machine esp32s3 -m 8M -global driver=ssi_psram,property=is_octal,value=true \

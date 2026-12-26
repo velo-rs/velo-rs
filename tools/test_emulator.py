@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Starts the firmware in the emulator and tries what a unit does: draw the screens, answer the web page, take an update.
+"""Starts the firmware in the emulator and tries what a unit does: draw the screens, answer the web page, take a release and an
+update of one's own.
 
 usage: tools/test_emulator.py MAP.vpak WORK_DIR [PORT]
 
 Needs out/velo-emu.bin (tools/build-emulator.sh), the programs sim, maps and ota (cargo build --release), Docker, mkfs.fat and
 mtools. It builds its web page from the current source and needs no files from a unit."""
-import gzip, json, os, re, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import contextlib, gzip, json, os, re, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 if len(sys.argv) < 3:
@@ -13,10 +14,10 @@ if len(sys.argv) < 3:
 ROOT = Path(__file__).resolve().parent.parent
 MAP, WORK, PORT = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.argv[3] if len(sys.argv) > 3 else "8180"
 UPDATE = WORK / "update"
-IMAGE, PAGE, LOG = UPDATE / "velo-emu.bin", UPDATE / "velo-page.bin", WORK / "log.txt"
+IMAGE, PAGE, LOG = UPDATE / "velo-fw.bin", UPDATE / "velo-page.bin", WORK / "log.txt"
 BOOT = ROOT / "firmware/target/emulator/xtensa-esp32s3-espidf/release/bootloader.bin"
 UPDATE.mkdir(parents=True, exist_ok=True)
-for old in ("blank.bin", "chip.img", "otadata.bin", "otadata-ota1.bin", "ota1-stock.bin"):
+for old in ("blank.bin", "chip.img", "otadata.bin", "otadata-ota1.bin", "ota1-stock.bin", "update/velo-fw.sig", "update/velo-page.sig"):
     (WORK / old).unlink(missing_ok=True)
 
 
@@ -121,8 +122,41 @@ def push(keys, command="push"):
     return r.wait(), len(asked) == len(keys), " | ".join(said[-3:])
 
 
+def follow(line):
+    """Runs a command of the manual where the release lies, and says yes to whatever the unit asks. What the command prints."""
+    r = subprocess.Popen(line.replace("http://192.168.1.50/123456/", page), shell=True, cwd=UPDATE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    for _ in range(60):
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            return r.communicate(timeout=3)[0]
+        press(2)
+    r.kill()
+    return "no answer"
+
+
+def processors():
+    """What both processors are doing, from the emulator's own console: with its watchdogs off, a unit that stands still says
+    nothing itself."""
+    seen = []
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", int(PORT) + 2000), 5) as s:
+        s.settimeout(0.5)
+        for _ in range(6):
+            s.sendall(b"info registers -a\n")
+            text = b""
+            with contextlib.suppress(TimeoutError):
+                while d := s.recv(1 << 16):
+                    text += d
+            # A return address has the size of the caller's window in its two highest bits.
+            seen += [(cpu.decode(), int(pc, 16), int(a0, 16) & 0x3FFFFFFF | 0x40000000)
+                     for cpu, pc, a0 in re.findall(rb"CPU#(\d).*?\sPC=(\w+).*?\sA00=(\w+)", text, re.S)]
+    if not seen:
+        return "the emulator's console does not answer"
+    names = subprocess.run(["docker", "run", "--rm", "-v", f"{BOOT.parent}:/o:ro", "velo-rs-build:idf5.5.6", "sh", "-c", '. /opt/rust/export-esp.sh > /dev/null 2>&1; '
+                            'xtensa-esp32s3-elf-addr2line -pfC -e /o/velo-fw "$@"', "sh", *(hex(a) for _, *at in seen for a in at)], capture_output=True, text=True).stdout.splitlines()
+    return "\n".join(f"processor {cpu}: {pc} from {a0}" for (cpu, *_), pc, a0 in zip(seen, names[::2], names[1::2]))
+
+
 emulator = subprocess.Popen([ROOT / "tools/emulate.sh", WORK / "blank.bin", WORK / "otadata-ota1.bin", IMAGE, WORK, "600"],
-                            env=dict(os.environ, PORT=PORT, REBOOT=" ", NRF=str(int(PORT) + 1000)), stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
+                            env=dict(os.environ, PORT=PORT, REBOOT=" ", NRF=str(int(PORT) + 1000), MON=str(int(PORT) + 2000)), stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
 try:
     check("it starts from its own slot", wait(r"running from 0x7f0000", 90))
     trial = wait(r"no memory: went (well|wrong): (.*)", 30)
@@ -178,26 +212,54 @@ try:
     check("installation needs its own answer", asked)
     check("a no is a no", ok != 0 and "declined on the unit" in said, said)
     check("and it still runs", version() == first)
+
+    def restarted(before, n):
+        check("it starts anew after that", wait(r"running from 0x7f0000", 120, n))
+        code = wait(r"debug page code (\d+)", 240, n)
+        check("and has the same address again", code and code[1] in page)
+        # Behind the version stands a number that is another one after each start.
+        again = version(90)
+        check("with the version that was sent", again.split(" ")[0] == first.split(" ")[0] and again != before, again)
+        check("the saved network survived the update", "saved Wi-Fi unavailable" not in log() and "settings restored" in log()[n:])
+        return again
+
+    def shown():
+        status, a = ask("")
+        return (gzip.decompress(a) if a[:2] == b"\x1f\x8b" else a) if status == 200 else b""
+
+    # A release: signed once, and then sent by people who have no key.
+    check("without its web page, the unit says how to send it", b"velo-page.sig" in shown())
+    run(ROOT / "target/release/ota", "sign", UPDATE, cwd=ROOT)
+    firmware, web = re.findall(r"^ *(curl .*)$", (ROOT / "docs/MANUAL.md").read_text(), re.M)
+    n = len(log())
+    said = follow(firmware)
+    check("a release is taken with the command of the manual", said and "signature" not in said and "declined" not in said, said)
+    first = restarted(first, n)
+    said = follow(web)
+    a = shown()
+    check("and its web page with the other one", b"<html" in a[:200].lower(), f"{said}: {len(a)} bytes")
+    # A build of one's own: signed with the key in this folder.
+    for file in UPDATE.glob("*.sig"):
+        file.unlink()
+    run(sys.executable, "-I", ROOT / "tools/pack_page.py", ROOT / "crates/debug-page/src/page.html", ROOT / "firmware/Cargo.toml", PAGE)
     n = len(log())
     ok, asked, said = push([2, 2, 2])
     check("with a yes its own update is taken", ok == 0 and asked, said)
-    check("it starts anew after that", wait(r"running from 0x7f0000", 120, n))
-    code = wait(r"debug page code (\d+)", 240, n)
-    check("and has the same address again", code and code[1] in page)
-    # Behind the version stands a number that is another one after each start.
-    again = version(90)
-    check("with the version that was sent", again.split(" ")[0] == first.split(" ")[0] and again != first, again)
-    check("the saved network survived the update", "saved Wi-Fi unavailable" not in log() and "settings restored" in log()[n:])
-    status, a = ask("")
-    a = gzip.decompress(a) if a[:2] == b"\x1f\x8b" else a
-    check("the page itself came along", status == 200 and b"<html" in a[:200].lower(), f"{len(a)} bytes")
+    restarted(first, n)
+    a = shown()
+    check("the page itself came along", b"<html" in a[:200].lower(), f"{len(a)} bytes")
     crashes = re.findall(r"panicked[^\n]*|Guru[^\n]*|stack overflow[^\n]*|abort\(\)[^\n]*|no memory(?!: went)[^\n]*", log())
     check("nothing crashed", not crashes, crashes[:3] if crashes else "")
 finally:
+    wrong = bad or sys.exc_info()[0]
+    if wrong:
+        print("---- both processors", processors(), sep="\n")
     subprocess.run(["docker", "kill", f"velo-rs-emulator-{PORT}"], capture_output=True)
     emulator.wait()
+    if wrong:
+        lines = log().split("\n")
+        rest = [l for l in lines if "RX frame dropped" not in l]
+        print(f"---- the end of its log, without {len(lines) - len(rest)} lines about lost network packets", "\n".join(rest)[-5000:], sep="\n")
 if bad:
-    print("---- the end of its log")
-    print("\n".join(l for l in log().split("\n") if "RX frame dropped" not in l)[-5000:])
     sys.exit(f"something is wrong: {', '.join(bad)}")
 print("all well")

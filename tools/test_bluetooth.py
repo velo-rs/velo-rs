@@ -40,7 +40,7 @@ if INSIDE not in sys.argv:
     def inside(name, *what):
         (WORK / name).mkdir(exist_ok=True)
         return subprocess.run(["docker", "run", "--rm", "--entrypoint", "sh", "--name", f"velo-rs-bluetooth-{os.getpid()}-{name}", "-v", f"{ROOT}:/work:ro", "-v", f"{START}:/start:ro",
-            "-v", f"{WORK / name}:/emu", "-e", "LEVEL", "-v", os.environ.get("BUMBLE", "velo-rs-bumble") + ":/bumble", "velo-rs-build:idf5.5.6", "-c",
+            "-v", f"{WORK / name}:/emu", "-e", "LEVEL", "-v", os.environ.get("BUMBLE", "velo-rs-bumble") + ":/bumble", "velo-rs-emulator:9.2.2-20261109", "-c",
             'P=/opt/esp/python_env/idf5.5_py3.12_env/bin/python; ' + what[0], "sh", *what[1:]], capture_output=True, text=True)
 
     r = inside("start", f'[ -d /bumble/bumble ] || $P -m pip install -q --no-warn-conflicts --target /bumble {BUMBLE}')
@@ -54,7 +54,7 @@ if INSIDE not in sys.argv:
     bad = [n for n, r in results.items() if r.result().returncode]
     sys.exit(f"something is wrong: {', '.join(bad)}" if bad else print("all well"))
 
-import asyncio, contextlib, glob, logging, re, secrets, shutil, struct, time, urllib.request, zlib
+import asyncio, contextlib, logging, re, secrets, shutil, struct, time, urllib.request, zlib
 from bumble import hci, smp
 from bumble.att import ATT_Error, Attribute
 from bumble.controller import Controller, LegacyAdvertiser
@@ -225,8 +225,7 @@ class Unit:
         if fresh:
             shutil.copyfile("/start/flash.bin", EMU / "flash.bin")
             shutil.copyfile("/start/chip.img", EMU / "chip.img")
-        q = glob.glob("/opt/esp/tools/qemu-xtensa/*/qemu/bin/qemu-system-xtensa")[0]
-        self.emulator = await asyncio.create_subprocess_exec(q, "-nographic", "-serial", "mon:stdio", "-serial", "tcp:127.0.0.1:7000,server=on,wait=off",
+        self.emulator = await asyncio.create_subprocess_exec("/opt/qemu/bin/qemu-system-xtensa", "-nographic", "-serial", "mon:stdio", "-serial", "tcp:127.0.0.1:7000,server=on,wait=off",
             "-machine", "esp32s3", "-m", "8M", "-global", "driver=ssi_psram,property=is_octal,value=true", "-nic", "user,model=open_eth,hostfwd=tcp:127.0.0.1:8080-:80",
             "-drive", "file=/emu/chip.img,if=sd,format=raw", "-drive", "file=/emu/flash.bin,if=mtd,format=raw", "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)

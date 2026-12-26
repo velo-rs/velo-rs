@@ -35,17 +35,20 @@ fn download(plan: Plan, lib: &Library, tx: &Sender<NetEvent>, stop: &AtomicBool)
     let piece = lib.next_piece(&plan);
     let mut draft = lib.create("new map")?;
     let mut d = Download::new(&mut draft, plan.clone(), vec![], date).map_err(|_| "Not enough room")?;
-    let total = plan.tiles.len();
-    for (i, t) in plan.tiles.iter().enumerate() {
+    for t in &plan.tiles {
         if stop.load(Relaxed) {
             break;
         }
         let u = url.replace("{z}", &t.z.to_string()).replace("{x}", &t.x.to_string()).replace("{y}", &t.y.to_string());
         let data = curl(&["-H".into(), "Accept-Encoding: gzip".into(), u]);
-        if !d.put(*t, data.as_deref()).map_err(|_| "Writing failed")? {
+        let more = d.put(*t, data.as_deref()).map_err(|_| "Writing failed")?;
+        let _ = tx.send(d.progress());
+        if !more {
             break;
         }
-        let _ = tx.send(NetEvent::Progress { done: i + 1, total, bytes: d.received });
+    }
+    if !d.worth_keeping() {
+        return Err(if stop.load(Relaxed) { "Stopped: nothing to keep yet" } else { "The map server does not answer" }.into());
     }
     d.finish().map_err(|_| "Writing failed")?;
     draft.finish_piece(None, piece)

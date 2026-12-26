@@ -412,7 +412,7 @@ impl Monkey {
                     self.app.on_net(NetEvent::Networks(n), self.now);
                 }
                 Request::Join(name, _) => self.app.on_net(if self.online { NetEvent::Online { name } } else { NetEvent::Failed("No answer".into()) }, self.now),
-                Request::Download(p) => self.download = Some((0, p.tiles.len())),
+                Request::Download(p) => self.download = Some((p.skipped, p.skipped + p.tiles.len())),
                 Request::Whole { id, .. } => {
                     assert!(self.whole.is_none() && self.download.is_none(), "one after the other");
                     self.whole = Some(velo_core::net::Whole { id, name: "Bretagne".into(), ..Default::default() });
@@ -573,7 +573,7 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
     for r in &list {
         let d = std::fs::read(folder.join(format!("VELO/RIDES/{}.fit", r.name))).map_err(|e| e.to_string())?;
         let f = velo_core::fit::read(&d, true).map_err(|e| format!("seed {seed}: {}: {e}", r.name))?;
-        if (f.start, f.metres, f.moving_ms, f.climbed) != (r.start, r.metres, r.moving_ms, r.climbed) || f.metres < 50.0 || f.moving_ms < 5000 {
+        if (f.start, f.metres, f.moving_ms, f.climbed) != (r.start, r.metres, r.moving_ms, r.climbed) || f.metres < 50.0 || f.moving_ms == 0 {
             return Err(format!("seed {seed}: {} makes no sense: {} m in {} ms", r.name, f.metres, f.moving_ms));
         }
         let v = f.metres / (f.moving_ms as f32 / 1000.0);

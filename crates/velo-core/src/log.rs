@@ -190,6 +190,8 @@ impl Log {
 /// A ride that a restart has interrupted, ready to go on.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Unfinished {
+    /// Unix time of the first recorded position, if there was one.
+    pub start: Option<u32>,
     /// Unix time of the last thing known of it.
     pub at: u32,
     pub total: Totals,
@@ -203,7 +205,7 @@ pub struct Unfinished {
 impl Unfinished {
     /// One that was started and has not moved yet goes on as well.
     pub fn new(l: Log) -> Option<Self> {
-        l.begun.then(|| Self { at: l.totals.at, total: l.totals, laps: l.laps.iter().map(|t| t.lap).collect(), effort: l.whole_effort(), apart: l.apart, highest: l.highest, trail: l.trail })
+        l.begun.then(|| Self { start: l.first.map(|p| p.at), at: l.totals.at, total: l.totals, laps: l.laps.iter().map(|t| t.lap).collect(), effort: l.whole_effort(), apart: l.apart, highest: l.highest, trail: l.trail })
     }
 }
 

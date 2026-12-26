@@ -63,10 +63,8 @@ impl App<'_> {
         self.dirty = true;
     }
     pub(crate) fn open_whole(&mut self, id: String) {
-        if self.whole_size.as_ref().is_none_or(|w| w.0 != id || w.1.is_err()) && self.getting.is_none() && matches!(self.wifi, Wifi::Online(_)) {
-            self.ask_size(id.clone());
-        }
         self.open_page(Page::Whole(id));
+        self.fetch_for_page();
     }
     /// How much all of a region would be.
     pub fn ask_size(&mut self, id: String) {
@@ -151,7 +149,7 @@ impl App<'_> {
         self.progress.map(|(d, t, _)| d * 100 / t.max(1)).or_else(|| self.arriving.as_ref().map(|a| a.percent()))
     }
     pub(crate) fn download(&mut self, plan: Plan) {
-        self.progress = Some((0, plan.tiles.len(), 0));
+        self.progress = Some((plan.skipped, plan.skipped + plan.tiles.len(), 0));
         self.send(Request::Download(Box::new(plan)));
     }
 
@@ -166,6 +164,9 @@ impl App<'_> {
             if result.is_err() {
                 self.resume_at = Some(now.wrapping_add(60_000));
             }
+            if matches!(self.pages.last().map(|p| &p.page), Some(Page::Whole(_))) {
+                self.fetch_for_page();
+            }
             self.say(result.as_ref().unwrap_or_else(|e| e), now);
         } else if self.auxiliary.take().is_some() {
             self.say(result.as_ref().unwrap_or_else(|e| e), now);
@@ -174,7 +175,7 @@ impl App<'_> {
                 Ok(name) => {
                     let percent = done * 100 / total.max(1);
                     let title = if crate::storage::square_of(&name).is_some() { name.rsplit_once(' ').map_or("", |n| n.0) } else { &name };
-                    let message = if percent < 99 { format!("{title}: {percent}% is here") } else { format!("{title} is ready") };
+                    let message = if done == total && total > 0 { format!("{title} is ready") } else { format!("{title}: {percent}% is here") };
                     self.say(&message, now);
                 }
                 Err(why) => {
@@ -200,6 +201,17 @@ mod tests {
     use super::*;
     use crate::net::NetEvent;
     use crate::ui::tests::requests;
+
+    #[test]
+    fn a_square_with_one_tile_missing_is_still_incomplete() {
+        let mut a = App::new(Vec::new(), None);
+        let plan = Plan::square((264, 181));
+        let total = plan.tiles.len();
+        a.download(plan);
+        a.on_net(NetEvent::Progress { done: total - 1, total, bytes: 42 }, 1000);
+        a.on_net(NetEvent::Finished(Ok("Town".into())), 1001);
+        assert_eq!(a.message.unwrap().0, "Town: 99% is here");
+    }
 
     #[test]
     fn queued_maps_follow_a_font_or_height_download() {

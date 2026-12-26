@@ -192,7 +192,7 @@ impl<'a> App<'a> {
                 }
                 v.push(r);
                 self.paragraph(&mut v, "Uses GPS and adjusts for daylight saving time.");
-                let now = self.by_clock().unwrap_or(0);
+                let now = self.utc().unwrap_or(0);
                 for (i, z) in ZONES.iter().enumerate() {
                     let c = Choice { by_hand: true, zone: Some(i as u8) };
                     let mut r = radio(z.0, self.zone == c, Act::Zone(c.zone));
@@ -430,6 +430,15 @@ impl<'a> App<'a> {
                 self.back(false);
             }
             Act::StartOver => {
+                // These preferences live on the device, outside the browser's setup file.
+                let defaults = crate::dev::Settings::default();
+                for s in [Setting::Sound, Setting::AutoLight] {
+                    self.settings.set(s, defaults.on(s));
+                }
+                if self.zone.by_hand {
+                    self.zone = Choice::default();
+                    self.zone_from = None;
+                }
                 self.set_setup(Default::default());
                 self.sensors.unplaced = self.sensors.measures();
                 self.back(true);

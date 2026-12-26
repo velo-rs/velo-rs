@@ -11,9 +11,12 @@
 //!
 //! Before a route has been begun, its last part may be the nearest: that of a loop runs past the rider's home, or
 //! ends not far from the start. Nobody wants to ride only that, so until then just the first part counts.
+//!
+//! Maps, recorded routes and the satellites may each be some metres off. Whoever rides beside the line, always about as far
+//! from it, is on the road that it means. Whoever leaves it gets farther and farther away.
 use crate::climbs::{steepness, Profile};
 use crate::geo::{bearing, closest_on_segment, norm360, turn, Pt};
-use crate::round::{begins, begun_at, closed, nearly, round, Round};
+use crate::round::{begins, begun_at, closed, nearly, round, unclear, Round};
 use crate::route::{Route, Turn};
 
 /// Metres from the line within which a fix counts as on the route.
@@ -22,6 +25,12 @@ const ON_M: f32 = 35.0;
 const REJOIN_M: f32 = 22.0;
 const LEAVE_FIXES: u8 = 3;
 const REJOIN_FIXES: u8 = 2;
+/// Still on the route for whoever rides beside it, and so many fixes until somebody beside it is back on it.
+const BESIDE_M: f32 = 50.0;
+const BESIDE_FIXES: u8 = 5;
+/// So much farther from it than in the last 50 metres is not beside it any more.
+const FARTHER_M: f32 = 12.0;
+const LATELY_M: f32 = 50.0;
 /// Below this speed a GPS heading is noise.
 const MOVING_MPS: f32 = 1.5;
 const ARRIVE_M: f32 = 20.0;
@@ -41,6 +50,9 @@ const ASIDE_M: f32 = 400.0;
 /// Whoever has left the route may be on a part of it that they cannot have reached along it yet: it was a short cut
 /// if they follow it so far, and only crossed otherwise.
 const LEAP_M: f32 = 150.0;
+/// Whoever has ridden so far by other roads and comes to the end has taken a short cut there. Nearer, it may be a stop at a
+/// place that the route passes twice.
+const SHORT_CUT_M: f32 = 1000.0;
 
 /// What has happened since the route was left.
 #[derive(Clone, Copy)]
@@ -83,6 +95,8 @@ pub struct Status {
     pub backwards: bool,
     /// The end was reached before.
     pub arrived: bool,
+    /// Metres from the rider to the end, in a straight line.
+    pub to_end: f32,
 }
 
 struct Match {
@@ -164,6 +178,9 @@ pub struct Navigator {
     aside: f32,
     left: Option<Left>,
     pub guided: bool,
+    /// How far from the line the rider has been lately, and whether they ride beside it.
+    usual: Option<f32>,
+    beside: bool,
 }
 
 impl Navigator {
@@ -213,6 +230,8 @@ impl Navigator {
             aside: 0.0,
             left: None,
             guided: false,
+            usual: None,
+            beside: false,
         };
         n.take(route);
         n
@@ -361,7 +380,13 @@ impl Navigator {
         let to = self.reach;
         let mut m = match self.state {
             // The start and the end lie side by side; which one it is shows on the way.
-            State::On if self.unsure.is_some() => self.search(pos, course, f32::MIN, to, false),
+            State::On if self.unsure.is_some() => {
+                // Once moving on the first road from the drawn start, keep that
+                // match through GPS drift towards a parallel road near the finish.
+                let leaving = self.began.is_some_and(|s| s <= REJOIN_M) && self.along < self.first_part()
+                    && self.unsure.is_some_and(|ridden| ridden > 0.0);
+                self.search(pos, course, f32::MIN, to, leaving)
+            }
             State::On | State::Finished => {
                 // Far enough ahead for a tunnel or a few lost fixes, not so far as the next lap.
                 // Known to ride against it: then that direction finds the right leg of a hairpin.
@@ -372,8 +397,9 @@ impl Navigator {
             State::Joining => self.search(pos, course, f32::MIN, to, false),
             State::Off => self.search_again(pos, course, moved, to),
         };
+        self.watch_beside(&m, course, moved);
         match self.state {
-            State::On if m.metres > ON_M + self.beside_the_gap(&m) => {
+            State::On if m.metres > self.width(&m) => {
                 self.streak += 1;
                 if self.streak >= LEAVE_FIXES {
                     self.streak = 0;
@@ -387,16 +413,16 @@ impl Navigator {
                 }
             }
             State::On | State::Finished => self.streak = 0,
-            State::Joining | State::Off if m.metres <= REJOIN_M => {
+            State::Joining | State::Off if m.metres <= REJOIN_M || self.beside && m.metres <= ON_M => {
                 self.streak += 1;
-                if self.streak >= REJOIN_FIXES {
+                if self.streak >= if m.metres <= REJOIN_M { REJOIN_FIXES } else { BESIDE_FIXES } {
                     self.state = State::On;
                     self.streak = 0;
                 }
             }
             State::Joining | State::Off => self.streak = 0,
         }
-        if self.state == State::Off && self.along > self.route.length() * 0.5 && self.unsure.is_none() && self.off_the_end(pos) < REJOIN_M {
+        if self.state == State::Off && self.along > self.route.length() * 0.5 && self.unsure.is_none() && self.off_the_end(pos) < REJOIN_M && self.short_cut() {
             // By another road, but there.
             m = self.back_to_the_end();
         }
@@ -414,7 +440,7 @@ impl Navigator {
         let (a, b) = (self.route.pts[m.seg], self.route.pts[m.seg + 1]);
         let along = self.route.dist[m.seg] + (self.route.dist[m.seg + 1] - self.route.dist[m.seg]) * m.t;
         // A fix too far away to trust must not drag the progress along.
-        if matches!(self.state, State::Off | State::Joining) || m.metres <= ON_M + self.beside_the_gap(&m) {
+        if matches!(self.state, State::Off | State::Joining) || m.metres <= self.width(&m) {
             self.along = along;
             self.seg = m.seg;
         }
@@ -424,8 +450,7 @@ impl Navigator {
         }
         if self.state == State::On && total - self.along < ARRIVE_M && self.unsure.is_none() {
             self.state = State::Finished;
-            // Not if it was only begun at the wrong end.
-            self.arrived |= self.along - self.began.unwrap_or(self.along) > 200.0f32.min(total / 2.0);
+            self.arrived = self.ridden();
         } else if self.state == State::Finished && total - self.along > 4.0 * ARRIVE_M && m.metres <= ON_M {
             self.state = State::On;
         }
@@ -442,9 +467,41 @@ impl Navigator {
             climb_left: self.climb_after.get(self.seg + 1).copied(),
             backwards: self.backwards,
             arrived: self.arrived,
+            to_end: self.off_the_end(pos),
         };
         self.last = Some(s);
         s
+    }
+
+    /// Whether so much of it has been ridden that its end is one, and it was not only begun at the wrong end.
+    pub fn ridden(&self) -> bool {
+        self.arrived || self.unsure.is_none() && self.began.is_some_and(|b| self.along - b > 200.0f32.min(self.route.length() / 2.0))
+    }
+    /// It ends where it begins, so another round may follow.
+    pub fn is_loop(&self) -> bool {
+        self.closed
+    }
+    /// The rider is as good as at the end, and nobody will come nearer to it.
+    pub fn arrive(&mut self) {
+        let m = self.back_to_the_end();
+        self.last.iter_mut().for_each(|l| (l.state, l.arrived, l.along, l.remaining, l.off_by) = (State::Finished, true, self.along, 0.0, m.metres));
+    }
+
+    /// Notices who rides in the direction of the route and does not get farther away from it. Without a course that goes on.
+    fn watch_beside(&mut self, m: &Match, course: Option<f32>, moved: f32) {
+        let usual = self.usual.unwrap_or(m.metres);
+        if course.is_some() {
+            self.beside = self.with_it(m, course) && m.metres - usual < FARTHER_M;
+        }
+        self.usual = Some(usual + (m.metres - usual) * (moved / LATELY_M).min(1.0));
+    }
+    /// So far from the line it is still the route.
+    fn width(&self, m: &Match) -> f32 {
+        if self.beside { BESIDE_M } else { ON_M }.max(ON_M + self.beside_the_gap(m))
+    }
+    /// Whether the end may be reached now, as far as the rider has ridden since they left the route.
+    fn short_cut(&self) -> bool {
+        self.left.is_none_or(|l| l.gone >= SHORT_CUT_M || self.route.length() - l.along <= 500.0 + 2.0 * l.gone)
     }
 
     /// The straight line between the ends of a recorded ride is no road, and the road beside it is right.
@@ -478,11 +535,14 @@ impl Navigator {
         let jumped = step < -25.0 || step > moved + 60.0;
         let ridden = if jumped { 0.0 } else { ridden + moved.min(60.0) };
         self.unsure = Some(ridden);
-        if ridden < SURE_M {
+        let along = self.along_of(&m);
+        // Where a loop comes past its start once more, the two parts of it have to part first.
+        if ridden < SURE_M || self.round.is_some() && ridden < ASIDE_M && unclear(&self.route, self.home, along) {
             return m;
         }
         self.unsure = None;
-        let along = self.along_of(&m);
+        // The first fixes may have been taken for its end.
+        self.began = Some((along - ridden).max(0.0));
         let Some(o) = self.round.filter(|_| !self.as_drawn) else { return m };
         let Some(at) = begins(&self.route, o, self.home, along - ridden, along) else { return m };
         let Some(r) = begun_at(&self.route, o, at) else { return m };
@@ -505,7 +565,7 @@ impl Navigator {
         }
         let n = self.search(pos, course, 0.0, 250.0 + speed * 8.0, false);
         let along = self.along_of(&n);
-        let on = n.metres <= REJOIN_M && along > 30.0 && !self.against(&n, course);
+        let on = along > 30.0 && (n.metres <= REJOIN_M && !self.against(&n, course) || n.metres <= ON_M && self.with_it(&n, course));
         // Towards the end the road may be the same one, in the other direction.
         let same = (along - self.along_of(&m)).abs() < 1.0;
         self.again = if on && (n.metres < m.metres || same || self.against(&m, course)) { self.again + 1 } else { 0 };
@@ -523,6 +583,10 @@ impl Navigator {
         self.route.dist[m.seg] + (self.route.dist[m.seg + 1] - self.route.dist[m.seg]) * m.t
     }
 
+    /// Whether the rider clearly goes in the direction of the route there.
+    fn with_it(&self, m: &Match, course: Option<f32>) -> bool {
+        course.is_some_and(|c| turn(c, bearing(self.route.pts[m.seg], self.route.pts[m.seg + 1])).abs() < 45.0)
+    }
     fn against(&self, m: &Match, course: Option<f32>) -> bool {
         course.is_some_and(|c| turn(c, bearing(self.route.pts[m.seg], self.route.pts[m.seg + 1])).abs() > 110.0)
     }
@@ -685,6 +749,67 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Seconds in which the rider was not on the route.
+    fn lost(s: &[Status]) -> usize {
+        s.iter().filter(|s| matches!(s.state, State::Off | State::Joining)).count()
+    }
+
+    #[test]
+    fn a_line_beside_the_road_is_still_the_road() {
+        let line = [(0.0, 0.0), (0.0, 2000.0), (2000.0, 2000.0)];
+        for by in [-40.0, -30.0, 30.0, 40.0] {
+            // They are beside it all the way, on either side.
+            let mut n = Navigator::new(route(&line, &[(1, Turn::Right)]));
+            let s = ride(&mut n, &[(by, 0.0), (by, 2000.0 - by), (2000.0, 2000.0 - by)]);
+            // Coming onto it from so far away takes longer; that it was begun is clear by then.
+            assert!(lost(&s) <= if by.abs() < 35.0 { 6 } else { s.len() }, "{by}: {}", lost(&s));
+            // Or get there little by little.
+            let mut n = Navigator::new(route(&line, &[(1, Turn::Right)]));
+            let s = ride(&mut n, &[(0.0, 0.0), (by, 600.0), (by, 1960.0)]);
+            assert!(lost(&s) <= 1, "{by}: {}", lost(&s));
+            assert!(s.last().unwrap().next.is_some_and(|(i, d)| i == 0 && d < 60.0), "the turn is told");
+        }
+        // Another round of a loop is begun beside it, too.
+        let ring = [(0.0, 0.0), (0.0, 1500.0), (1500.0, 1500.0), (1500.0, 0.0), (0.0, 0.0)];
+        let mut n = Navigator::new(route(&ring, &[]));
+        ride(&mut n, &[(0.0, 0.0), (0.0, 1500.0), (1500.0, 1500.0), (1500.0, 0.0), (0.0, 0.0), (-28.0, 50.0), (-28.0, 300.0)]);
+        assert_eq!(n.rounds, 1);
+    }
+
+    #[test]
+    fn a_wrong_road_is_noticed_wherever_it_leads() {
+        let line = [(0.0, 0.0), (0.0, 3000.0)];
+        // At a fork the way apart is short, and long where the roads hardly part.
+        for (degrees, within) in [(90.0, 60.0), (45.0, 60.0), (20.0, 70.0), (10.0, 80.0), (5.0, 80.0)] {
+            let (e, n) = crate::geo::sin_cos_deg(degrees);
+            let mut nav = Navigator::new(route(&line, &[]));
+            ride(&mut nav, &[(0.0, 0.0), (0.0, 1000.0)]);
+            let s = ride(&mut nav, &[(0.0, 1000.0), (e * 1500.0, 1000.0 + n * 1500.0)]);
+            let i = s.iter().position(|s| s.state == State::Off).unwrap();
+            assert!(s[i].off_by < within, "{degrees} degrees: {} m", s[i].off_by);
+        }
+        // The next street, which runs beside it: noticed on the way there, and not taken for it afterwards.
+        let mut nav = Navigator::new(route(&line, &[]));
+        ride(&mut nav, &[(0.0, 0.0), (0.0, 1000.0)]);
+        let s = ride(&mut nav, &[(0.0, 1000.0), (60.0, 1000.0), (60.0, 1800.0)]);
+        assert!(s[14..].iter().all(|s| s.state == State::Off));
+    }
+
+    #[test]
+    fn whoever_only_begins_beside_the_end_has_not_ridden_it() {
+        // The start of a loop is also its end, and the first position is a little before it.
+        let ring = [(0.0, 0.0), (0.0, 1500.0), (1500.0, 1500.0), (1500.0, 0.0), (0.0, 0.0)];
+        let mut n = Navigator::new(route(&ring, &[]));
+        ride(&mut n, &[(25.0, 0.0), (0.0, 0.0), (0.0, 900.0)]);
+        assert!(n.ridden() && !n.status().unwrap().arrived);
+        let s = ride(&mut n, &[(0.0, 900.0), (0.0, 1500.0), (1500.0, 1500.0), (1500.0, 0.0), (0.0, 0.0)]);
+        assert!(s.last().unwrap().arrived);
+        // A route from one place to another that is met at its end.
+        let mut n = Navigator::new(route(&[(0.0, 0.0), (0.0, 3000.0)], &[]));
+        let s = ride(&mut n, &[(0.0, 2950.0), (0.0, 3000.0), (0.0, 3100.0)]);
+        assert!(!n.ridden() && s.iter().all(|s| !s.arrived));
     }
 
     #[test]

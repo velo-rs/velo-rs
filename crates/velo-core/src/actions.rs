@@ -441,6 +441,12 @@ impl<'a> App<'a> {
     pub(crate) fn typing(&self) -> bool {
         matches!(self.pages.last().map(|o| &o.page), Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_)))
     }
+    /// For the simulated riders: what the unit says at the bottom of the screen, and whether a call can be answered there.
+    pub fn says(&self) -> Option<(String, bool)> {
+        let a = self.alert.as_ref().filter(|_| self.alert_shown())?;
+        let words = [&a.title, &a.line].into_iter().chain(&a.lines).filter(|t| !t.is_empty());
+        Some((words.map(String::as_str).collect::<Vec<_>>().join(" "), a.acts))
+    }
     /// Where it is, while it is on the screen.
     pub(crate) fn strip(&self) -> Option<Box4> {
         self.alert.as_ref().filter(|_| self.alert_shown()).map(|a| a.at())

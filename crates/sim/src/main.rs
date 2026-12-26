@@ -7,6 +7,7 @@
 //! sim selftest DATA.vpak                   checksums to compare with the emulated unit
 //! sim way DATA.vpak OUT.png --pos LAT,LON --to LAT,LON [--paved] [--gpx OUT.gpx]    looks for a way over the roads
 //! sim cues DATA.vpak                       the turns worked out from the map alone
+//! sim shifted DATA.vpak [--seed N] [--n N] rides on a map that is some metres off, and how the navigation copes with it
 //! sim monkey DATA.vpak [--seed N] [--steps N] [--storage FOLDER]    uses it at random and looks for faults
 //! sim fuzz DATA.vpak [--seed N] [--steps N] [--samples FOLDER]    hands damaged files to all that reads files
 //! sim bench DATA.vpak                      how long frames take here, per scale
@@ -18,6 +19,7 @@ mod fuzz;
 mod gaps;
 mod live;
 mod loops;
+mod shifted;
 mod starts;
 mod mapmem;
 mod ground;
@@ -190,7 +192,7 @@ fn pace(file: &str) -> Result<(), String> {
 }
 
 /// What does as the unit does, for as long as one likes. All that they take from the memory is looked at.
-const TESTS: [&str; 14] = ["monkey", "fuzz", "loops", "starts", "far", "ways", "gaps", "hard", "climb", "ride", "rode", "bends", "long", "lean"];
+const TESTS: [&str; 15] = ["monkey", "fuzz", "loops", "starts", "far", "ways", "gaps", "shifted", "hard", "climb", "ride", "rode", "bends", "long", "lean"];
 fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let above = std::env::var("PLAIN").ok().and_then(|k| k.parse::<usize>().ok()).map(|k| k << 10);
@@ -349,7 +351,9 @@ fn run(a: Vec<String>) -> Result<(), String> {
             live::run(name.map(|s| s.as_str()), has("--online"), port, &folder, move |s| {
                 let r = r.as_ref()?;
                 let (p, c) = at(r, (s as f32 * speed) % r.length());
-                Some(fix(p, c))
+                // The clock of the computer. If it stood still, nothing of the ride would be recorded.
+                let t = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as u32);
+                Some(Fix { time_s: Some(t % 86_400), day: Some(t / 86_400), ..fix(p, c) })
             })
         }
         "shot" => {
@@ -852,6 +856,10 @@ fn run(a: Vec<String>) -> Result<(), String> {
         "gaps" => {
             let m = pack::Pack::open(read(&a[1])?).ok().and_then(|p| p.part(pack::MAP)).and_then(|m| Map::open(m).ok()).ok_or("no map")?;
             gaps::run(velo_core::map::Atlas::new(vec![m]), seed, num("--n").unwrap_or(8.0) as u32)
+        }
+        "shifted" => {
+            let m = pack::Pack::open(read(&a[1])?).ok().and_then(|p| p.part(pack::MAP)).and_then(|m| Map::open(m).ok()).ok_or("no map")?;
+            shifted::run(velo_core::map::Atlas::new(vec![m]), seed, num("--n").unwrap_or(8.0) as u32)
         }
         "hard" => {
             let mut maps = vec![];

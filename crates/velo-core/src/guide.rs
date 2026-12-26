@@ -66,13 +66,27 @@ pub(crate) struct Finder {
     pub search: Option<Search>,
     pub(crate) last_id: u32,
     /// Since when the rider has been neither on the route nor on a way to it.
-    lost: Option<u32>,
+    pub(crate) lost: Option<u32>,
     /// When a search last found nothing; the next one waits a little.
     failed: Option<u32>,
     /// The rider wants no way now. That holds until they are on the route again or ask for one.
     declined: bool,
+    /// Since when the rider has been hardly moving near the end.
+    pub stays: Option<u32>,
     /// Where on the route the rider last was; `None` if they never were.
     pub left_at: Option<f32>,
+}
+
+impl Finder {
+    /// Nothing is followed or looked for any more. Questions go on being counted, or a late answer to an old one would pass
+    /// for that to a new one.
+    pub fn forget(&mut self) {
+        *self = Finder { last_id: self.last_id, ..Finder::default() };
+    }
+    /// The way has served.
+    pub fn end_way(&mut self) {
+        (self.way, self.search, self.lost, self.stays) = (None, None, None, None);
+    }
 }
 
 /// The scale the map moves to by itself.
@@ -98,7 +112,14 @@ pub(crate) enum Notice {
     WrongWay,
     /// Too fast for a bend: see `App::bend`.
     Bend(bool),
-    Arrived,
+}
+/// What a card is about, to know the same one again.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Hint {
+    Turn,
+    Off,
+    WrongWay,
+    Bend,
 }
 
 impl<'a> App<'a> {
@@ -130,7 +151,7 @@ impl<'a> App<'a> {
     }
     /// The time of day at the end, as it is shown.
     pub(crate) fn arrival(&self) -> Option<String> {
-        Some(self.units().clock((self.local_time()? + self.seconds_to_go()? as u32) % 86_400))
+        Some(self.units().clock(self.local_time_in(self.seconds_to_go()? as u32)?))
     }
     /// Metres left to the end, over the way back if there is one.
     pub(crate) fn to_go(&self) -> Option<f32> {
@@ -178,8 +199,7 @@ impl<'a> App<'a> {
     pub(crate) fn notice(&self) -> Notice {
         let Some(s) = self.status() else { return Notice::None };
         match s.state {
-            // Whoever rides on afterwards knows that.
-            State::Finished if s.off_by < 150.0 => Notice::Arrived,
+            // See `arrive`.
             State::Finished => Notice::None,
             State::On if s.arrived && s.backwards => Notice::None,
             // Asked whether to turn the route instead: that is enough for now.
@@ -289,6 +309,7 @@ impl<'a> App<'a> {
         }
         self.zoom.speed += (f.speed_mps - self.zoom.speed) * 0.2;
         let renewed = self.nav.as_ref().map(|n| (n.renewed, n.rounds));
+        let was_over = self.round_over();
         let guided = self.finder.way.as_ref().and_then(|w| w.nav.status()).is_some_and(|s| s.state == State::On);
         let route = self.nav.as_mut().map(|n| {
             n.guided = guided;
@@ -314,8 +335,11 @@ impl<'a> App<'a> {
             }
             self.finder.declined = false;
         }
-        let way = self.finder.way.as_mut().map(|w| w.nav.update(pos, f.course, f.speed_mps));
-        self.follow_way(route, way, now);
+        if let Some(w) = self.finder.way.as_mut() {
+            w.nav.update(pos, f.course, f.speed_mps);
+        }
+        self.watch_end(was_over, now);
+        self.follow_way(now);
         self.watch_pace(now);
         let bend = self.watch_bends();
         let beep = self.warn(now);
@@ -368,10 +392,10 @@ impl<'a> App<'a> {
             n.set_off(*h);
         }
         self.nav = Some(n);
-        self.finder = Finder::default();
+        self.finder.forget();
         (self.beeped, self.hint, self.hushed, self.paced) = (None, None, None, None);
         (self.bend, self.bend_said, self.peek, self.climbing) = (None, None, None, None);
-        (self.was_off, self.was_there, self.lost_said) = (false, false, None);
+        (self.was_off, self.lost_said) = (false, None);
         self.dirty = true;
         self.save_settings();
     }
@@ -402,11 +426,14 @@ impl<'a> App<'a> {
     }
 
     /// Ends a way that has served, and starts a search when one is needed.
-    fn follow_way(&mut self, route: Option<Status>, way: Option<Status>, now: u32) {
+    fn follow_way(&mut self, now: u32) {
+        let of = |n: Option<&Navigator>| n.and_then(|n| n.status().copied());
+        let (route, way) = (of(self.nav.as_ref()), of(self.finder.way.as_ref().map(|w| &w.nav)));
         let on = route.is_some_and(|s| s.state == State::On);
-        if let (Some(w), Some(s)) = (&self.finder.way, way) {
+        if let Some(w) = &self.finder.way {
             let there = match &w.aim {
-                Aim::Place(..) => s.state == State::Finished,
+                // See `watch_end`.
+                Aim::Place(..) => false,
                 // Any point of the route will do, but after a closed stretch it has to be the far end of it.
                 Aim::Back => on,
                 // Its other parts may be crossed on the way there.
@@ -414,18 +441,11 @@ impl<'a> App<'a> {
                 Aim::Around(skip) => on && route.is_some_and(|r| r.along > (w.joins - 60.0).max(w.began + skip * 0.5)),
             };
             if there {
-                let (place, start) = (matches!(w.aim, Aim::Place(..)), w.aim == Aim::Start);
-                self.finder.way = None;
+                let start = w.aim == Aim::Start;
+                self.finder.end_way();
                 if let Some(n) = self.nav.as_mut().filter(|_| start) {
                     n.at_start();
                 }
-                if place {
-                    self.say("You are there", now);
-                    self.play(Sound::Arrived);
-                    // It is not gone on with after a restart.
-                    self.save_soon();
-                }
-                self.finder.lost = None;
                 return;
             }
         }
@@ -439,8 +459,14 @@ impl<'a> App<'a> {
             return;
         }
         let since = *self.finder.lost.get_or_insert(now);
+        if passed(now, since) <= PATIENCE_MS || self.fix.speed_mps <= 1.0 {
+            return;
+        }
+        if self.about_there() {
+            return self.arrive(now);
+        }
         let idle = self.finder.search.is_none() && self.opt(crate::setup::Opt::Reroute) == 0;
-        if passed(now, since) > PATIENCE_MS && self.fix.speed_mps > 1.0 && idle && !self.finder.declined && self.finder.failed.is_none_or(|t| passed(now, t) >= RETRY_MS) {
+        if idle && !self.finder.declined && self.finder.failed.is_none_or(|t| passed(now, t) >= RETRY_MS) {
             let aim = self.finder.way.as_ref().map_or_else(|| self.way_to_it(), |w| w.aim.clone());
             self.seek(aim, now);
         }
@@ -521,6 +547,8 @@ impl<'a> App<'a> {
                 self.finder.search.iter_mut().for_each(|s| s.again = true);
                 return;
             }
+            // Looked for anew, a few steps before it.
+            Err(why) if why == crate::roads::THERE && matches!(s.aim, Aim::Place(..)) && self.on_a_way() => return self.arrive(now),
             Err(why) => {
                 self.finder.failed = Some(now);
                 return self.say(&why, now);
@@ -563,11 +591,10 @@ impl<'a> App<'a> {
         // Which card it is, and how urgent: when that changes, the card is news again.
         let key = match self.notice() {
             Notice::None => None,
-            Notice::Turn(i, d) => Some(((1, i, way), self.stage_of(d, v))),
-            Notice::Off(_, _, was_on) => Some(((2, was_on as usize, way), 2)),
-            Notice::WrongWay => Some(((3, 0, way), 2)),
-            Notice::Arrived => Some(((4, 0, way), 0)),
-            Notice::Bend(late) => Some(((5, self.bend.map_or(0, |b| b.bend.apex as usize), way), 1 + late as u8)),
+            Notice::Turn(i, d) => Some(((Hint::Turn, i, way), self.stage_of(d, v))),
+            Notice::Off(_, _, was_on) => Some(((Hint::Off, was_on as usize, way), 2)),
+            Notice::WrongWay => Some(((Hint::WrongWay, 0, way), 2)),
+            Notice::Bend(late) => Some(((Hint::Bend, self.bend.map_or(0, |b| b.bend.apex as usize), way), 1 + late as u8)),
         };
         if key != self.hint.map(|h| h.0) {
             self.hint = key.map(|k| (k, now));
@@ -582,14 +609,6 @@ impl<'a> App<'a> {
             if off && self.lost_said.is_none_or(|t| passed(now, t) > LOST_AGAIN_MS) {
                 self.lost_said = Some(now);
                 return Some(Sound::Lost);
-            }
-        }
-        let there = matches!(self.notice(), Notice::Arrived);
-        if there != self.was_there {
-            self.was_there = there;
-            // Not when the unit is switched on at the end of the last ride.
-            if there && self.fix.speed_mps > 0.5 {
-                return Some(Sound::Arrived);
             }
         }
         let n = self.guide()?;
@@ -790,13 +809,13 @@ fn nearest_along(r: &Route, p: Pt, from: f32, to: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::net::NetEvent;
     use crate::route::Cue;
     use alloc::vec;
 
-    fn at(e: f32, n: f32) -> Pt {
+    pub(crate) fn at(e: f32, n: f32) -> Pt {
         let o = Pt::from_lat_lon(45.0, 6.0);
         let k = o.metres_per_unit();
         Pt::new(o.x + (e / k) as i32, o.y - (n / k) as i32)
@@ -808,7 +827,7 @@ mod tests {
         by_itself(App::new(vec![], Some(Route::new("R".into(), pts, vec![], cues))))
     }
     /// The ride begins by itself, so nobody asks for it.
-    fn by_itself(mut a: App) -> App {
+    pub(crate) fn by_itself(mut a: App) -> App {
         a.set_opt(crate::setup::Opt::Record, 1);
         a
     }
@@ -894,8 +913,8 @@ mod tests {
     }
 
     /// A big loop that ends 600 m beside its start; its last kilometres run past the rider's home.
-    const LOOP: [(f32, f32); 5] = [(0.0, 0.0), (0.0, 6000.0), (7000.0, 6000.0), (7000.0, -600.0), (0.0, -600.0)];
-    fn drawn(p: &[(f32, f32)]) -> Route {
+    pub(crate) const LOOP: [(f32, f32); 5] = [(0.0, 0.0), (0.0, 6000.0), (7000.0, 6000.0), (7000.0, -600.0), (0.0, -600.0)];
+    pub(crate) fn drawn(p: &[(f32, f32)]) -> Route {
         let mut pts = vec![];
         for w in p.windows(2) {
             let n = (libm::hypotf(w[1].0 - w[0].0, w[1].1 - w[0].1) / 20.0) as usize;
@@ -906,7 +925,7 @@ mod tests {
         Route::new("R".into(), pts, vec![], vec![Cue { point: last, turn: Turn::Arrive, exit: 0, road: "".into() }])
     }
     /// Rides along the corners, a fix each second, and answers no question. Returns the time.
-    fn along(a: &mut App, p: &[(f32, f32)], mut t: u32) -> u32 {
+    pub(crate) fn along(a: &mut App, p: &[(f32, f32)], mut t: u32) -> u32 {
         for w in p.windows(2) {
             let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
             let l = libm::hypotf(dx, dy);
@@ -953,7 +972,10 @@ mod tests {
             let s = a.status().unwrap();
             assert!(s.state == State::On && !s.arrived && (s.remaining - 7000.0).abs() < 100.0, "gap {gap}: {s:?}");
             along(&mut a, &[p[3], p[4]], t);
-            assert!(a.status().unwrap().arrived && asked(&mut a).is_empty(), "gap {gap}");
+            // Only where it ends at its start may another round follow.
+            assert!(a.nav.is_some() == (gap == -40.0) && a.round_over() == a.nav.is_some(), "gap {gap}");
+            let all: Vec<Request> = core::iter::from_fn(|| a.next_request()).collect();
+            assert!(all.contains(&Request::Play(Sound::Arrived)) && !all.iter().any(|r| matches!(r, Request::FindWay(..))), "gap {gap}");
         }
     }
 

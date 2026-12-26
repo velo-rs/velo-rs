@@ -851,11 +851,11 @@ impl Joiner {
     }
 }
 
-#[cfg(test)]
-pub mod tests {
-    use super::*;
+/// Small server tiles for the tests and the simulator.
+#[cfg(not(target_os = "espidf"))]
+pub mod sample {
+    use alloc::vec::Vec;
     use crate::bytes::{put_svar, put_var};
-    use crate::map::Tile;
 
     fn msg(out: &mut Vec<u8>, f: u32, b: &[u8]) {
         put_var(out, f << 3 | 2);
@@ -864,7 +864,7 @@ pub mod tests {
     }
     type Spec<'a> = (u32, &'a [(&'a str, &'a str)], &'a [(i32, i32)]);
     /// A small online tile, written the way the server writes them.
-    pub fn sample(layers: &[(&str, &[Spec])]) -> Vec<u8> {
+    pub fn tile(layers: &[(&str, &[Spec])]) -> Vec<u8> {
         let mut t = Vec::new();
         for (name, features) in layers {
             let (mut l, mut keys, mut values) = (Vec::new(), Vec::new(), Vec::new());
@@ -905,6 +905,14 @@ pub mod tests {
         }
         t
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::sample::tile as sample;
+    use crate::map::Tile;
+
     fn town() -> Vec<u8> {
         sample(&[
             ("water", &[(3, &[("class", "lake")], &[(0, 0), (500, 0), (500, 500), (0, 500)])]),

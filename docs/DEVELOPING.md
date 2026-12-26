@@ -79,10 +79,11 @@ target/release/sim shot MAP.vpak shot.png --at 1.2      # one screen, 1.2 km int
 ```sh
 cargo test --locked --profile strict --workspace
 cargo test --locked --profile strict -p velo-core -p library -p debug-page --no-default-features
+cargo test --locked --profile strict -p sim --no-default-features --test riders
 cargo clippy --locked --workspace --all-targets
 ```
 
-The first line runs all tests with the developer build, the second one those of the standard build. The profile `strict` is as fast as a release, but stops at every overflow and every wrong assumption.
+The first line runs all tests with the developer build. The next two run the standard build and its rider simulations. The profile `strict` is as fast as a release, but stops at every overflow and every wrong assumption.
 
 Clippy has nothing to say, and should keep it that way. Four of its lints are a matter of taste, and are turned off in [Cargo.toml](../Cargo.toml).
 
@@ -90,7 +91,17 @@ The code is laid out by hand. Do not run `cargo fmt`.
 
 ### Simulating rides
 
-This runs rides, loops, searches, lost satellites, random users, damaged files and a ride of 72 hours, side by side:
+The [rider tests](../crates/sim/tests/riders) follow a task from Home with the same buttons and touches as on the unit. Some of them are whole rides: through an unfamiliar town, down a pass with calls and cars, a long day with a restart, and home to the web page. They draw the screens and check the files in a temporary folder. GPS, sensors, Wi-Fi and phone replies are simulated. To see the inputs in order, run
+
+```sh
+cargo test --locked --profile strict -p sim --test riders -- --nocapture --test-threads 1
+```
+
+For example, the button test starts a ride with two presses, travels 200 m and saves it with six. A second run delivers a message just before the last press. Only dismissing it should cost an extra press.
+
+To look at the screens too, set `PICTURES` to a folder for them.
+
+The longer simulation runs rides, loops, searches, imprecise maps, lost satellites, random users, damaged files and a ride of 72 hours side by side.
 
 ```sh
 cargo build --locked --release --workspace --bins
@@ -98,15 +109,19 @@ tools/test_map.py out/test                              # a small map of Liechte
 tools/simulate.sh out/test/test.vpak out/simulated      # a number at the end: so many times more
 ```
 
+Liechtenstein is too small for ways of more than 20 km. The simulation says what it could not try.
+
 You can also run one of them alone:
 
 | Command | What it does |
 | --- | --- |
 | `sim monkey MAP.vpak` | Somebody who presses everything. `--seed N` and `--steps N` choose another one. |
-| `sim fuzz MAP.vpak` | Damaged files for everything that reads one, with the same options |
-| `sim long` | 72 hours with interrupted writes, restarts, and the FIT file at the end |
+| `sim fuzz MAP.vpak` | Reads a clean offline package before trying damaged copies. Uses locally generated tiles when no samples are supplied. |
+| `sim long` | Checks the ride list, FIT times, laps, sensor readings and the route made from a 72-hour ride with interrupted writes. |
 | `sim long 40` | The memory that a ride of 40 hours needs |
 | `sim ride MAP.vpak FOLDER --every 10` | The whole ride, with a picture every 10 seconds |
+| `sim loops MAP.vpak` | Loops that are begun at their start, elsewhere, or the other way round. `--seed N` and `--n N` choose others. |
+| `sim shifted MAP.vpak` | The same rides on lines that run 0 to 40 m beside the road: false alarms, wrong roads, and where the ride ends |
 | `sim climb MAP.vpak FOLDER --watts 230` | Somebody rides up, and what the unit shows |
 | `sim replay MAP.vpak TRACK.gpx` | Checks the navigation on a recorded track |
 | `sim pace RIDE.gpx` | How good the time to go would have been on a recorded ride |
@@ -239,9 +254,19 @@ The emulator test signs its updates with a key that is made for it and thrown aw
 1. Set the same version in [Cargo.toml](../Cargo.toml) and [firmware/Cargo.toml](../firmware/Cargo.toml), and add a row for it to the [version history](HISTORY.md).
 2. Push a tag with that version, such as `v1.2.3`.
 
-If all jobs pass, GitHub publishes a ZIP file for each build and `SHA256SUMS`. Each ZIP file has the three files from [Building the firmware](#building-the-firmware), the README and the licences.
+If all jobs pass, GitHub signs both builds, and publishes a ZIP file for each and `SHA256SUMS`. Each ZIP file has the three files from [Building the firmware](#building-the-firmware), the signatures `velo-fw.sig` and `velo-page.sig`, the README and the licences. With the signatures, everybody can [send a release to a unit](MANUAL.md#updating-vélo-rs) that has one already.
 
-The firmware of a release contains the public key [release-ota.pub](../firmware/release-ota.pub). It accepts updates and a web page only from somebody who has the private key to it. The web page in the ZIP file is not signed, so without that key it cannot be installed.
+### The key of the releases
+
+The releases have a key of their own, so that yours stays on your computer. The firmware of a release contains the public half, [release-ota.pub](../firmware/release-ota.pub). The private half is a secret on GitHub, which only the job that signs gets to see. This makes both, once:
+
+```sh
+target/release/ota keygen release                                 # keys/release-ota.key and firmware/release-ota.pub
+gh api -X PUT 'repos/{owner}/{repo}/environments/release'
+gh secret set OTA_KEY --env release < keys/release-ota.key
+```
+
+Commit `release-ota.pub`. Keep a copy of `release-ota.key`: GitHub does not show it again, and a unit with a release accepts nothing else over Wi-Fi. On GitHub, under **Settings > Environments > release**, allow only tags that begin with `v`.
 
 ## Updates over Wi-Fi
 
@@ -253,6 +278,8 @@ target/release/ota page http://192.168.1.50/123456      # only the web page
 The address is under **Settings > Web page** on the unit.
 
 `ota keygen` makes two keys. `firmware/ota.pub` is built into the firmware. `keys/ota.key` signs what the unit should accept: keep it to yourself, and keep a copy. If you lose it, you can update only by cable, with a firmware that has a new key.
+
+`ota sign FOLDER` signs a firmware and its web page ahead of time, for people without the key. The two `.sig` files are the headers of the request, so `curl` can send them. If they are beside a file, `ota push` and `ota page` try them first, and then your own key.
 
 ### How an update goes
 

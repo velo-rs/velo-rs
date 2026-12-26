@@ -12,6 +12,10 @@ const GAP_M: f32 = 150.0;
 const SAME_ROAD_M: f32 = 20.0;
 /// Out and back may differ for so long, as at a roundabout.
 const APART_M: f32 = 90.0;
+/// So much of a loop is its beginning, and as much its end.
+const BEGIN_M: f32 = 1000.0;
+/// What is so near to where somebody sets off is at their door.
+const DOOR_M: f32 = 300.0;
 /// Turns so near the seam belong to the way that is not ridden.
 const SEAM_M: f32 = 25.0;
 
@@ -149,6 +153,18 @@ pub fn begun_at(r: &Route, o: Round, at: f32) -> Option<Route> {
     Some(n)
 }
 
+/// Neither the first part of a loop nor the last.
+fn later(r: &Route, along: f32) -> bool {
+    (BEGIN_M..r.length() - BEGIN_M).contains(&along)
+}
+/// Whether somebody who set off at its start, and seems to be on a later part of it, may as well be on its first one, which is
+/// right beside that.
+pub fn unclear(r: &Route, home: Option<Pt>, along: f32) -> bool {
+    let k = r.pts[0].metres_per_unit();
+    let near = |p: Pt, d: f32, m: f32| place(r, d).units_to(p) * k < m;
+    later(r, along) && home.is_some_and(|h| near(h, 0.0, DOOR_M)) && (0..=(BEGIN_M / 20.0) as usize).any(|i| near(place(r, along), i as f32 * 20.0, 60.0))
+}
+
 /// Where a loop begins for somebody who set off at `home`, came onto it at `joined`, and is on it at `along`.
 /// `None` if that is where it was drawn from.
 pub fn begins(r: &Route, o: Round, home: Option<Pt>, joined: f32, along: f32) -> Option<f32> {
@@ -161,9 +177,11 @@ pub fn begins(r: &Route, o: Round, home: Option<Pt>, joined: f32, along: f32) ->
     let joined = if joined < -15.0 { l + joined } else { joined.max(0.0) };
     let k = r.pts[0].metres_per_unit();
     let far = |p: Pt| home.map_or(f32::MAX, |h| h.units_to(p) * k);
-    if far(r.pts[0]) < 300.0 {
-        // Home is where it ends. Unless they have only just begun, a little before the start.
-        return (joined > l * 0.5 && l - joined < 1000.0).then_some(joined);
+    if far(r.pts[0]) < DOOR_M {
+        // Home is where it ends. Unless they have only just begun, a little before the start. Or it passes their door once more,
+        // and they ride that part of it first: then there is as much of it left as for everybody else.
+        let again = later(r, joined) && far(place(r, joined)) < DOOR_M;
+        return (joined > l * 0.5 && l - joined < BEGIN_M || again).then_some(joined);
     }
     // From the next car park.
     if joined < 300.0 {
@@ -174,12 +192,12 @@ pub fn begins(r: &Route, o: Round, home: Option<Pt>, joined: f32, along: f32) ->
         return Some(joined.clamp(o.from, o.to));
     }
     // It passes their door: there it ends, though they took another road at first. But not if that leaves out much of it.
-    if far(place(r, joined)) < 300.0 {
+    if far(place(r, joined)) < DOOR_M {
         return Some(joined.clamp(o.from, o.to));
     }
     let all = o.to - o.from;
     let door = (0..=(all / 25.0) as usize).map(|i| o.from + i as f32 * 25.0).min_by(|a, b| far(place(r, *a)).total_cmp(&far(place(r, *b))));
-    let door = door.filter(|d| far(place(r, *d)) < 300.0 && libm::fmodf(joined - d + all, all) < all * 0.25);
+    let door = door.filter(|d| far(place(r, *d)) < DOOR_M && libm::fmodf(joined - d + all, all) < all * 0.25);
     Some(door.unwrap_or(joined).clamp(o.from, o.to))
 }
 
@@ -228,6 +246,23 @@ mod tests {
             d += 6.0;
         }
         v
+    }
+
+    #[test]
+    fn drift_onto_a_parallel_road_does_not_move_the_start_of_a_loop() {
+        // The last 320 m run north beside the first road, then round the block.
+        let r = drawn(&[(0.0, 0.0), (0.0, 1000.0), (-1000.0, 1000.0), (-1000.0, -500.0),
+            (10.0, -500.0), (10.0, 100.0), (110.0, 100.0), (110.0, 0.0), (0.0, 0.0)]);
+        let mut n = Navigator::new(r);
+        for _ in 0..5 {
+            n.update(at(0.0, 0.0), None, 0.0);
+        }
+        for y in (5..=100).step_by(5) {
+            let drift = if (30..=85).contains(&y) { 9.0 } else { 0.0 };
+            let s = n.update(at(drift, y as f32), Some(0.0), 5.0);
+            assert!((s.along - y as f32).abs() < 15.0, "after {y} m: {s:?}");
+        }
+        assert_eq!(n.renewed, 0);
     }
 
     #[test]
@@ -281,6 +316,26 @@ mod tests {
             assert!((4940.0..=5000.0).contains(&end), "from {from}: over after {end}");
             assert!(s.iter().skip(3).all(|s| s.state != State::Off && !s.backwards));
             assert!(s.iter().skip(12).collect::<Vec<_>>().windows(2).all(|w| w[1].remaining - w[0].remaining < 12.0), "from {from}");
+        }
+    }
+
+    /// From where a loop comes past its own start again, some take the first part of it and some the later one.
+    #[test]
+    fn a_loop_that_passes_its_start_halfway_is_ridden_whole_either_way() {
+        // Across the road at the start, and 70 m from it.
+        let eight = drawn(&[(0.0, 0.0), (0.0, 1000.0), (-1000.0, 1000.0), (-1000.0, -70.0), (1000.0, -70.0), (1000.0, -1000.0), (0.0, -1000.0), (0.0, 0.0)]);
+        // For 200 m on the same road, in the same direction. Only then do they part.
+        let shared = drawn(&[(0.0, 0.0), (0.0, 1000.0), (1000.0, 1000.0), (1000.0, -500.0), (12.0, -500.0), (12.0, 200.0), (-1000.0, 200.0), (-1000.0, -1000.0), (0.0, -1000.0), (0.0, 0.0)]);
+        for (r, halfway) in [(eight, 4070.0), (shared, 4988.0)] {
+            let l = r.length();
+            for from in [0.0, halfway] {
+                let mut n = Navigator::new(r.clone());
+                let s = rides(&mut n, &r, from, l + 200.0);
+                let (left, end) = (s[80].remaining, s.iter().position(|s| s.state == State::Finished).unwrap_or(0) as f32 * 6.0);
+                assert!((left - (l - 480.0)).abs() < 60.0, "from {from} of {l}: {left} to go after 480 m");
+                assert!((end - l).abs() < 60.0, "from {from} of {l}: over after {end}");
+                assert!(s.iter().filter(|s| s.state == State::Off || s.backwards).count() < 4, "from {from} of {l}");
+            }
         }
     }
 

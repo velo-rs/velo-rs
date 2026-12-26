@@ -29,6 +29,8 @@ pub(crate) struct Recorder {
     lines: Vec<u8>,
     /// The totals as they were at the last line. What is ridden while nothing is recorded is not in the file.
     sums: Option<[u8; log::LINE]>,
+    /// For the local time of the file name, even if summer time changes on the way.
+    first: Option<u32>,
     /// Unix time of the last line, and when lines were last handed over.
     last: Option<u32>,
     sent: u32,
@@ -119,7 +121,7 @@ impl<'a> App<'a> {
         let (u, r) = (self.units(), &self.ride);
         let line = format!("{} in {}", u.length(r.metres), span(r.moving_ms));
         let enough = r.metres >= MIN_SAVE_M;
-        self.end_ride(true, now);
+        self.end_all(true, now);
         self.message = None;
         // The storage worker reports whether a FIT file could actually be saved.
         self.tell(Icon::Finish, "Ride finished", if enough { line } else { String::from("Ride too short to save") }, crate::sound::Sound::Done, now);
@@ -170,6 +172,7 @@ impl<'a> App<'a> {
             self.rec.begun = true;
             self.rec.sent = now;
         }
+        self.rec.first.get_or_insert(at);
         self.rec.last = Some(at);
         for l in self.ride.laps.iter().skip(self.rec.laps) {
             self.rec.lines.extend(log::lap(at, *l));
@@ -210,7 +213,8 @@ impl<'a> App<'a> {
         }
         self.flush(now);
         if self.rec.begun {
-            self.send(Request::EndRide { keep, ahead: self.ahead() });
+            let ahead = self.rec.first.map_or(0, |t| self.zone.ahead(t));
+            self.send(Request::EndRide { keep, ahead });
         }
         if !self.by_hand() {
             self.say("Ride reset", now);
@@ -249,7 +253,7 @@ impl<'a> App<'a> {
         }
         // The reminders go on from here, too.
         self.watch.remind = whole.moving_ms / 60_000;
-        (self.rec.begun, self.rec.laps) = (true, laps);
+        (self.rec.begun, self.rec.laps, self.rec.first) = (true, laps, u.start);
         // Started before the time was known, it does not say when that was.
         self.rec.last = self.rec.last.max(Some(u.at).filter(|at| *at >= TRUE_FROM));
         self.dirty = true;

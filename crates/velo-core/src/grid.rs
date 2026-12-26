@@ -130,6 +130,13 @@ impl<'a> App<'a> {
         }
     }
 
+    /// A download can resume after a restart, before the rider opens its outline.
+    pub(crate) fn region_squares(&self, id: &str) -> &[(u32, u32)] {
+        self.outline.as_ref().filter(|o| o.id == id).map(|o| o.squares.as_slice())
+            .or_else(|| self.storage.as_ref()?.regions.iter().find(|r| r.id == id).map(|r| r.squares.as_slice()))
+            .unwrap_or_default()
+    }
+
     /// How many of a region's squares are here.
     pub(crate) fn squares_here(&self, id: &str, squares: &[(u32, u32)]) -> usize {
         self.storage.as_ref().map_or(0, |s| s.here(id, squares).len())

@@ -352,8 +352,6 @@ impl<'a> App<'a> {
         let mut then = None;
         let (big, small, bg) = match notice {
             Notice::None => return None,
-            Notice::Arrived if map.is_none() && !fresh => return None,
-            Notice::Arrived => ("Arrived".into(), String::new(), th.banner),
             Notice::WrongWay => ("Wrong way".into(), "Turn round".into(), th.alert),
             Notice::Bend(late) => {
                 let b = self.bend.as_ref()?;
@@ -449,7 +447,7 @@ impl<'a> App<'a> {
             let (ix, iy) = (22, h / 2);
             let notice = self.notice();
             let sign = match notice {
-                Notice::Turn(..) | Notice::Arrived => th.alert,
+                Notice::Turn(..) => th.alert,
                 Notice::Bend(false) => th.turn,
                 _ => k.bg,
             };
@@ -465,7 +463,7 @@ impl<'a> App<'a> {
                 }
                 Notice::WrongWay => icons::draw(c, Icon::UTurn, Size::Large, ix, iy, ink),
                 Notice::Off(_, way, _) => arrow(c, ix as f32, iy as f32, way - self.view().up, ink),
-                _ => icons::draw(c, Icon::Finish, Size::Large, ix, iy, ink),
+                Notice::None => {}
             }
             let room = w - 55 - if k.then.is_some() { 30 } else { 0 };
             let t = if (h >= 52 || k.small.is_empty()) && f.title.width(&k.big) <= room {

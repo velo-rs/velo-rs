@@ -9,6 +9,7 @@ use velo_core::map::{Atlas, Map, Tile};
 use velo_core::net::Config;
 use velo_core::nmea::Fix;
 use velo_core::online::Plan;
+use velo_core::package::{self, Package};
 use velo_core::raster::Canvas;
 use velo_core::regions::{self, Outline};
 use velo_core::ride::{Lap, Ride};
@@ -97,17 +98,18 @@ pub fn long(hours: u32) -> Result<(), String> {
     let l = library::Library::new(&dir, |_| Some((4 << 30, 3 << 30)));
     let (o, mut r) = (Pt::from_lat_lon(45.06, 6.04), Ride::default());
     let mut lost = 0;
-    let measure = |what: &str, f: &mut dyn FnMut() -> String| {
+    fn measure<T>(what: &str, f: impl FnOnce() -> T) -> T {
         let (before, t) = (LIVE.load(Relaxed), Instant::now());
         MOST.store(before, Relaxed);
-        let s = f();
-        println!("{what}: {} KB, {} ms, {s}", MOST.load(Relaxed).saturating_sub(before) >> 10, t.elapsed().as_millis());
-    };
+        let result = f();
+        print!("{what}: {} KB, {} ms, ", MOST.load(Relaxed).saturating_sub(before) >> 10, t.elapsed().as_millis());
+        result
+    }
     let found = |l: &library::Library| l.unfinished().and_then(velo_core::log::Unfinished::new).map_or((0.0, 0), |u| (u.total.lap.metres / 1000.0, u.trail.len()));
     // Five seconds at a time, as the unit does.
     let parts = hours * 720;
     for third in 0..3 {
-        measure("recording", &mut || {
+        measure("recording", || {
             for part in parts * third / 3..parts * (third + 1) / 3 {
                 let mut v = vec![];
                 for i in part * 5..part * 5 + 5 {
@@ -125,23 +127,46 @@ pub fn long(hours: u32) -> Result<(), String> {
                 let cut = if part % 1000 == 999 { v.len() - 40 } else { v.len() };
                 lost += l.append_log(&v[..cut]).is_err() as u32;
             }
-            format!("{lost} pieces not taken")
         });
-        let mut km = 0.0;
-        measure("found after a restart", &mut || {
-            let u = found(&l);
-            km = u.0;
-            format!("{} km, {} points of the trail", u.0, u.1)
-        });
-        if (km - r.metres / 1000.0).abs() > 0.1 {
-            return Err(format!("{km} km instead of {}", r.metres / 1000.0));
+        println!("{lost} pieces not taken");
+        if lost != 0 {
+            return Err("the chip refused part of the log".into());
+        }
+        let (km, points) = measure("found after a restart", || found(&l));
+        println!("{km} km, {points} points of the trail");
+        if (km - r.metres / 1000.0).abs() > 0.1 || points == 0 {
+            return Err(format!("{km} km instead of {}, {points} points", r.metres / 1000.0));
         }
     }
-    measure("saved", &mut || format!("{:?}", l.end_log(true, 7200)));
-    measure("listed", &mut || format!("{:?}", l.rides().iter().map(|r| (r.bytes, r.metres as u32)).collect::<Vec<_>>()));
-    let name = l.rides().first().map(|r| r.name.clone()).ok_or("no ride")?;
-    measure("made a route", &mut || format!("{:?}", l.ride_as_route(&name)));
-    measure("opened", &mut || format!("{:?} km", l.route(&name).map(|r| r.length() / 1000.0)));
+    let name = measure("saved", || l.end_log(true, 7200))?.ok_or("no ride saved")?;
+    println!("{name}");
+    let files = measure("listed", || l.rides());
+    let [file] = files.as_slice() else { return Err(format!("{} rides instead of one", files.len())) };
+    println!("{} bytes, {} m", file.bytes, file.metres);
+    if file.name != name || file.start != 1_784_000_000 || file.moving_ms != r.moving_ms || (file.metres - r.metres).abs() > 0.5 {
+        return Err(format!("wrong totals in the ride list: {file:?}"));
+    }
+    let s = measure("read back", || l.story(&name, 1500))?;
+    let ride = &s.ridden;
+    println!("{} ms, {} laps", s.elapsed_ms, ride.laps);
+    // Each 120th piece ends a lap. At multiples of 1000 pieces the cut can
+    // lose that lap marker. The remainder is written as one final lap.
+    let lost_laps = parts / 3000;
+    let kept = (parts / 120 - lost_laps).min(1200);
+    let laps = kept + u32::from(kept < parts / 120);
+    if ride.start != file.start || ride.metres != file.metres || ride.moving_ms != file.moving_ms || s.elapsed_ms != r.elapsed_ms
+        || ride.laps != laps || s.laps.first().is_none_or(|l| l.metres != 3600.0 || l.moving_ms != 600_000)
+        || s.heart != Some((140.0, 140.0)) || s.cadence != Some((80.0, 80.0)) || s.watts != Some((210.0, 210.0))
+        || s.celsius != Some((21, 21)) || s.heights != Some((700.0, 700.0)) {
+        return Err(format!("wrong FIT summary: expected {laps} laps, got {}, heart {:?}, cadence {:?}, watts {:?}", ride.laps, s.heart, s.cadence, s.watts));
+    }
+    let route = measure("made a route", || l.ride_as_route(&name))?;
+    println!("{route}");
+    let path = measure("opened", || l.route(&route))?;
+    println!("{} km", path.length() / 1000.0);
+    if path.pts.len() < 2 || !path.has_heights() || path.pts.first() != ride.pts.first() {
+        return Err("the route lost its start or heights".into());
+    }
     std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())
 }
 
@@ -209,6 +234,27 @@ fn talk(d: &mut Dice) -> u32 {
     understood.min(1)
 }
 
+/// A short extract from a local package if available, otherwise a few pages
+/// of real vector tiles made locally. Check the undamaged input before fuzzing it.
+fn sample_package(samples: Option<&str>, tile: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    if let Some(path) = samples.map(|s| std::path::Path::new(s).join("sb/data/liechtenstein.mbtiles")).filter(|p| p.exists()) {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        file.take(600 << 10).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    } else {
+        let tiles: Vec<_> = (0..256).map(|i| (package::At { z: 14, x: 8000 + i, y: 5000 }, tile.to_vec())).collect();
+        data = package::sample::package(&tiles);
+    }
+    let mut n = 0;
+    Package::default().feed(&data, &mut |t| t.z == 14 || t.z == 9, &mut |_, _, _| n += 1).map_err(|e| e.text())?;
+    if n == 0 {
+        return Err("no tiles read from the undamaged package".into());
+    }
+    println!("clean package: {n} tiles");
+    Ok(data)
+}
+
 pub fn run(map: &'static [u8], route: Route, samples: Option<&str>, seed: u64, steps: u32) -> Result<(), String> {
     let mut d = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let text = |p: String| std::fs::read_to_string(p).ok();
@@ -227,9 +273,14 @@ pub fn run(map: &'static [u8], route: Route, samples: Option<&str>, seed: u64, s
         + "</trkseg></trk></gpx>";
     let poly = samples.and_then(|s| text(format!("{s}/geo/corse.poly"))).unwrap_or("corse\n1\n 8.5 41.3\n 9.6 41.3\n 9.4 43.1\nEND\nEND\n".into());
     let outline = Outline::parse("corse", "Corse", &poly).ok_or("the outline does not parse")?.encode();
-    let index = r#"{"type":"FeatureCollection","features":[{"properties":{"id":"france","parent":"europe","name":"France","urls":{"pbf":"https://download.geofabrik.de/europe/france-latest.osm.pbf"}}},{"properties":{"id":"corse","parent":"france","name":"Corse","urls":{}}}]}"#;
+    let index = r#"{"type":"FeatureCollection","features":[{"properties":{"id":"france","parent":"europe","name":"France","urls":{"poly":"https://download.geofabrik.de/europe/france.poly"}}},{"properties":{"id":"corse","parent":"france","name":"Corse","urls":{"poly":"https://download.geofabrik.de/europe/france/corse.poly"}}}]}"#;
     let list = regions::encode_index(&regions::parse_index(index));
-    let tiles = files("mvt", ".pbf");
+    let tile = mvt::sample::tile(&[("transportation", &[(2, &[("class", "primary")], &[(0, 100), (3000, 500)])])]);
+    let package = sample_package(samples, &tile)?;
+    let mut tiles = files("mvt", ".pbf");
+    if tiles.is_empty() {
+        tiles.push(tile);
+    }
     let route_bytes = Route { pts: route.pts[..200.min(route.pts.len())].to_vec(), ..Route::new("R".into(), route.pts[..200.min(route.pts.len())].to_vec(), vec![], vec![]) }.encode();
     let small = pack::parts(&map[..pack::HEAD.min(map.len())]).ok_or("no pack")?;
     let &(_, at, len) = small.2.iter().find(|p| p.0 == pack::MAP).ok_or("no map")?;
@@ -252,8 +303,6 @@ pub fn run(map: &'static [u8], route: Route, samples: Option<&str>, seed: u64, s
     let fonts = velo_core::letters::sample::fonts();
     let mut px = vec![0u16; SCREEN_W * SCREEN_H];
     let names = ["fit", "log", "config", "setup", "gpx", "poly", "outline", "index.json", "index", "server tile", "own tile", "route", "pack head", "map", "nmea", "nrf", "sensor", "old setup", "way", "find", "package", "peaks", "two shares", "stock ride", "iphone", "known iphone", "letters"];
-    // The first part of a real package, with a few hundred tiles in it.
-    let package = samples.and_then(|s| std::fs::read(format!("{s}/sb/data/liechtenstein.mbtiles")).ok()).map_or(vec![], |b| b[..b.len().min(600 << 10)].to_vec());
     let peaks = "42.3799\t8.9457\tpeak\t\t2706\tMonte Cinto\n42.29\t8.88\tsaddle\tyes\t1477 m\tCol de Vergio\n";
     let mut most = vec![(0usize, 0u128, 0u32); names.len()];
     for n in 0..steps {
@@ -377,8 +426,8 @@ pub fn run(map: &'static [u8], route: Route, samples: Option<&str>, seed: u64, s
                 })),
                 12 => a(pack::parts(&bad).map(drop)),
                 20 => {
-                    use velo_core::package::Package;
-                    let mut p = Package::resume(d.roll(200));
+                    let pages = (bad.len() / package::PAGE).max(1) as u32;
+                    let mut p = Package::resume(1 + d.roll(pages));
                     let from = (p.position() as usize).min(bad.len());
                     let mut n = 0;
                     let mut ok = true;

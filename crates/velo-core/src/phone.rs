@@ -9,6 +9,7 @@ use crate::bytes::{put_string, Reader};
 use crate::curtain::{within, LEFT, RIGHT};
 use crate::dev::Setting;
 use crate::faces::{Alert, ANSWER, DECLINE, STRIP_LINES, STRIP_ROOM};
+use crate::guide::Hint;
 use crate::icons::Icon;
 use crate::letters::{signs, Drawn, Mixed, Signs, FACES};
 use crate::music::Music;
@@ -647,8 +648,8 @@ impl<'a> App<'a> {
     /// The way needs all of the rider's attention: a turn is close, a bend too sharp, or the route was just left.
     fn way_comes_first(&self, now: u32) -> bool {
         self.hint.is_some_and(|((key, near), since)| match key.0 {
-            1 | 5 => near >= 2,
-            _ => passed(now, since) < LOST_MS,
+            Hint::Turn | Hint::Bend => near >= 2,
+            Hint::Off | Hint::WrongWay => passed(now, since) < LOST_MS,
         })
     }
     /// The same, if it can be seen: nobody rides along the route while a page or the control centre is open.
@@ -1617,6 +1618,30 @@ mod tests {
             assert!(!calls || b.a.alert.as_ref().is_some_and(|a| a.acts), "they come once the turn is behind");
             assert!(waited > 2 && after.is_some_and(|i| (97..115).contains(&i)), "{waited} seconds, shown at point {after:?}");
         }
+    }
+
+    /// Nor does anybody answer a call while a bend takes strong brakes.
+    #[test]
+    fn a_sharp_bend_comes_before_a_call() {
+        use crate::guide::tests::{at, by_itself, drawn};
+        let mut b = Both::paired();
+        b.a = by_itself(b.a);
+        b.a.nav = Some(crate::nav::Navigator::new(drawn(&[(0.0, 0.0), (0.0, 600.0), (20.0, 600.0), (20.0, 0.0)])));
+        let mut late = 0;
+        for i in 0..42 {
+            let now = b.now();
+            b.a.on_fix(Fix { pos: Some(at(0.0, i as f32 * 14.0)), speed_mps: 14.0, course: Some(0.0), ..Fix::default() }, now);
+            if i == 25 {
+                b.phone.post(Post::call("Mum"));
+            }
+            b.run(1);
+            let brakes = b.a.bend.is_some_and(|w| w.late);
+            if i > 25 {
+                assert_eq!(b.a.alert.as_ref().map(|a| a.acts), Some(!brakes), "at {} m", i * 14);
+            }
+            late += u32::from(brakes);
+        }
+        assert!(late >= 2, "{late}");
     }
 
     #[test]
