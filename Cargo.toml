@@ -1,0 +1,27 @@
+# Host workspace: what the unit and the computer share, the simulator, and the tools for maps and updates.
+# The firmware is separate (firmware/), because it builds for the ESP32-S3 with Espressif's toolchain.
+[workspace]
+resolver = "2"
+members = ["crates/velo-core", "crates/mapc", "crates/sim", "crates/debug-page", "crates/ota", "crates/library", "crates/maps"]
+exclude = ["firmware"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "CC0-1.0"
+
+# `cargo clippy --workspace --all-targets` has nothing to say. These four are a matter of taste.
+[workspace.lints.clippy]
+needless_range_loop = "allow"
+should_implement_trait = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.release]
+debug = 1
+
+# For the tests: as fast as a release, but every overflow and every wrong assumption stops it.
+[profile.strict]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true

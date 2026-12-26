@@ -1,0 +1,23 @@
+[package]
+name = "debug-page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The unit's web page: its screen, maps, routes, rides and settings on the local network"
+
+[lints]
+workspace = true
+
+[dependencies]
+velo-core = { path = "../velo-core", default-features = false }
+library = { path = "../library" }
+
+[features]
+# Has the page in the program. The simulator does; on the unit it is a file on the storage chip.
+page-inside = []
+
+[dev-dependencies]
+ed25519-compact = "2"
+
+[build-dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

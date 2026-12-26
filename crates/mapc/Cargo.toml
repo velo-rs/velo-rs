@@ -1,0 +1,17 @@
+[package]
+name = "mapc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Turns OpenStreetMap extracts and GPX files into the map and route the unit reads"
+
+[lints]
+workspace = true
+
+[dependencies]
+library = { path = "../library" }
+velo-core = { path = "../velo-core", default-features = false }
+osmpbf = "0.3"
+fontdue = "0.9"
+roxmltree = "0.20"
+serde_json = "1"

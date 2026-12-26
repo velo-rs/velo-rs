@@ -1,0 +1,21 @@
+[build]
+target = "xtensa-esp32s3-espidf"
+
+[target.xtensa-esp32s3-espidf]
+linker = "ldproxy"
+# This chip's instruction for atomic operations does not work in external memory, where all of our heap is: two cores
+# could change a reference counter or a message queue at once. ESP-IDF's own functions take care of that, as they do
+# for its C code (CONFIG_STDATOMIC_S32C1I_SPIRAM_WORKAROUND). tools/check_image.py checks that it is so.
+rustflags = ["--cfg", "espidf_time64", "-C", "target-feature=-s32c1i"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+# Without the usual ones: a list of calls by name needs what is not in the program, and the code for it takes 50 KB.
+build-std-features = []
+
+[env]
+MCU = "esp32s3"
+ESP_IDF_VERSION = "v5.5.6"
+# Use the ESP-IDF that is in the build image.
+ESP_IDF_TOOLS_INSTALL_DIR = "fromenv"
+ESP_IDF_SDKCONFIG_DEFAULTS = { value = "sdkconfig.defaults", relative = false }

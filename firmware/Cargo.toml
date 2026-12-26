@@ -1,0 +1,56 @@
+[package]
+name = "velo-fw"
+version = "1.0.0"
+edition = "2021"
+license = "CC0-1.0"
+description = "Map and navigation firmware for the unit"
+
+[[bin]]
+name = "velo-fw"
+harness = false
+
+[dependencies]
+velo-core = { path = "../crates/velo-core", default-features = false }
+debug-page = { path = "../crates/debug-page" }
+library = { path = "../crates/library" }
+esp-idf-sys = { version = "0.39", features = ["binstart"] }
+esp-idf-svc = "0.54"
+# 0.2.192 dropped `flock` for this target, which esp-idf-sys 0.39 still checks for.
+libc = "=0.2.191"
+
+[features]
+# Exposes the developer screen and browser diagnostics.
+developer = ["velo-core/developer"]
+# For Espressif's emulator only: logs to the plain serial port, touches no hardware, draws the self-test.
+emulator = []
+# The same with the real Bluetooth stack, whose radio is a program on the computer: see `tools/test_bluetooth.py`.
+bluetooth = ["emulator"]
+
+[build-dependencies]
+embuild = "0.33"
+
+[profile.release]
+# Speed matters in the drawing; the rest is better small. Full speed everywhere also makes the main function
+# larger than the Xtensa compiler can handle.
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+[profile.release.package.velo-core]
+opt-level = 3
+
+# Unpacking the tiles of a download.
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.ed25519-compact]
+opt-level = "z"
+
+[profile.dev]
+opt-level = 2
+
+[workspace]
+
+# The storage chip as a USB drive (`src/cable.rs`).
+[[package.metadata.esp-idf-sys.extra_components]]
+component_dirs = ["components/usbdrive"]

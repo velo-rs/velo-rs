@@ -1,0 +1,57 @@
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Keys, maps, rides and backups are in .gitignore. This finds one that was added all the same.
+      - name: No private files
+        run: |
+          files=$(git ls-files --cached --ignored --exclude-standard)
+          if [ -n "$files" ]; then
+            echo "These files should not be in the repository:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: Tests
+        run: cargo test --locked --profile strict --workspace
+
+      # The firmware that most people install does without the developer options.
+      - name: Tests of the standard build
+        run: cargo test --locked --profile strict -p velo-core -p library -p debug-page --no-default-features
+
+  # Rides, random users, damaged files and searches on a small map from OpenStreetMap, with the program of the unit.
+  simulation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Map
+        run: |
+          cargo build --locked --release -p mapc -p sim
+          tools/test_map.py out/test
+
+      - name: Simulate
+        run: tools/simulate.sh out/test/test.vpak out/simulated

@@ -1,0 +1,13 @@
+[package]
+name = "ota"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Signs firmware and the web page and sends them to the unit over Wi-Fi"
+
+[lints]
+workspace = true
+
+[dependencies]
+velo-core = { path = "../velo-core", default-features = false }
+ed25519-compact = "2"

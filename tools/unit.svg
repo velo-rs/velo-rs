@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="628" height="1032" viewBox="-2 -14 628 1032">
+  <!-- The unit from the front, for tools/screens.sh: 11 to the millimetre, so that a screen of 480 x 640 fits at 72,166.
+       To show a button as pressed, give it url(#press) in place of url(#key). -->
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2=".35" y2="1">
+      <stop offset="0" stop-color="#9aa1a8"/><stop offset=".1" stop-color="#6d747b"/><stop offset=".3" stop-color="#3b4046"/>
+      <stop offset=".8" stop-color="#2d3136"/><stop offset="1" stop-color="#6a7078"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2a2e33"/><stop offset=".45" stop-color="#15181b"/><stop offset="1" stop-color="#0d0f11"/>
+    </linearGradient>
+    <linearGradient id="key" gradientUnits="userSpaceOnUse" x1="0" y1="-12" x2="0" y2="1016">
+      <stop offset="0" stop-color="#8b929a"/><stop offset=".035" stop-color="#43494f"/>
+      <stop offset=".95" stop-color="#43494f"/><stop offset="1" stop-color="#8b929a"/>
+    </linearGradient>
+    <linearGradient id="press" gradientUnits="userSpaceOnUse" x1="0" y1="-12" x2="0" y2="1016">
+      <stop offset="0" stop-color="#3b9bff"/><stop offset=".03" stop-color="#0a6fd6"/>
+      <stop offset=".97" stop-color="#0a6fd6"/><stop offset="1" stop-color="#3b9bff"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path id="power" stroke="url(#key)" stroke-width="24" d="M242,1.4 L223,2.4 L206,3.5 L189,4.9 L174,6.5 L158,8.3 L143,10.4 L130,12.7 L116,15.3"/>
+    <path id="left" stroke="url(#key)" stroke-width="34" d="M212,996.9 L186,994.8 L162,992.2 L141,989.1 L120,985.4 L101,981.2 L84,976.5 L69,971.2 L56,965.4"/>
+    <path id="right" stroke="url(#key)" stroke-width="34" d="M412,996.9 L438,994.8 L462,992.2 L483,989.1 L504,985.4 L523,981.2 L540,976.5 L555,971.2 L568,965.4"/>
+  </g>
+  <path fill="url(#rim)" d="M312,0 C420,0 502,9 553,28 C600,45.5 624,80 624,134 L624,866 C624,920 600,954.5 553,972 C502,991 420,1000 312,1000 C204,1000 122,991 71,972 C24,954.5 0,920 0,866 L0,134 C0,80 24,45.5 71,28 C122,9 204,0 312,0 Z"/>
+  <path fill="#050607" d="M312,9 C416.9,9 496.5,17.8 546,36.5 C591.7,53.7 615,87.6 615,140.6 L615,859.4 C615,912.4 591.7,946.3 546,963.5 C496.5,982.2 416.9,991 312,991 C207.1,991 127.5,982.2 78,963.5 C32.3,946.3 9,912.4 9,859.4 L9,140.6 C9,87.6 32.3,53.7 78,36.5 C127.5,17.8 207.1,9 312,9 Z"/>
+  <path fill="url(#glass)" d="M312,12 C415.8,12 494.7,20.8 543.7,39.3 C588.9,56.4 612,90.1 612,142.8 L612,857.2 C612,909.9 588.9,943.6 543.7,960.7 C494.7,979.2 415.8,988 312,988 C208.2,988 129.3,979.2 80.3,960.7 C35.1,943.6 12,909.9 12,857.2 L12,142.8 C12,90.1 35.1,56.4 80.3,39.3 C129.3,20.8 208.2,12 312,12 Z"/>
+</svg>

@@ -1,0 +1,284 @@
+# Developing vélo-rs
+
+For everybody who wants to change, build, test or release vélo-rs. The [README](../README.md#install) explains how to install it, and the [manual](MANUAL.md) how to use it.
+
+- [What you need](#what-you-need)
+- [How it is laid out](#how-it-is-laid-out)
+- [Changing something](#changing-something): [Looking at it](#looking-at-it) · [Testing it](#testing-it) · [Simulating rides](#simulating-rides) · [Drawing the pictures](#drawing-the-pictures)
+- [Making maps and routes](#making-maps-and-routes)
+- [Building the firmware](#building-the-firmware): [Reading the log](#reading-the-log) · [Finding a crash](#finding-a-crash) · [Finding what takes time](#finding-what-takes-time) · [Testing it in the emulator](#testing-it-in-the-emulator)
+- [What runs on GitHub](#what-runs-on-github): [Making a release](#making-a-release)
+- [Updates over Wi-Fi](#updates-over-wi-fi): [How an update goes](#how-an-update-goes) · [The web page](#the-web-page) · [The Wi-Fi password](#the-wi-fi-password) · [After a crash](#after-a-crash)
+
+## What you need
+
+| For | You need |
+| --- | --- |
+| Everything | [Rust](https://rustup.rs), the current stable version |
+| The firmware, also for the emulator | Docker. The build image takes about 20 GB, and is made the first time. |
+| The scripts in `tools/` | Python 3 |
+| The tests in the emulator | mtools and dosfstools |
+| The pictures of the documents | ImageMagick with librsvg, the font Inter, and Chromium for the web page |
+
+Run all commands in the top folder of the project.
+
+## How it is laid out
+
+`velo-core` is the whole program without the hardware. It takes touches, buttons, GPS lines, messages of the co-processor, and answers from the network and the storage, and it draws the screen into memory. The firmware runs it on the unit, and the simulator runs it on a computer. So what the simulator shows is what the unit shows.
+
+| Folder | What is in it |
+| --- | --- |
+| `crates/velo-core` | Screens, map format, drawing, routes, navigation, rides, and all messages. `no_std`, and no `unsafe`. |
+| `crates/library` | The files on the storage chip: maps, routes, regions, rides, letters, and parts of the program. The only code that writes there. |
+| `crates/debug-page` | The unit's web page, and the server behind it |
+| `crates/sim` | The simulator: in a browser, as pictures, and for simulated rides |
+| `crates/mapc` | Makes maps and routes from OpenStreetMap extracts and GPX files. Also draws the letters and icons for the unit. |
+| `crates/maps` | Makes the maps of whole countries and brings them to the unit. `tools/maps.sh` starts it. |
+| `crates/ota` | Makes the keys, signs the firmware and the web page, and sends them to the unit |
+| `firmware` | The program for the ESP32-S3: display, touch, serial lines, radios, storage and USB. It is a workspace of its own, because it needs Espressif's toolchain. |
+| `docker` | The image that the firmware is built in |
+| `tools` | Tests, checks, pictures, and `maps.sh` |
+| `demo` | [Your own maps](../demo/README.md) to try it with. Git ignores them. |
+
+There are two builds. **Standard** is what most people install. **Developer** has the feature `developer` and adds:
+
+- on the unit, **Settings > Developer**: the frame rate, what the map and the GPS are doing, the log on the storage chip, and the demo ride,
+- on the web page, the tab **Developer** with the log, and the profiler.
+
+`build-firmware.sh` makes the standard build unless you ask for the other one. The programs for the computer have the developer build in them, unless you turn it off with `--no-default-features`.
+
+## Changing something
+
+### Looking at it
+
+```sh
+cargo build --release
+target/release/sim live MAP.vpak --gps                  # the unit at http://127.0.0.1:8123/sim/, riding along the route of the map
+target/release/sim shot MAP.vpak shot.png --at 1.2      # one screen, 1.2 km into the route
+```
+
+`sim shot` takes these options, among others:
+
+| Option | What it does |
+| --- | --- |
+| `--at KM`, `--pos LAT,LON` | Where the unit is, along the route or anywhere |
+| `--ridden KM` | How much of that is ridden so far: 0.4 km without it |
+| `--page NAME` | A page of the menu, such as `settings`, `maps` or `sensors`. The names are in [main.rs](../crates/sim/src/main.rs). |
+| `--idea N` | A riding page: 0 figures, 1 map, 2 map with figures, 3 climb, 4 route profile, 5 laps, 6 heart and power, 7 graphs, 8 music |
+| `--grid 2:Speed/4:Map` | A riding page of your own: the rows from the top, each with its height |
+| `--press left,right,hold-left` | Presses the buttons |
+| `--tap "120,200;60,150"` | Taps the screen. Four numbers, `120,200,90,150`, drag a finger from one place to the other. |
+| `--night`, `--control` | Dark colours, the control centre |
+| `--body`, `--radar` | Sensors for heart rate, power and cadence, or a radar and gears |
+| `--phone` | A paired iPhone. With it: `--call NAME`, `--message "NAME\|TEXT"`, `--music "TITLE\|ARTIST"` |
+| `--set AutoLap=1` | Changes a setting |
+| `--storage FOLDER` | A folder that stands for the storage chip. For letters that the program does not have, `FOLDER/VELO/LETTERS` holds the fonts of [letters.rs](../crates/velo-core/src/letters.rs). |
+
+### Testing it
+
+```sh
+cargo test --locked --profile strict --workspace
+cargo test --locked --profile strict -p velo-core -p library -p debug-page --no-default-features
+cargo clippy --locked --workspace --all-targets
+```
+
+The first line runs all tests with the developer build, the second one those of the standard build. The profile `strict` is as fast as a release, but stops at every overflow and every wrong assumption.
+
+Clippy has nothing to say, and should keep it that way. Four of its lints are a matter of taste, and are turned off in [Cargo.toml](../Cargo.toml).
+
+The code is laid out by hand. Do not run `cargo fmt`.
+
+### Simulating rides
+
+This runs rides, loops, searches, lost satellites, random users, damaged files and a ride of 72 hours, side by side:
+
+```sh
+cargo build --locked --release --workspace --bins
+tools/test_map.py out/test                              # a small map of Liechtenstein
+tools/simulate.sh out/test/test.vpak out/simulated      # a number at the end: so many times more
+```
+
+You can also run one of them alone:
+
+| Command | What it does |
+| --- | --- |
+| `sim monkey MAP.vpak` | Somebody who presses everything. `--seed N` and `--steps N` choose another one. |
+| `sim fuzz MAP.vpak` | Damaged files for everything that reads one, with the same options |
+| `sim long` | 72 hours with interrupted writes, restarts, and the FIT file at the end |
+| `sim long 40` | The memory that a ride of 40 hours needs |
+| `sim ride MAP.vpak FOLDER --every 10` | The whole ride, with a picture every 10 seconds |
+| `sim climb MAP.vpak FOLDER --watts 230` | Somebody rides up, and what the unit shows |
+| `sim replay MAP.vpak TRACK.gpx` | Checks the navigation on a recorded track |
+| `sim pace RIDE.gpx` | How good the time to go would have been on a recorded ride |
+| `sim way MAP.vpak WAY.png --pos LAT,LON --to LAT,LON` | One search for a way |
+| `sim far MAPS.vpak…` | Many searches between random places on roads |
+
+For `sim far`, use neighbouring maps that are large enough for detours, for example:
+
+```sh
+target/release/sim far maps/VELO/MAPS/*.vpak --only 55 --seed 31 --n 12 --best --lean 2
+```
+
+| Option | What it does |
+| --- | --- |
+| `--only KM` | The distance in a straight line |
+| `--lean N` | 0 for Balanced, 1 for Quiet, 2 for Direct |
+| `--free KIB` | How much memory is free, before the reserve: 2,700 KiB without it |
+| `--best` | Adds a perfect search for comparison. Its time and memory do not count, and only pairs with both results are compared. |
+
+The same maps in the same order with the same seed give the same pairs.
+
+### Drawing the pictures
+
+[tools/screens.sh](../tools/screens.sh) draws all pictures in `docs/images` from the simulator. If a change alters one of them, draw them again. A picture is a plain screenshot, unless a button is to be pressed: then the unit is drawn around it, from [tools/unit.svg](../tools/unit.svg).
+
+```sh
+tools/screens.sh                        # needs only the demo map
+tools/screens.sh STORAGE GEO            # the pictures around Annecy: needs a storage folder with that map, and the region files
+ALL=1 tools/screens.sh STORAGE GEO      # out/screens-all.png: every screen there is on one sheet, to look at after a change
+```
+
+## Making maps and routes
+
+Extracts and outlines (`.poly`) come from <https://download.geofabrik.de>.
+
+```sh
+# A map with a route from an extract. A square of 47 km in the Alps is 5 MB.
+target/release/mapc build --osm data/rhone-alpes-latest.osm.pbf --centre 45.08,6.05 --km 47 --gpx ROUTE.gpx --out "My map.vpak"
+
+# The same without an extract, from OpenFreeMap.
+target/release/mapc online --centre 45.08,6.05 --km 25 --out "My map.vpak"
+
+# All squares of a region.
+target/release/mapc region --osm data/rhone-alpes-latest.osm.pbf --poly rhone-alpes.poly --out out/rhone-alpes
+
+# A climb along numbered roads, as a route with heights. Several numbers go with commas: at the Galibier,
+# the D902 takes the tunnel, and the D902B goes over the pass.
+target/release/mapc roads --osm data/rhone-alpes-latest.osm.pbf --centre 45.142,6.445 --km 26 --out roads.json
+tools/make_demo_route.py roads.json "Col du Galibier" D902,D902B 45.2157,6.4749 45.0641,6.4079 galibier.gpx
+```
+
+Without `--centre`, a map covers the route and `--margin` km around it. `--cues` lists the turns.
+
+To use a map on the unit, upload it on the web page under **Maps**. For whole countries, use `tools/maps.sh` ([Sending maps from a computer](MANUAL.md#sending-maps-from-a-computer)).
+
+## Building the firmware
+
+```sh
+target/release/ota keygen          # once, before the first build
+./build-firmware.sh                # standard, into out/
+./build-firmware.sh developer      # developer, into out/developer/
+```
+
+| File | What it is |
+| --- | --- |
+| `velo-fw.bin` | The firmware, up to 5 MB |
+| `velo-page.bin` | The matching web page |
+| `velo-fw-VERSION.elf` | The names behind the addresses of this build. Keep it, to read crash reports. |
+
+Every image has to pass [tools/check_image.py](../tools/check_image.py). It has to fit the chip and its slot and to keep the way back by USB open. It must not contain any function that could write to the stock firmware or its settings, choose which firmware starts, format the storage, or change the chip for good.
+
+### Reading the log
+
+With the unit on a USB cable:
+
+```sh
+pyserial-miniterm --dtr 0 --rts 0 /dev/ttyACM0 115200
+```
+
+The developer build also shows the log on the web page, and keeps it in `VELO/LOG` if **Log to storage** is on.
+
+### Finding a crash
+
+This turns the addresses of a crash report into names. The file has to be from the same build.
+
+```sh
+docker run --rm -v "$PWD/out":/o:ro velo-rs-build:idf5.5.6 sh -c \
+  '. /opt/rust/export-esp.sh > /dev/null 2>&1; xtensa-esp32s3-elf-addr2line -pfiaC -e /o/velo-fw-VERSION.elf 0x42012345'
+```
+
+### Finding what takes time
+
+```sh
+tools/profile.py http://192.168.1.50/123456 20 out/developer/velo-fw-VERSION.elf      # 20 seconds on the unit
+target/release/sim bench MAP.vpak                                                     # one frame, on the computer
+```
+
+`profile.py` shows what the two processor cores are busy with. It needs the developer build on the unit.
+
+### Testing it in the emulator
+
+This starts the real firmware in Espressif's emulator, without a unit and without anything from one. It needs the programs and the map from [Simulating rides](#simulating-rides).
+
+```sh
+tools/build-emulator.sh                              # out/velo-emu.bin
+tools/test_emulator.py out/test/test.vpak out/emulated
+
+tools/build-emulator.sh bluetooth                    # out/velo-blue.bin
+tools/test_bluetooth.py out/bluetooth                # all scenarios, or only some: ... music address
+```
+
+The first test compares the screens with those of the simulator, records a ride, uses the web page, and takes an update. The second one pairs the firmware with a virtual iPhone and virtual sensors, and lets connections fail.
+
+Never install one of these two images on a unit.
+
+## What runs on GitHub
+
+Every push to `master` and every pull request starts these jobs:
+
+| Job | What it does |
+| --- | --- |
+| [Tests](../.github/workflows/tests.yml) | The tests of both builds, and whether a private file was added by mistake |
+| Simulation, in the same file | [Simulated rides](#simulating-rides) on the map of Liechtenstein |
+| [Firmware](../.github/workflows/firmware.yml) | Builds both firmwares, checks them, and runs each in the emulator. Not if only documents changed. |
+
+The emulator test signs its updates with a key that is made for it and thrown away.
+
+### Making a release
+
+1. Set the same version in [Cargo.toml](../Cargo.toml) and [firmware/Cargo.toml](../firmware/Cargo.toml), and add a row for it to the [version history](HISTORY.md).
+2. Push a tag with that version, such as `v1.2.3`.
+
+If all jobs pass, GitHub publishes a ZIP file for each build and `SHA256SUMS`. Each ZIP file has the three files from [Building the firmware](#building-the-firmware), the README and the licences.
+
+The firmware of a release contains the public key [release-ota.pub](../firmware/release-ota.pub). It accepts updates and a web page only from somebody who has the private key to it. The web page in the ZIP file is not signed, so without that key it cannot be installed.
+
+## Updates over Wi-Fi
+
+```sh
+target/release/ota push http://192.168.1.50/123456      # the firmware in out/, and then the web page
+target/release/ota page http://192.168.1.50/123456      # only the web page
+```
+
+The address is under **Settings > Web page** on the unit.
+
+`ota keygen` makes two keys. `firmware/ota.pub` is built into the firmware. `keys/ota.key` signs what the unit should accept: keep it to yourself, and keep a copy. If you lose it, you can update only by cable, with a firmware that has a new key.
+
+### How an update goes
+
+1. The computer signs an offer: where the file should go, how long it is, and the signature of the file. It sends the offer and waits for [100 Continue](https://www.rfc-editor.org/rfc/rfc9110.html#name-expect).
+2. The unit checks the offer, and asks **Allow upload?** on its screen. It takes no byte of the file before that. An answer counts for one upload only.
+3. The unit checks the signature of the whole file. For a firmware, it shows the version and asks **Install update?**
+4. The unit writes the firmware to its slot and reads it back. Only then can it start.
+5. After the restart, the unit opens the web page again, and asks for the matching page file.
+
+### The web page
+
+The web page is not part of the firmware, because the firmware runs from the memory that it shares with the maps. It is a signed file on the storage chip, `VELO/PROGRAM/page.vprt`, and is in memory only while somebody uses it. If it is missing, the address shows how to send it.
+
+### The Wi-Fi password
+
+The name and the password of the network are encrypted with ChaCha20-Poly1305 from Mbed TLS.
+
+- The key has 256 random bits. It is on the storage chip, apart from the settings in the flash. It has nothing to do with the key for updates, and is never part of a firmware.
+- The random numbers come from the [generator of the ESP32-S3](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/random.html), with the source that it has before the radios start.
+- Every start begins with a new 96-bit nonce, and counts it up for each encryption.
+- The settings contain the nonce, the tag and the encrypted text, in the format `VSEC`. All other settings are readable, also for the USB drive mode, which needs those of the display.
+- Every write is read back before the older copy is erased.
+- Without the key, or if the check fails, the unit stays offline. If it has to start without the storage chip, it leaves the encrypted text as it is. Without a key, it saves no new password.
+
+This protects a backup of the flash alone. Somebody with both chips, or with a program of their own on the unit, can still read the password.
+
+### After a crash
+
+If a new version crashes three times in a row, it starts without the map and the route, so that you can send another update. After six times, it makes its own slot invalid, and the stock firmware starts.

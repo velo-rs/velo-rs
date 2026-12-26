@@ -1,0 +1,17 @@
+[package]
+name = "maps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Makes the maps of whole countries on a computer and brings them to the unit"
+
+[lints]
+workspace = true
+
+[dependencies]
+velo-core = { path = "../velo-core", default-features = false }
+library = { path = "../library" }
+serde_json = "1"
+
+[dev-dependencies]
+debug-page = { path = "../debug-page" }

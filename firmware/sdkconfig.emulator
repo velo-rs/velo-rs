@@ -1,0 +1,9 @@
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ETH_USE_OPENETH=y
+# The emulated encryption hardware cannot read external memory; the real one can.
+CONFIG_MBEDTLS_HARDWARE_AES=n
+CONFIG_MBEDTLS_HARDWARE_SHA=n
+CONFIG_MBEDTLS_HARDWARE_MPI=n
+# Its network card has room for a few packets only and drops the rest of a burst.
+CONFIG_LWIP_TCP_WND_DEFAULT=11520

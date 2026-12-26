@@ -1,0 +1,126 @@
+# The unit: ESP32-S3, 16 MB flash read in DIO by the stock bootloader, 8 MB octal PSRAM.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+# It may slow down when it is idle: see `slow_down` in main.rs.
+CONFIG_PM_ENABLE=y
+# How long each task has run (clocks.rs): the share of the battery that goes into calculating, and where a download waits.
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_USE_MALLOC=y
+# Run the program from external memory, which is several times faster than this unit's flash. It is also
+# what lets an update replace the program in flash while it runs.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+# Ordinary allocations (map tiles, names) go to external memory. The emulator showed them using up the
+# internal memory that the drivers need.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+
+# The way back in: the built-in USB serial port must stay the console. Only `src/drive.rs` borrows the port, for a start as a
+# USB drive, and every other start gives it back.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Write nothing to the unit's flash: no crash dumps, no radio calibration data.
+CONFIG_ESP_COREDUMP_ENABLE_TO_NONE=y
+CONFIG_ESP_PHY_CALIBRATION_AND_DATA_STORAGE=n
+CONFIG_ESP_PHY_INIT_DATA_IN_PARTITION=n
+
+# The settings are in the slot this firmware runs from, and an update replaces the program there. ESP-IDF
+# refuses to write there unless it is told to. src/flash.rs has its own, tighter limits.
+CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
+
+# Wi-Fi: keeps nothing in the settings area shared with the stock firmware, and leaves the fast internal
+# memory to the screen.
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+# How many packets the router may send without waiting for an answer: two for each static RX buffer.
+CONFIG_ESP_WIFI_RX_BA_WIN=12
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+# How much may be on its way at once decides how fast one connection is: with 23 KB and 75 ms to the server, 290 KB/s,
+# measured with the package of a region. What four connections are allowed together has to fit into the radio's buffers
+# (external memory). With 32 KB each and 64 buffers, packets were dropped, and a download came almost to a stop. Tiles, for
+# which there are four connections, are smaller than this window. (The emulator's network card drops packets with it.)
+CONFIG_LWIP_TCP_WND_DEFAULT=57600
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=128
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=12
+CONFIG_LWIP_TCP_SACK_OUT=y
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=48
+CONFIG_LWIP_LOCAL_HOSTNAME="velo-rs"
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+# Every map server offers it, and takes it when it is offered first. With AES-GCM this chip spends more than a tenth of its
+# time on the checksums and as much again on handing small blocks to the AES hardware.
+CONFIG_MBEDTLS_CHACHA20_C=y
+CONFIG_MBEDTLS_POLY1305_C=y
+CONFIG_MBEDTLS_CHACHAPOLY_C=y
+
+# The file system on the storage chip: long names in UTF-8, and no deleting of files that are being read.
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_API_ENCODING_UTF_8=y
+CONFIG_FATFS_FS_LOCK=14
+# Without these, every jump in a file walks along its clusters from the start: 1,800 of them for a map of 7 MB, and
+# each tile needs two jumps. For files that are only read. 256 words are enough for 127 pieces of a file.
+CONFIG_FATFS_USE_FASTSEEK=y
+CONFIG_FATFS_FAST_SEEK_BUFFER_SIZE=256
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
+
+# Never turn these on: they change the chip for good and the backup could no longer be restored.
+# CONFIG_SECURE_BOOT is not set
+# CONFIG_SECURE_FLASH_ENC_ENABLED is not set
+
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=20480
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=n
+# Bluetooth, for sensors and the rider's iPhone. It keeps nothing in flash. Its code and its memory stay out of the little
+# fast memory as far as that goes.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# The iPhone connects to the unit, not the other way round. And only with this does the stack answer what a sensor asks:
+# without it such questions are thrown away, and a strap that has asked for longer messages hangs up after 30 seconds
+# without an answer.
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
+CONFIG_BT_NIMBLE_GATT_SERVER=y
+CONFIG_BT_NIMBLE_SVC_GAP_DEVICE_NAME="velo-rs"
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+# Pairing in the safest way there is, and only while the rider wants it (see `phone`): at level 1 everything is refused.
+CONFIG_BT_NIMBLE_SECURITY_ENABLE=y
+CONFIG_BT_NIMBLE_SM_LEGACY=n
+CONFIG_BT_NIMBLE_SM_SC=y
+CONFIG_BT_NIMBLE_SM_SC_ONLY=1
+CONFIG_BT_NIMBLE_SM_LVL=1
+# The keys are kept, sealed, with the settings. The flash area for such things belongs to the stock firmware.
+CONFIG_BT_NIMBLE_NVS_PERSIST=n
+# Four sensors and the iPhone.
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=5
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=n
+CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE=6144
+CONFIG_BT_NIMBLE_LOG_LEVEL_ERROR=y
+CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
+# Makes up for what Bluetooth takes even while it is off. The program runs from external memory, which stays
+# readable while the flash is written, so nothing needs these in fast memory.
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
+CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH=y
+CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
+# There is no SPI slave here, and the interrupts of the display and the storage chip may wait while flash is written.
+CONFIG_SPI_SLAVE_ISR_IN_IRAM=n
+CONFIG_GDMA_ISR_HANDLER_IN_IRAM=n
+CONFIG_ESP_PERIPH_CTRL_FUNC_IN_IRAM=n
+# Fewer adverts of other people's devices at a time.
+CONFIG_BT_CTRL_BLE_ADV_REPORT_FLOW_CTRL_NUM=50
+CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE=50

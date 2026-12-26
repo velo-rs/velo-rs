@@ -1,0 +1,135 @@
+name: Firmware
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/tests.yml
+
+  firmware:
+    name: Firmware (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            output: out
+          - variant: developer
+            output: out/developer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VELO_VARIANT: ${{ matrix.variant }}
+      VELO_OUTPUT: ${{ matrix.output }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' firmware/Cargo.toml)
+          workspace=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml)
+          test -n "$version" && test "$version" = "$workspace" && test "$GITHUB_REF_NAME" = "v$version"
+
+      # The image with ESP-IDF takes 17 GB, more than is free at first.
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/local/.ghcup /usr/share/dotnet /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build and verify firmware
+        run: |
+          cp firmware/release-ota.pub firmware/ota.pub
+          ./build-firmware.sh "$VELO_VARIANT"
+
+      # Production uses the release public key. The emulator signs test updates with its own disposable key.
+      - name: Make an emulator test key
+        run: cargo run --locked --release -p ota keygen
+
+      - name: Build for the emulator
+        run: tools/build-emulator.sh emulator "$VELO_VARIANT"
+
+      - name: Run in the emulator
+        run: |
+          sudo apt-get install -y --no-install-recommends mtools dosfstools
+          if [ "$VELO_VARIANT" = standard ]; then
+            cargo build --locked --release --no-default-features --workspace --bins
+          else
+            cargo build --locked --release --workspace --bins
+          fi
+          tools/test_map.py out/test
+          tools/test_emulator.py out/test/test.vpak out/emulated
+
+      - name: Package release build
+        if: github.ref_type == 'tag'
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          package="$RUNNER_TEMP/package"
+          mkdir -p dist "$package/licenses"
+          cp "$VELO_OUTPUT/velo-fw.bin" "$VELO_OUTPUT/velo-page.bin" "$VELO_OUTPUT/velo-fw-$version.elf" LICENSE README.md "$package/"
+          cp crates/velo-core/fonts/OFL*.txt crates/velo-core/icons/LICENSE-Material-Symbols.txt "$package/licenses/"
+          cd "$package"
+          zip -r "$GITHUB_WORKSPACE/dist/velo-rs-$version-$VELO_VARIANT.zip" .
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.ref_type == 'tag'
+        with:
+          name: firmware-${{ matrix.variant }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [checks, firmware]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: firmware-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          standard="velo-rs-$version-standard.zip"
+          developer="velo-rs-$version-developer.zip"
+          cd dist
+          sha256sum "$standard" "$developer" > SHA256SUMS
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [ "$draft" = false ]; then
+              gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+              cmp SHA256SUMS "$RUNNER_TEMP/SHA256SUMS"
+              exit 0
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+              --title "vélo-rs $version" --notes-file - <<'NOTES'
+          Choose **standard** for riding or **developer** for the demo and diagnostics.
+          Both builds include the firmware, matching web page and a debug ELF.
+          See the README for USB installation.
+          NOTES
+          fi
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$standard" "$developer" SHA256SUMS
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

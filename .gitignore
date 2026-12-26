@@ -1,0 +1,43 @@
+target/
+firmware/target/
+firmware/.embuild/
+data/
+out/
+/maps/
+
+# The keys for updates: everybody makes their own (`ota keygen`). Never publish keys/.
+keys/
+*.key
+firmware/ota.pub
+
+# Plans and working notes.
+/notes/
+
+# What comes from a unit can hold passwords, tokens and the places where somebody rides.
+*.fit
+*.img
+*.bin
+!tools/zones.bin
+*.csv
+*.log
+*.elf
+efuse*.json
+*.gpx
+.env*
+
+# Routes and maps to try it with: everybody makes their own, see demo/README.md.
+/demo/*
+!/demo/README.md
+*.vpak
+
+# Large downloads
+*.pbf
+!tools/fixtures/liechtenstein-260101.osm.pbf
+*.mbtiles
+*.poly
+*.map
+
+__pycache__/
+.venv/
+.direnv/
+.DS_Store

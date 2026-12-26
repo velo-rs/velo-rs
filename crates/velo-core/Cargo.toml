@@ -1,0 +1,18 @@
+[package]
+name = "velo-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "All of the firmware that touches no hardware, shared by the unit and the simulator (no_std)"
+
+[lints]
+workspace = true
+
+[features]
+default = ["developer"]
+developer = []
+
+[dependencies]
+libm = "0.2"
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+ed25519-compact = { version = "2", default-features = false, features = ["opt_size"] }

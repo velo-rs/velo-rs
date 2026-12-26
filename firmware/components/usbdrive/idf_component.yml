@@ -1,0 +1,5 @@
+description: The storage chip as a USB drive
+dependencies:
+  idf: ">=5.5"
+  # MIT licence. Pinned: the port it uses is also the way back in.
+  espressif/tinyusb: "==0.21.0~6"

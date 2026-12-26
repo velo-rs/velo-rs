@@ -1,0 +1,20 @@
+[package]
+name = "sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Draws the unit's screen on the PC"
+
+[lints]
+workspace = true
+
+[features]
+default = ["developer"]
+developer = ["velo-core/developer"]
+
+[dependencies]
+velo-core = { path = "../velo-core", default-features = false }
+debug-page = { path = "../debug-page", features = ["page-inside"] }
+library = { path = "../library" }
+maps = { path = "../maps" }
+png = "0.17"
