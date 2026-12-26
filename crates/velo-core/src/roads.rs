@@ -27,7 +27,7 @@ const EXTENT: f32 = (1 << EXTENT_BITS) as f32;
 /// Lines this close, in tile units, touch.
 pub(crate) const SNAP: f32 = 5.0;
 /// As the crow flies. More than a day's ride needs a proper plan.
-const FARTHEST_KM: f32 = 100.0;
+pub(crate) const FARTHEST_KM: f32 = 100.0;
 /// So many are read together for the turns of a route. A junction may lie between two.
 const TOGETHER: usize = 4;
 
@@ -63,8 +63,8 @@ pub(crate) struct Edge {
     len: u16,
     tile: u16,
     name: u16,
-    class: Class,
-    flags: u8,
+    pub class: Class,
+    pub flags: u8,
 }
 
 impl Edge {
@@ -373,7 +373,7 @@ fn clip(pts: &[Spot], out: &mut Vec<Spot>, mut piece: impl FnMut(u32, u32)) {
 }
 
 /// Makes room for `n` more.
-fn more<T>(v: &mut Vec<T>, n: usize) -> Option<()> {
+pub(crate) fn more<T>(v: &mut Vec<T>, n: usize) -> Option<()> {
     crate::memory::room(v, n).ok()
 }
 
@@ -393,7 +393,7 @@ pub(crate) fn filled<T: Clone>(t: T, n: usize) -> Option<Vec<T>> {
     v.resize(n, t);
     Some(v)
 }
-fn push<T>(v: &mut Vec<T>, t: T) -> Option<()> {
+pub(crate) fn push<T>(v: &mut Vec<T>, t: T) -> Option<()> {
     crate::memory::push(v, t).ok()
 }
 
@@ -1075,7 +1075,7 @@ impl Roads {
 
     /// What the rider has to be told at a junction, if anything. `exact`: the route runs on the very lines of the map.
     /// `known`: the road one comes from and the one one takes.
-    fn cue_at(&self, n: u32, r: &Route, i: usize, exact: bool, known: Option<(u32, u32)>) -> Option<Cue> {
+    pub(crate) fn cue_at(&self, n: u32, r: &Route, i: usize, exact: bool, known: Option<(u32, u32)>) -> Option<Cue> {
         let a = bend(&r.pts, &r.dist, i, 18.0);
         let k = self.scale;
         let back = 18.0f32.min(r.dist[i]);
@@ -1103,8 +1103,11 @@ impl Roads {
         };
         let renamed = name(from).is_some() && name(to).is_some() && name(from) != name(to);
         let rest = || arms.iter().filter(|x| x.0 != from && x.0 != to);
-        let ahead = rest().any(|x| x.1.abs() < 40.0 && class(x.0) > Some(Class::Service));
         let turns = a.abs() >= 42.0;
+        // On a proper road a cycleway or a drive that goes straight on is no fork.
+        let proper = |e: u32| class(e) > Some(Class::Cycleway);
+        let proper = proper(from) && proper(to);
+        let ahead = rest().any(|x| x.1.abs() < 40.0 && class(x.0) > Some(if proper { Class::Cycleway } else { Class::Service }));
         let edge = |e: u32| (e != NONE).then_some(e);
         // The main road bends, and only lesser ones leave it: a hairpin is no turn, unless it leads onto another road.
         if !ahead && class(from) == class(to) && class(from) > Some(Class::Path) && rest().all(|x| class(x.0) < class(from)) {
@@ -1122,7 +1125,8 @@ impl Roads {
             .filter(|x| {
                 let e = &self.edges[x.0 as usize];
                 let open = e.flags & flag::ONEWAY == 0 || e.a == n || turns && e.class > Class::Service;
-                e.class >= minor.min(Class::Service) && open && x.1.abs() < 150.0 && turn(x.1, a).abs() > 14.0
+                let counts = e.class >= minor.min(Class::Service) && (turns || !proper || e.class > Class::Cycleway);
+                counts && open && x.1.abs() < 150.0 && turn(x.1, a).abs() > 14.0
             })
             .map(|x| x.1)
             .collect();
@@ -1181,20 +1185,21 @@ impl Roads {
 fn done(pts: Vec<Pt>, cues: Vec<Cue>) -> Route {
     let end = pts.len() as u32 - 1;
     let r = Route::new(String::new(), pts, vec![], vec![]);
-    let mut cues = tidy(cues, &r);
+    let mut cues = tidy(cues.into_iter().map(|c| (r.dist[c.point as usize], c)).collect());
     cues.push(Cue { point: end, turn: Turn::Arrive, exit: 0, road: String::new() });
     Route { cues, ..r }
 }
 
 /// The place so many metres along a route.
-fn on(r: &Route, d: f32) -> Pt {
+pub(crate) fn on(r: &Route, d: f32) -> Pt {
     let d = d.clamp(0.0, r.length());
     let j = r.dist.partition_point(|x| *x < d).clamp(1, r.pts.len() - 1);
     r.pts[j - 1].lerp(r.pts[j], ((d - r.dist[j - 1]) / (r.dist[j] - r.dist[j - 1]).max(0.01)).clamp(0.0, 1.0))
 }
 
-/// Of several turns within a few metres the sharpest is the one to announce.
-fn tidy(cues: Vec<Cue>, r: &Route) -> Vec<Cue> {
+/// Of several turns within a few metres the sharpest is the one to announce. With each of them comes how far along it is: the
+/// points of a track are too far apart to tell.
+fn tidy(cues: Vec<(f32, Cue)>) -> Vec<Cue> {
     let sharp = |t: Turn| match t {
         Turn::Straight => 0,
         Turn::SlightLeft | Turn::SlightRight => 1,
@@ -1202,24 +1207,26 @@ fn tidy(cues: Vec<Cue>, r: &Route) -> Vec<Cue> {
         _ => 3,
     };
     let mut out: Vec<Cue> = Vec::new();
-    let mut road = String::new();
-    for c in cues {
+    let (mut road, mut last) = (String::new(), f32::MIN);
+    for (along, c) in cues {
         // The same road goes on, just not quite straight.
         if sharp(c.turn) < 2 && !c.road.is_empty() && c.road == road {
             continue;
         }
         road.clone_from(&c.road);
-        let close = out.last().is_some_and(|l| r.dist[c.point as usize] - r.dist[l.point as usize] < 14.0);
         match out.last_mut() {
-            Some(l) if close => {
+            Some(l) if along - last < 14.0 => {
                 if sharp(c.turn) > sharp(l.turn) {
                     let road = if c.road.is_empty() { core::mem::take(&mut l.road) } else { c.road };
-                    *l = Cue { road, ..c };
+                    (*l, last) = (Cue { road, ..c }, along);
                 } else if !c.road.is_empty() {
                     l.road = c.road;
                 }
             }
-            _ => out.push(c),
+            _ => {
+                out.push(c);
+                last = along;
+            }
         }
     }
     out
@@ -1326,6 +1333,7 @@ fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Resu
         t = now;
     };
     let plan = Plan { all: 1.5, proper: f32::MAX, eager };
+    let told = effort.hurried;
     let (mut best, mut closed, mut last): (Option<(f32, Lead)>, _, _) = (None, vec![], vec![]);
     while matches!(goal, Goal::To(_)) && km > effort.rough && effort.off < 4 {
         // Compare with the original estimate, before penalising unused roads on the overview.
@@ -1361,8 +1369,11 @@ fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Resu
             effort.cost = cost;
             Ok(l)
         }
-        // Everything counts, as for a short way.
-        None => Sketch::way(shelf, who, goal, to, plan, None, vec![], effort),
+        // Everything counts, as for a short way. It may hurry too, whatever became of those along the overview.
+        None => {
+            effort.hurried = told;
+            Sketch::way(shelf, who, goal, to, plan, None, vec![], effort)
+        }
     };
     effort.tiles = shelf.visited;
     step(effort, 0);
@@ -1404,7 +1415,7 @@ fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Resu
                     Joint::Seam => cue_between(shelf, &r, i)?,
                 });
             }
-            let mut cues = tidy(cues, &r);
+            let mut cues = tidy(cues.into_iter().map(|c| (r.dist[c.point as usize], c)).collect());
             cues.push(Cue { point: r.pts.len() as u32 - 1, turn: Turn::Arrive, exit: 0, road: String::new() });
             cues
         }
@@ -1433,11 +1444,20 @@ fn rough(shelf: &mut Shelf, who: Rider, to: Pt, closed: &[(Pt, Pt)], last: &[Pt]
     s.ticket = shelf.ticket.clone();
     s.gap = shelf.gap;
     let who = Rider { at: small(who.at), course: None, ..who };
-    let mut e = Effort::default();
-    let lead = Sketch::way(&mut s, who, &Goal::To(small(to)), small(to), Plan { all: 0.0, proper: f32::MAX, eager: 1.05 }, None, closed.iter().map(|c| (small(c.0), small(c.1))).collect(), &mut e);
+    let closed: Vec<_> = closed.iter().map(|c| (small(c.0), small(c.1))).collect();
+    let mut look = |larger: bool| {
+        let mut e = Effort::default();
+        s.larger = larger;
+        let plan = Plan { all: 0.0, proper: if larger { 1.0 } else { f32::MAX }, eager: 1.05 };
+        let lead = Sketch::way(&mut s, who, &Goal::To(small(to)), small(to), plan, None, closed.clone(), &mut e);
+        effort.first_cost = e.cost;
+        lead?.trace(&mut s, who.taste)
+    };
+    // If there is not enough memory for all of its roads, the larger ones may do, except around both ends.
+    let traced = look(false).or_else(|e| if e == TOO_LITTLE { look(true) } else { Err(e) });
     shelf.gap = s.gap;
-    (effort.first, effort.first_cost) = (effort.first + s.visited, e.cost);
-    let pts = lead.ok()?.trace(&mut s, who.taste).ok()?.pts;
+    effort.first += s.visited;
+    let pts = traced.ok()?.pts;
     let line: Vec<_> = pts.iter().map(|p| Pt::new(p.x << ROUGH, p.y << ROUGH)).collect();
     // The overview may only know one way. If it was blocked or expensive,
     // look one tile farther to either side for a connection the overview missed.
@@ -1491,59 +1511,10 @@ fn cue_between(shelf: &Shelf, r: &Route, i: usize) -> Result<Option<Cue>, &'stat
     Ok(n.and_then(|n| roads.cue_at(n, r, i, true, None)))
 }
 
-/// A junction beside a route: how far along the route, which one, how far off, and the nearest point of the route.
-type Hit = (f32, u32, f32, usize);
-/// Whoever recorded a route was this close to the junctions on it.
-const CLOSE: f32 = 12.0;
-/// A route along the lines of this very map goes through them.
-const EXACT: f32 = 2.5;
-
-impl Roads {
-    /// The junctions that the points `from..=to` of a route pass, in their order.
-    fn passed(&self, r: &Route, from: usize, to: usize) -> Vec<Hit> {
-        if self.nodes.is_empty() {
-            return Vec::new();
-        }
-        let far = CLOSE / self.scale;
-        // Pieces of the route in boxes, as most of them are nowhere near.
-        let boxes: Vec<(usize, usize, [i32; 4])> = (from..to)
-            .step_by(16)
-            .map(|a| {
-                let b = (a + 16).min(to);
-                let edge = |f: fn(&Pt) -> i32| r.pts[a..=b].iter().map(f).fold((i32::MAX, i32::MIN), |m, v| (m.0.min(v), m.1.max(v)));
-                let (x, y, f) = (edge(|p| p.x), edge(|p| p.y), far as i32 + 1);
-                (a, b, [x.0 - f, x.1 + f, y.0 - f, y.1 + f])
-            })
-            .collect();
-        let mut hits: Vec<Hit> = Vec::new();
-        for n in (0..self.nodes.len() as u32).filter(|n| self.arms(*n).len() > 2) {
-            let p = self.nodes[n as usize];
-            // Where the route is nearest, each time it comes by.
-            let mut best: Option<Hit> = None;
-            for (a, b, x) in &boxes {
-                if p.x < x[0] || p.x > x[1] || p.y < x[2] || p.y > x[3] {
-                    hits.extend(best.take());
-                    continue;
-                }
-                for j in *a..*b {
-                    let (t, d) = closest_on_segment(p, r.pts[j], r.pts[j + 1]);
-                    if d > far {
-                        hits.extend(best.take());
-                    } else if best.is_none_or(|b| d * self.scale < b.2) {
-                        best = Some((r.dist[j] + (r.dist[j + 1] - r.dist[j]) * t, n, d * self.scale, if t > 0.5 { j + 1 } else { j }));
-                    }
-                }
-            }
-            hits.extend(best);
-        }
-        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // A recorded route also comes near the junctions of the next road: there the nearest one counts.
-        let better = |h: &Hit| hits.iter().any(|g| g.1 != h.1 && libm::fabsf(g.0 - h.0) < CLOSE && g.2 < h.2);
-        let keep: Vec<Hit> = hits.iter().filter(|h| h.2 <= EXACT || !better(h)).copied().collect();
-        keep
-    }
-}
-
+/// So much of a track is looked at together, wherever it goes: many rounds in one town would need too much memory.
+const PART_M: f32 = 8_000.0;
+/// So many metres are looked at twice, where one part ends and the next one begins.
+const AGAIN_M: f32 = 120.0;
 /// Works out the turns of a route that has none, as when it comes from a GPX file. `None` if there is no map of
 /// any of it, or no memory for it: half of the turns would be worse than none.
 pub fn cues(maps: &Atlas, r: &Route, room: Room) -> Option<Vec<Cue>> {
@@ -1552,7 +1523,7 @@ pub fn cues(maps: &Atlas, r: &Route, room: Room) -> Option<Vec<Cue>> {
 
 fn cues_while_wanted(maps: &Atlas, r: &Route, room: Room, ticket: &crate::net::WayTicket) -> Option<Vec<Cue>> {
     let end = r.pts.len().saturating_sub(1);
-    let mut out: Vec<Cue> = Vec::new();
+    let mut out: Vec<(f32, Cue)> = Vec::new();
     let mut any = false;
     // Everything up to here is done.
     let (mut done, mut from) = (0.0f32, 0);
@@ -1560,7 +1531,7 @@ fn cues_while_wanted(maps: &Atlas, r: &Route, room: Room, ticket: &crate::net::W
         // This tile and the next few, as a junction may lie between two.
         let mut tiles = vec![tile_at(r.pts[from])];
         let mut to = from;
-        while to < end {
+        while to < end && r.dist[to + 1] - r.dist[from] <= PART_M {
             let t = tile_at(r.pts[to + 1]);
             if !tiles.contains(&t) {
                 if tiles.len() == TOGETHER {
@@ -1583,22 +1554,21 @@ fn cues_while_wanted(maps: &Atlas, r: &Route, room: Room, ticket: &crate::net::W
             }
         }
         roads.link()?;
-        // Near the end of this part, the roads beyond may be missing: that is for the next one.
-        let until = if to == end { f32::MAX } else { (r.dist[to] - 2.0 * CLOSE).max(r.dist[from]) };
-        for (_, n, off, j) in roads.passed(r, from, to).into_iter().filter(|h| h.0 >= done && h.0 < until) {
-            // Nobody turns at the very start or end of a route.
-            let j = j.min(end - 1).max(1);
-            if end > 1 && out.last().is_none_or(|c| c.point < j as u32) {
-                out.extend(roads.cue_at(n, r, j, off <= EXACT, None));
+        // Near the end of this part, the roads beyond may be missing: that is for the next one, which begins a little earlier.
+        let until = if to == end { f32::MAX } else { (r.dist[to] - AGAIN_M).max(r.dist[from]) };
+        for (along, mut c) in roads.told(r, r.dist[from], r.dist[to])? {
+            if along >= done && along < until && end > 1 {
+                c.point = c.point.max(out.last().map_or(0, |l| l.1.point));
+                push(&mut out, (along, c))?;
             }
         }
         done = until;
-        from = if to == end { end } else { r.dist.partition_point(|d| *d < until - 2.0 * CLOSE).clamp(from + 1, to) };
+        from = if to == end { end } else { r.dist.partition_point(|d| *d < until - AGAIN_M).clamp(from + 1, to) };
     }
     if !any {
         return None;
     }
-    let mut out = tidy(out, r);
+    let mut out = tidy(out);
     out.push(Cue { point: end as u32, turn: Turn::Arrive, exit: 0, road: String::new() });
     Some(out)
 }
@@ -1609,6 +1579,7 @@ pub(crate) mod tests {
     use crate::build::{map_head, map_head_len, Grid, TileOut};
     use crate::geo::Rect;
     use crate::map::Map;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     pub(crate) type Road<'a> = (Class, u8, &'a str, &'a [(i32, i32)]);
     const T: (u32, u32) = (8500, 5800);
@@ -2055,6 +2026,60 @@ pub(crate) mod tests {
             let w = rough(&mut shelf, who, to, &[], &[], false, &mut Effort::default()).unwrap();
             assert!(w.line.first().unwrap().units_to(who.at) < 100.0);
             assert!(w.line.last().unwrap().units_to(to) < 100.0);
+        }
+    }
+
+    #[test]
+    fn when_the_memory_runs_short_the_overview_does_with_its_larger_roads() {
+        // The small road leads straight there. The large one goes around, and in its middle over a small one that is marked
+        // because it links two others.
+        let flat = |from: i32, to: i32, y: i32| (from..=to).step_by(1000).map(|x| (x, y)).collect::<Vec<_>>();
+        let steep = |x: i32| (3000..=12000).step_by(1000).map(|y| (x, y)).collect::<Vec<_>>();
+        let (straight, west, link, east) = (flat(200, 65200, 3000), flat(200, 35200, 12000), flat(35200, 37200, 12000), flat(37200, 65200, 12000));
+        let ups = [200, 65200].map(steep);
+        let mut roads: Vec<Road> = [&west, &east, &ups[0], &ups[1]].map(|l| (Class::Secondary, 0, "", &l[..])).to_vec();
+        roads.push((Class::Minor, 0, "", &straight));
+        let fine: Vec<Road> = roads.iter().copied().chain([(Class::Service, 0, "", &link[..])]).collect();
+        roads.push((Class::Service, flag::LABEL, "", &link));
+        let m = country(&fine, &roads);
+        let maps = Atlas::new(vec![Map::open(&m).unwrap()]);
+        // How often it was asked how much memory is left, and the one time when there is none.
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        static SHORT: AtomicUsize = AtomicUsize::new(0);
+        let room = || if ASKED.fetch_add(1, Relaxed) == SHORT.load(Relaxed) { 0 } else { usize::MAX / 2 };
+        let way = |short: usize| {
+            ASKED.store(0, Relaxed);
+            SHORT.store(short, Relaxed);
+            let who = Rider { at: at(600, 3000), course: None, taste: Taste::default() };
+            let w = rough(&mut Shelf::new(&maps, room), who, at(64800, 3000), &[], &[], false, &mut Effort::default());
+            (w.map(|w| w.line.iter().any(|p| p.units_to(at(20000, 12000)) < 5000.0 * UNIT as f32)), ASKED.load(Relaxed))
+        };
+        let (around, asked) = way(usize::MAX);
+        assert!(around == Some(false) && asked > 10, "{around:?} {asked}");
+        let all: Vec<_> = (0..asked).map(|short| way(short).0).collect();
+        assert!(all.iter().all(|a| a.is_some()), "no way: {all:?}");
+        assert!(all.contains(&Some(true)), "never over the large road: {all:?}");
+    }
+
+    #[test]
+    fn with_little_memory_it_keeps_to_the_larger_roads_after_the_overview_led_nowhere_too() {
+        // The overview knows one straight road, and that is closed. Far beside it there are a small one and, farther, a large one.
+        let flat = |y: i32| (200..=65200).step_by(1000).map(|x| (x, y)).collect::<Vec<_>>();
+        let steep = |x: i32| (3000..=16000).step_by(1000).map(|y| (x, y)).collect::<Vec<_>>();
+        let (straight, small, large, ups) = (flat(3000), flat(13000), flat(16000), [200, 65200].map(steep));
+        let shut: Vec<Road> = straight.windows(2).enumerate().map(|(i, w)| (Class::Secondary, if (20..45).contains(&i) { flag::NO_BIKES } else { 0 }, "", w)).collect();
+        let mut fine: Vec<Road> = [&large, &ups[0], &ups[1]].map(|l| (Class::Secondary, 0, "", &l[..])).to_vec();
+        fine.push((Class::Minor, 0, "", &small));
+        fine.extend(shut);
+        let m = country(&fine, &[(Class::Secondary, 0, "", &straight)]);
+        let maps = Atlas::new(vec![Map::open(&m).unwrap()]);
+        let who = Rider { at: at(600, 3000), course: None, taste: Taste::default() };
+        let rooms: [(Room, i32); 2] = [(|| usize::MAX, 13000), (|| 800 << 10, 16000)];
+        for (room, y) in rooms {
+            let mut e = Effort::default();
+            let r = find_and_tell(&maps, who, &Goal::To(at(64800, 3000)), room, &mut e).unwrap();
+            assert!(e.first > 0 && e.hurried == (y == 16000), "{e:?}");
+            assert!(r.pts.iter().any(|p| p.units_to(at(33200, y)) < 100.0), "{y}: {} m, {e:?}", r.length());
         }
     }
 

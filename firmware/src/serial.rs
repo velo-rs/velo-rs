@@ -130,6 +130,15 @@ fn gps(tx: Sender<Event>) {
     }
 }
 
+fn pass_presses(link: &mut Link, tx: &Sender<Event>, now: u32) {
+    if let Some(ms) = link.together.take() {
+        crate::log!("buttons: left and right {ms} ms apart, together the power button");
+    }
+    while let Some((b, p)) = link.press(now) {
+        let _ = tx.send(Event::Button(b, p));
+    }
+}
+
 fn nrf(tx: Sender<Event>, asks: Receiver<Ask>) {
     let (mut dec, mut link, mut buf) = (Decoder::default(), Link::default(), [0u8; 256]);
     let mut power = link.power;
@@ -169,19 +178,19 @@ fn nrf(tx: Sender<Event>, asks: Receiver<Ask>) {
                     }
                 }
             }
-            let press = link.on_message(m, now);
-            let e = match (press, m) {
+            link.on_message(m, now);
+            pass_presses(&mut link, &tx, now);
+            let e = match m {
                 _ if link.wakes(&m) => Event::Wake,
-                (Some((b, p)), _) => Event::Button(b, p),
-                (_, Message::Battery { percent, millivolts }) => Event::Battery(percent, millivolts),
-                (_, Message::Charging(c)) => Event::Charging(c),
-                (_, Message::Light(l)) => Event::Light(l),
+                Message::Battery { percent, millivolts } => Event::Battery(percent, millivolts),
+                Message::Charging(c) => Event::Charging(c),
+                Message::Light(l) => Event::Light(l),
                 // Five times a second the same second.
-                (_, Message::Clock(t)) if t != clock => {
+                Message::Clock(t) if t != clock => {
                     clock = t;
                     Event::Clock(t)
                 }
-                (_, Message::Barometer { pascals, celsius }) => {
+                Message::Barometer { pascals, celsius } => {
                     // Added up as the difference from normal, which keeps the small steps.
                     (air, warmth, readings) = (air + (pascals - 101_325.0), warmth + celsius, readings + 1);
                     if now.wrapping_sub(air_at) < 1000 {
@@ -198,6 +207,7 @@ fn nrf(tx: Sender<Event>, asks: Receiver<Ask>) {
                 return;
             }
         }
+        pass_presses(&mut link, &tx, now);
         loop {
             match asks.try_recv() {
                 Ok(Ask::SwitchOff) => link.switch_off(now),

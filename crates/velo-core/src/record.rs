@@ -15,7 +15,7 @@ use crate::units::span;
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
 /// How often the chip is written to. An accidental restart costs no more than this.
-const EVERY_MS: u32 = 5_000;
+pub(crate) const EVERY_MS: u32 = 5_000;
 /// After this long, what comes is another ride, if rides begin by themselves.
 const ANOTHER_S: u32 = 6 * 3600;
 /// A receiver that has just been switched on can be years off. The clock has to go on evenly for so many seconds before such
@@ -71,7 +71,7 @@ impl<'a> App<'a> {
                 self.watch = Default::default();
                 self.say("Recording started", now);
                 self.ride.stage = Stage::Going;
-                self.mark_begun();
+                self.mark_begun(now);
             }
             Stage::Going => {
                 self.say("Recording paused", now);
@@ -89,9 +89,9 @@ impl<'a> App<'a> {
         self.play(if begins { crate::sound::Sound::Go } else { crate::sound::Sound::Tap });
     }
     /// Once the rider has started it, a restart does not end the ride, not even before the first metre.
-    fn mark_begun(&mut self) {
+    fn mark_begun(&mut self, now: u32) {
         if self.own_ride() && self.by_hand() && self.recording() && self.rec.answered && !self.rec.begun {
-            self.rec.begun = true;
+            (self.rec.begun, self.rec.sent) = (true, now);
             self.send(Request::Log(log::totals(self.fix.unix().unwrap_or(0), &self.ride).into()));
         }
     }
@@ -270,10 +270,11 @@ impl<'a> App<'a> {
         }
     }
     /// The event carries it in a box.
-    pub(crate) fn unfinished(&mut self, u: Option<Box<Unfinished>>) {
+    pub(crate) fn unfinished(&mut self, u: Option<Box<Unfinished>>, now: u32) {
         if core::mem::replace(&mut self.rec.answered, true) {
             return;
         }
+        self.rec.sent = now;
         if let Some(u) = u {
             self.on_unfinished(*u);
             self.reliving.1 = true;
@@ -282,7 +283,7 @@ impl<'a> App<'a> {
         } else {
             // That ride is over, and with it the way it was on. The next one may have been started already.
             self.goals.waiting = false;
-            self.mark_begun();
+            self.mark_begun(now);
             if core::mem::take(&mut self.welcome) {
                 self.greet();
             }

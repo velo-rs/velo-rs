@@ -259,6 +259,14 @@ impl<'a> App<'a> {
         });
     }
 
+    pub(crate) fn instead_of_the_time(&self) -> Option<String> {
+        if let Some(p) = self.coming() {
+            return Some(format!("Map {p}%"));
+        }
+        let words = [(self.ride.stage == Stage::Paused, "PAUSED"), (self.in_demo(), "DEMO"), (self.previewing(), "PREVIEW")];
+        words.into_iter().find(|w| w.0).map(|w| w.1.into())
+    }
+
     /// The strip at the top: which page, the state of the ride with the clock, and what is connected.
     fn draw_status_bar(&self, c: &mut Canvas, th: &Theme, stale: bool) {
         let f = &self.fonts;
@@ -280,17 +288,12 @@ impl<'a> App<'a> {
         let u = self.units();
         // A red dot while a ride is being kept.
         let mut dot = false;
-        let (mid, text): (String, Color) = if let Some(p) = self.coming() {
-            (format!("Map {p}%"), th.card_accent)
-        } else if self.ride.stage == Stage::Paused {
-            ("PAUSED".into(), crate::theme::DARK)
-        } else if self.in_demo() {
-            ("DEMO".into(), crate::theme::DARK)
-        } else if self.previewing() {
-            ("PREVIEW".into(), crate::theme::DARK)
-        } else {
-            dot = self.by_hand() && self.recording();
-            (self.local_time().map_or(String::new(), |t| u.clock(t)), th.bar_text)
+        let (mid, text): (String, Color) = match self.instead_of_the_time() {
+            Some(t) => (t, if self.coming().is_some() { th.card_accent } else { crate::theme::DARK }),
+            None => {
+                dot = self.by_hand() && self.recording();
+                (self.local_time().map_or(String::new(), |t| u.clock(t)), th.bar_text)
+            }
         };
         let mut x = 235;
         if let Some((p, charging)) = self.battery {
@@ -521,10 +524,12 @@ impl<'a> App<'a> {
         // The route and the way to somewhere, as they are drawn. While on another way, the route begins where that comes back to it.
         let route = nav.as_ref().map(|n| {
             let on = n.status().filter(|s| matches!(s.state, State::On | State::Finished));
-            let along = way.as_ref().filter(|w| !matches!(w.aim, Aim::Place(..))).map_or(on.map(|s| s.along), |w| Some(w.joins));
-            let on = on.filter(|_| way.is_none());
+            // Nothing of a loop has been ridden before somebody has set off on it.
+            let ridden = on.filter(|_| n.begun());
+            let along = way.as_ref().filter(|w| !matches!(w.aim, Aim::Place(..))).map_or(ridden.map(|s| s.along), |w| Some(w.joins));
+            let (on, ridden) = (on.filter(|_| way.is_none()), ridden.filter(|_| way.is_none()));
             let turn = on.and_then(|s| s.next).filter(|x| n.route.cues[x.0].turn != Turn::Arrive).map(|x| n.route.cues[x.0].point as usize);
-            Line { pts: &n.route.pts, dist: &n.route.dist, steep: &n.steep, along, snapped: on.map(|s| s.snapped), turn, color: th.route, mark: th.route_mark }
+            Line { pts: &n.route.pts, dist: &n.route.dist, steep: &n.steep, along, snapped: ridden.map(|s| s.snapped), turn, color: th.route, mark: th.route_mark }
         });
         let other = way.as_ref().map(|w| {
             let s = w.nav.status().filter(|s| matches!(s.state, State::On | State::Finished));

@@ -135,7 +135,8 @@ impl Log {
                 self.add(p);
                 return Some(p);
             }
-            2 if self.laps.len() < MAX_LAPS => {
+            // Lines that were written only in part come again as a whole.
+            2 if self.laps.len() < MAX_LAPS && self.laps.last() != Some(&sums()) => {
                 self.laps.push(sums());
                 self.efforts.push(core::mem::take(&mut self.effort));
                 self.fastest = 0.0;

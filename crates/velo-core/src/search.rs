@@ -516,6 +516,9 @@ fn ring(c: (i32, i32), r: i32) -> impl Iterator<Item = (u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::build::{map_head, map_head_len, Grid, TileOut};
+    use crate::geo::Rect;
+    use crate::map::Map;
 
     #[test]
     fn words_are_compared_as_people_write_them() {
@@ -534,6 +537,50 @@ mod tests {
         for (a, b, yes) in [("annecy", "anecy", true), ("annecy", "annexy", true), ("annecy", "annceyx", false), ("lyon", "lion", false), ("aaaaaa", "aaaaa", true)] {
             assert_eq!(alike(a, b), yes, "{a} {b}");
         }
+    }
+
+    #[test]
+    fn every_kind_of_place_nearby_is_found_nearest_first() {
+        // Three tiles beside each other with a street and stops, and above them a tile with a town.
+        let grids = [Grid { zoom: 14, x0: 8460, y0: 5880, cols: 4, rows: 1 }, Grid { zoom: 12, x0: 2115, y0: 1470, cols: 1, rows: 1 }];
+        let mut tiles: Vec<TileOut> = (0..5).map(|_| TileOut::default()).collect();
+        let far = ["Chez Anton", "Chez Berta", "Chez Cesar", "Chez Dora", "Chez Emil"];
+        for (i, (c, _)) in STOPS.iter().enumerate() {
+            tiles[3].place(*c, far[i], "", 0, (1000 + 100 * i as i32, 2048));
+            let i = i as i32;
+            // Without a name, and the last ones close to the street.
+            tiles[1].place(*c, "", "", 0, (2048, 1048 - 100 * i));
+        }
+        tiles[1].line(Class::Minor, 0, "Rue du Lac", "", &[(0, 700), (4000, 700)]);
+        tiles[4].place(Class::Town, "Testbourg", "", 100, (1536, 512));
+        let (mut entries, mut body) = (vec![], vec![]);
+        for t in tiles {
+            let b = t.finish().unwrap();
+            entries.push(((map_head_len(&grids) + body.len()) as u32, b.len() as u32));
+            body.extend(b);
+        }
+        let mut m = map_head(Rect { x0: 0, y0: 0, x1: 1 << 30, y1: 1 << 30 }, 0, &grids, &entries);
+        m.extend(body);
+        let maps = Atlas::new(vec![Map::open(&m).unwrap()]);
+        let (size, u) = (1 << (crate::geo::WORLD_BITS - 14), 1 << (crate::geo::WORLD_BITS - 14 - EXTENT_BITS));
+        let me = Pt::new(8461 * size + 2048 * u, 5880 * size + 2048 * u);
+        let look = |what: What| search(&maps, me, &what, || usize::MAX, &|| true, |_| ());
+        for (i, (c, kind)) in STOPS.into_iter().enumerate() {
+            let v = look(What::Stop(c));
+            assert!(v.len() == 2 && v.iter().all(|f| f.class == c && f.town == "Testbourg"), "{kind}: {v:?}");
+            assert_eq!([&v[0].name, &v[1].name], [if i < 3 { kind } else { "Rue du Lac" }, far[i]]);
+            // A unit of a tile is this long here.
+            let k = me.metres_per_unit() * u as f32;
+            for (f, away) in v.iter().zip([1000 + 100 * i, 2 * 4096 - 1048 + 100 * i]) {
+                assert!((f.metres - away as f32 * k).abs() < 2.0, "{kind}: {} m, not {} m", f.metres, away as f32 * k);
+            }
+        }
+        // By its name: the beginning of a word is enough.
+        for (what, name, class) in [("rue lac", "Rue du Lac", Class::Minor), ("testb", "Testbourg", Class::Town), ("chez dor", "Chez Dora", Class::Toilets)] {
+            let v = look(What::Name(what.into()));
+            assert!(v.first().is_some_and(|f| f.name == name && f.class == class), "{what}: {v:?}");
+        }
+        assert!(look(What::Name("nowhere".into())).is_empty());
     }
 
     #[test]

@@ -6,8 +6,12 @@ use crate::geo::Pt;
 use crate::route::{bend, Cue, Route, Turn};
 use alloc::{string::String, vec::Vec};
 
-/// The ends of a recorded ride are this far apart at most: the receiver needs its time, and some hide their home.
-const GAP_M: f32 = 150.0;
+/// The ends of a recorded ride are this far apart at most: the receiver needs its time, and some hide their home. On a short
+/// round it is less, but never less than the receiver errs.
+pub(crate) const GAP_M: f32 = 150.0;
+const ERROR_M: f32 = 30.0;
+/// Nobody goes round anything shorter.
+const SHORT_M: f32 = 300.0;
 /// The two lanes of one road.
 const SAME_ROAD_M: f32 = 20.0;
 /// Out and back may differ for so long, as at a roundabout.
@@ -30,7 +34,7 @@ pub struct Round {
 pub fn closed(r: &Route) -> bool {
     let (Some(a), Some(b)) = (r.pts.first(), r.pts.last()) else { return false };
     let l = r.length();
-    l > 800.0 && a.units_to(*b) * a.metres_per_unit() <= GAP_M.min(l * 0.05)
+    l > SHORT_M && a.units_to(*b) * a.metres_per_unit() <= GAP_M.min((l * 0.05).max(ERROR_M))
 }
 
 /// Whether it ends not far from where it begins, compared with its length: whoever rides it lives nearer to its end
@@ -38,7 +42,7 @@ pub fn closed(r: &Route) -> bool {
 pub fn nearly(r: &Route) -> bool {
     let (Some(a), Some(b)) = (r.pts.first(), r.pts.last()) else { return false };
     let l = r.length();
-    l > 3000.0 && !closed(r) && a.units_to(*b) * a.metres_per_unit() <= (l * 0.15).min(10_000.0)
+    l > SHORT_M && !closed(r) && a.units_to(*b) * a.metres_per_unit() <= (l * 0.15).max(SHORT_M.min(l * 0.35)).min(10_000.0)
 }
 
 /// `None` for a route that leads somewhere else, or back on the road it came by.
@@ -154,7 +158,7 @@ pub fn begun_at(r: &Route, o: Round, at: f32) -> Option<Route> {
 }
 
 /// Neither the first part of a loop nor the last.
-fn later(r: &Route, along: f32) -> bool {
+pub fn later(r: &Route, along: f32) -> bool {
     (BEGIN_M..r.length() - BEGIN_M).contains(&along)
 }
 /// Whether somebody who set off at its start, and seems to be on a later part of it, may as well be on its first one, which is
@@ -275,6 +279,9 @@ mod tests {
         assert_eq!(round(&drawn(&[(0.0, 0.0), (3000.0, 0.0), (0.0, 8.0)])), None);
         assert!(closed(&drawn(&[(0.0, 0.0), (3000.0, 0.0), (0.0, 8.0)])) && !closed(&drawn(&[(0.0, 0.0), (3000.0, 0.0)])));
         assert_eq!(round(&drawn(&[(0.0, 0.0), (3000.0, 0.0)])), None);
+        // Round the block with the children, as recorded: it ends some metres from where it began. A longer gap is a part of it.
+        let block = |gap: f32| drawn(&[(0.0, 0.0), (0.0, 120.0), (120.0, 120.0), (120.0, 0.0), (gap, 0.0)]);
+        assert!(closed(&block(0.0)) && closed(&block(26.0)) && !closed(&block(34.0)));
     }
 
     #[test]
@@ -283,7 +290,8 @@ mod tests {
         assert!(nearly(&km(&[(0.0, 0.0), (0.0, 5.0), (5.0, 5.0), (5.0, -1.0), (0.5, -1.0)])));
         assert!(!nearly(&square()), "this is one");
         assert!(!nearly(&km(&[(0.0, 0.0), (0.0, 5.0), (5.0, 5.0)])), "somewhere else");
-        assert!(!nearly(&km(&[(0.0, 0.0), (0.0, 0.6), (0.2, 0.6), (0.2, 0.0)])), "too short to matter");
+        assert!(nearly(&km(&[(0.0, 0.0), (0.0, 0.6), (0.2, 0.6), (0.2, 0.0)])), "round a few blocks it is the same");
+        assert!(!nearly(&km(&[(0.0, 0.0), (0.0, 0.1), (0.1, 0.1)])), "round a corner is no round");
     }
     #[test]
     fn it_can_begin_anywhere() {

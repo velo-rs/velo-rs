@@ -473,19 +473,14 @@ impl Relief<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests {
+/// Small pictures of heights for the tests.
+#[cfg(not(target_os = "espidf"))]
+pub mod sample {
     use super::*;
-    use crate::raster::rgb;
+    use alloc::vec;
 
-    struct Mem(Vec<u8>);
-    impl ReadAt for Mem {
-        fn read_at(&self, at: u32, buf: &mut [u8]) -> bool {
-            self.0.get(at as usize..at as usize + buf.len()).map(|d| buf.copy_from_slice(d)).is_some()
-        }
-    }
     /// A PNG as the server makes them, with every kind of filter.
-    fn png(z: impl Fn(usize, usize) -> i32, channels: usize) -> Vec<u8> {
+    pub fn png(z: impl Fn(usize, usize) -> i32, channels: usize) -> Vec<u8> {
         let mut raw = vec![];
         let mut before = vec![0u8; TILE * channels];
         for y in 0..TILE {
@@ -514,6 +509,20 @@ mod tests {
         z.chunks(5000).for_each(|p| chunk(b"IDAT", p));
         chunk(b"IEND", &[]);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sample::png;
+    use super::*;
+    use crate::raster::rgb;
+
+    struct Mem(Vec<u8>);
+    impl ReadAt for Mem {
+        fn read_at(&self, at: u32, buf: &mut [u8]) -> bool {
+            self.0.get(at as usize..at as usize + buf.len()).map(|d| buf.copy_from_slice(d)).is_some()
+        }
     }
     const HERE: (u32, u32) = (264, 183);
     /// A slope that rises by two metres a sample to the east and one to the south, with a hill on it.

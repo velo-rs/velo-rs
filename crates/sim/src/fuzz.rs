@@ -125,7 +125,7 @@ pub fn long(hours: u32) -> Result<(), String> {
                 v.extend(totals(1_784_000_000 + part * 5 + 4, &r));
                 // The power goes in the middle of a line.
                 let cut = if part % 1000 == 999 { v.len() - 40 } else { v.len() };
-                lost += l.append_log(&v[..cut]).is_err() as u32;
+                lost += l.append_log([&v[..cut]]).is_err() as u32;
             }
         });
         println!("{lost} pieces not taken");

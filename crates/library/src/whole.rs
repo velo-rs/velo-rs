@@ -7,9 +7,8 @@
 //!
 //! After every square it is written down where in the package the next one begins. So after an interruption, however long, the
 //! package is asked for from there on.
-use crate::{region_file, Draft, Kind, Library};
+use crate::{disk as fs, region_file, Draft, Kind, Library};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs;
 use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 use velo_core::map::share;
@@ -70,11 +69,6 @@ impl Library {
     pub fn has_tops(&self, id: &str) -> bool {
         self.path(Kind::Region, &region_file(id), TOPS).is_ok_and(|p| p.exists())
     }
-    fn drop_tops(&self, id: &str) {
-        if let Ok(p) = self.path(Kind::Region, &region_file(id), TOPS) {
-            let _ = fs::remove_file(p);
-        }
-    }
     /// Those of one square.
     fn tops(&self, id: &str, square: (u32, u32)) -> Tops {
         let b = square_bounds(square);
@@ -106,6 +100,28 @@ impl Library {
             v.retain(|s, _| !never.contains_key(s));
         }
         v
+    }
+    /// Where a download or an update of a region begins, what there is to fetch, and whether it goes on where an interruption
+    /// has left it.
+    pub fn go_on(&self, o: &Outline, update: bool) -> Result<(Record, BTreeMap<(u32, u32), bool>, bool), String> {
+        let old = self.record(&o.id);
+        // An update that was not finished, and the rest of a download, are two different things.
+        if old.done == 0 && old.page > 1 && (old.since > 0) == update {
+            let missing = self.wanted(o, update, old.since);
+            if !missing.is_empty() {
+                return Ok((old, missing, true));
+            }
+            // The power went between the last square and the last word about it.
+            self.all_here(&o.id, &old, old.since)?;
+        }
+        Ok((Record { edition: old.edition, page: 1, ..Record::default() }, self.wanted(o, update, 0), false))
+    }
+    /// Nothing is missing any more. The peaks and passes go first: old ones would get into the next update.
+    fn all_here(&self, id: &str, r: &Record, date: u32) -> Result<(), String> {
+        if let Ok(p) = self.path(Kind::Region, &region_file(id), TOPS) {
+            let _ = fs::remove_file(p);
+        }
+        self.save_record(id, &Record { done: date.max(1), page: 1, ..r.clone() })
     }
     /// The number for a region's share of a square: the one it had, or the next.
     pub(crate) fn share_piece(&self, square: (u32, u32), mine: u32) -> u8 {
@@ -360,10 +376,7 @@ impl<'l> Keeper<'l> {
     /// The package is at its end.
     pub fn finish(mut self) -> Result<(usize, u64), String> {
         self.close()?;
-        self.record.done = self.date.max(1);
-        self.record.page = 1;
-        self.library.save_record(&self.region, &self.record)?;
-        self.library.drop_tops(&self.region);
+        self.library.all_here(&self.region, &self.record, self.date)?;
         Ok((self.done, self.bytes))
     }
 }

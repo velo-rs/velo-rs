@@ -33,8 +33,8 @@ pub(crate) fn add_or_thin(v: &mut Vec<Pt>, p: Pt, most: usize) -> bool {
 /// One every kilometre for more than a thousand of them.
 pub(crate) const MAX_LAPS: usize = 1200;
 /// The graphs show the last twenty minutes: one value every four seconds.
-const SAMPLE_MS: u32 = 4_000;
-const SAMPLES: usize = 300;
+pub(crate) const SAMPLE_MS: u32 = 4_000;
+pub(crate) const SAMPLES: usize = 300;
 
 /// Totals of a stretch.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]

@@ -423,3 +423,196 @@ impl<'a> App<'a> {
         self.known(f).map_or("--".into(), |(v, _)| if v.1.is_empty() { v.0 } else { format!("{}{}{}", v.0, if v.0.contains(':') { ':' } else { '.' }, v.1) })
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::geo::Pt;
+    use crate::nmea::Fix;
+    use crate::power::Piece;
+    use crate::route::{Cue, Turn};
+    use crate::sensors::{Body, Gear};
+    use crate::zones::Choice;
+    use alloc::vec;
+
+    /// So many metres along a route, after riding there for a minute and a half, with all the sensors there are. From the first
+    /// kilometre to the third it goes up at 7 %.
+    fn on_the_way(along: f32, miles: bool) -> App<'static> {
+        let o = Pt::from_lat_lon(45.0, 6.0);
+        let k = o.metres_per_unit();
+        let height = |m: f32| 500.0 + (m - 1000.0).clamp(0.0, 2000.0) * 0.07 - (m - 3000.0).max(0.0) * 0.05;
+        let points = || (0..250).map(|i| i as f32 * 20.0);
+        let cue = |m: u32, turn, road: &str| Cue { point: m / 20, turn, exit: 0, road: road.into() };
+        let cues = vec![cue(600, Turn::Left, "Rue Haute"), cue(4000, Turn::Right, "Route du Col"), cue(4980, Turn::Arrive, "")];
+        let line = points().map(|m| Pt::new(o.x + (m / k) as i32, o.y)).collect();
+        let mut a = App::new(vec![], Some(crate::route::Route::new(String::new(), line, points().map(|m| (height(m) * 10.0) as i32).collect(), cues)));
+        a.set_opt(Opt::Record, 1);
+        a.set_opt(Opt::Units, miles as u8);
+        a.set_opt(Opt::Hours, miles as u8);
+        a.zone = Choice::named(true, "Paris");
+        for i in 0..=90 {
+            let m = (along - (90 - i) as f32 * 5.0).max(0.0);
+            a.on_weather(101_325.0 * libm::powf(1.0 - height(m) / 44_330.0, 5.255_88), 21.4);
+            let pos = Some(Pt::new(o.x + (m / k) as i32, o.y));
+            let speed_mps = if m > 0.0 { 5.0 } else { 0.0 };
+            // Until twelve o'clock on the longest day.
+            a.on_fix(Fix { pos, speed_mps, course: Some(90.0), sats: 12, hdop: 1.0, alt_m: Some(height(m)), time_s: Some(43_110 + i), day: Some(crate::sun::days(2026, 6, 21)) }, 1000 + i * 1000);
+        }
+        a.fix.speed_mps = 7.5;
+        let r = &mut a.ride;
+        (r.metres, r.moving_ms, r.climbed) = (5000.0, 900_000, 100.0);
+        r.end_lap().unwrap();
+        (r.metres, r.moving_ms, r.climbed, r.fastest, r.elapsed_ms, r.height) = (12_345.0, 3_723_000, 432.1, 15.0, 4_500_000, Some(1234.4));
+        r.effort = Default::default();
+        r.effort.add(&Body { heart: Some(130), cadence: Some(90), watts: Some(185) });
+        r.body = Body { heart: Some(142), cadence: Some(88), watts: Some(215) };
+        r.effort.add(&r.body);
+        a.gear = Some(Gear { front: Some(2), rear: 7 });
+        a.on_battery(73, false);
+        // Ten percent in an hour.
+        a.power.history = vec![Piece { at: 1, secs: 3600, from: 90, to: 80, ..Piece::default() }];
+        a
+    }
+    /// Before the climb and shortly before a turn, on it, and between the two.
+    pub(crate) fn states(miles: bool) -> [App<'static>; 3] {
+        [300.0, 500.0, 1500.0].map(|m| on_the_way(m, miles))
+    }
+    fn reads(a: &App, f: Figure) -> (String, &'static str) {
+        let (_, label) = a.known(f).unwrap_or_else(|| panic!("{} is not known", f.name()));
+        (a.now_reads(f), label)
+    }
+
+    #[test]
+    fn every_field_in_both_kinds_of_units() {
+        use Figure::*;
+        let [metric, imperial] = [false, true].map(states);
+        // 300 metres along the route, 700 before the climb.
+        let all = [
+            (Speed, "27.0", "KM/H", "16.8", "MPH"),
+            (Distance, "12.3", "KM", "7.7", "MILES"),
+            (ToGo, "4.7", "KM LEFT", "2.9", "MI LEFT"),
+            (Grade, "0.0", "GRADE %", "0.0", "GRADE %"),
+            (Climbed, "432", "CLIMBED M", "1418", "CLIMBED FT"),
+            (Time, "1:02:03", "RIDING", "1:02:03", "RIDING"),
+            (Altitude, "1234", "ALT. M", "4050", "ALT. FT"),
+            (ClimbLeft, "140", "CLIMB, M", "459", "CLIMB, FT"),
+            (Average, "11.9", "AVG KM/H", "7.4", "AVG MPH"),
+            (Clock, "14:00", "CLOCK", "2:00", "CLOCK"),
+            (ToTurn, "300", "TURN M", "0.2", "TURN MI"),
+            (Fastest, "54.0", "MAX KM/H", "33.6", "MAX MPH"),
+            (Elapsed, "1:15:00", "ALL TIME", "1:15:00", "ALL TIME"),
+            (LapTime, "47:03", "LAP TIME", "47:03", "LAP TIME"),
+            (LapDistance, "7.3", "LAP KM", "4.6", "LAP MILES"),
+            (LapSpeed, "9.4", "LAP KM/H", "5.8", "LAP MPH"),
+            (LapClimbed, "332", "LAP UP M", "1090", "LAP UP FT"),
+            (LastLapTime, "15:00", "LAST LAP", "15:00", "LAST LAP"),
+            (Vam, "0", "CLIMB M/H", "0", "CLIMB FT/H"),
+            (Heading, "90", "EAST", "90", "EAST"),
+            (Temperature, "21", "DEGREES C", "71", "DEGREES F"),
+            (Battery, "73", "BATTERY %", "73", "BATTERY %"),
+            (BatteryLeft, "7:18", "BATT LEFT", "7:18", "BATT LEFT"),
+            (SpeedGraph, "27.0", "SPEED, 20 MIN", "16.8", "SPEED, 20 MIN"),
+            (HeightGraph, "1234", "HEIGHT, 20 MIN", "4050", "HEIGHT, 20 MIN"),
+            (RouteGraph, "0.0", "AHEAD", "0.0", "AHEAD"),
+            (Street, "Rue Haute", "STREET", "Rue Haute", "STREET"),
+            (Heart, "142", "HEART", "142", "HEART"),
+            (AvgHeart, "136", "AVG HEART", "136", "AVG HEART"),
+            (Cadence, "88", "CADENCE", "88", "CADENCE"),
+            (Power, "215", "WATTS", "215", "WATTS"),
+            (AvgPower, "200", "AVG W", "200", "AVG W"),
+            (HeartGraph, "142", "HEART, 20 MIN", "142", "HEART, 20 MIN"),
+            (PowerGraph, "215", "WATTS, 20 MIN", "215", "WATTS, 20 MIN"),
+            (Gear, "2-7", "GEAR", "2-7", "GEAR"),
+        ];
+        let mut wrong = vec![];
+        let mut same = |i: usize, f: Figure, value: &str, label, other: &str, its| {
+            let (ours, want) = ((reads(&metric[i], f), reads(&imperial[i], f)), ((value.into(), label), (other.into(), its)));
+            if ours != want {
+                wrong.push((i, f.name(), ours, want));
+            }
+        };
+        for (f, value, label, other, its) in all {
+            same(0, f, value, label, other, its);
+        }
+        // A hundred metres before the turn; and halfway up, where the next one is far.
+        for (i, f, value, label, other, its) in [
+            (1, ToTurn, "100", "TURN M", "330", "TURN FT"),
+            (2, ToTurn, "2.5", "TURN KM", "1.6", "TURN MI"),
+            (2, Street, "Route du Col", "STREET", "Route du Col", "STREET"),
+            (2, ToGo, "3.5", "KM LEFT", "2.2", "MI LEFT"),
+            (2, Grade, "7.0", "GRADE %", "7.0", "GRADE %"),
+            (2, RouteGraph, "7.0", "AHEAD", "7.0", "AHEAD"),
+            (2, Vam, "1260", "CLIMB M/H", "4134", "CLIMB FT/H"),
+        ] {
+            same(i, f, value, label, other, its);
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        // The heights of a route are smoothed, which moves the foot and the top of a climb a little.
+        for (i, f, value, near, label, its, unit) in [
+            (0, TopDistance, 0.7, 0.13, "FOOT, KM", "FOOT, MI", 1.609),
+            (0, TopHeight, 140.0, 5.0, "M TO TOP", "FT TO TOP", 0.3048),
+            (0, TopGrade, 7.0, 0.6, "CLIMB %", "CLIMB %", 1.0),
+            (2, ClimbLeft, 105.0, 5.0, "CLIMB, M", "CLIMB, FT", 0.3048),
+            (2, TopDistance, 1.5, 0.13, "KM TO TOP", "MI TO TOP", 1.609),
+            (2, TopHeight, 105.0, 5.0, "M TO TOP", "FT TO TOP", 0.3048),
+            (2, TopGrade, 7.0, 0.6, "% TO TOP", "% TO TOP", 1.0),
+        ] {
+            for (a, label, unit) in [(&metric[i], label, 1.0), (&imperial[i], its, unit)] {
+                let (v, l) = reads(a, f);
+                assert!(l == label && (v.parse::<f32>().unwrap() * unit - value).abs() <= near, "{} in state {i}: {v} {l}", f.name());
+            }
+        }
+        let minutes = |a, f| {
+            let t = reads(a, f).0;
+            let (h, m) = t.split_once(':').unwrap();
+            h.parse::<u32>().unwrap() * 60 + m.parse::<u32>().unwrap()
+        };
+        // The sun set at 21:26 there; it is twelve o'clock in Greenwich.
+        for (a, clock) in [(&metric[0], 21 * 60 + 26), (&imperial[0], 9 * 60 + 26)] {
+            assert!(minutes(a, Sunset).abs_diff(clock) <= 1 && minutes(a, Daylight).abs_diff(7 * 60 + 26) <= 1);
+            assert_eq!((reads(a, Sunset).1, reads(a, Daylight).1), ("SUNSET", "DAYLIGHT"));
+        }
+        // The time of arrival is now and the time that is left.
+        for a in &metric {
+            let minutes = |f| minutes(a, f);
+            assert!((10..60).contains(&minutes(TimeToGo)) && minutes(Arrival) == minutes(Clock) + minutes(TimeToGo));
+            assert_eq!((reads(a, Arrival).1, reads(a, TimeToGo).1), ("ARRIVAL", "TIME TO GO"));
+        }
+        // Nothing was left out, and the others are no figures.
+        let seen = all.iter().map(|x| x.0).chain([Arrival, TimeToGo, TopDistance, TopHeight, TopGrade, Sunset, Daylight]);
+        let views: Vec<Figure> = Figure::ALL.iter().copied().filter(|f| f.is_view()).collect();
+        assert_eq!(seen.count() + views.len(), Figure::ALL.len());
+        assert!(views.iter().all(|f| metric[0].known(*f).is_none()));
+    }
+
+    #[test]
+    fn a_field_without_a_value_shows_something_useful() {
+        use Figure::*;
+        // Under way without a route, sensors, or a lap that is over.
+        let mut a = App::new(vec![], None);
+        a.set_opt(Opt::Record, 1);
+        for i in 0..30 {
+            let from = Pt::from_lat_lon(45.0, 6.0);
+            let pos = Some(Pt::new(from.x + (i as f32 * 5.0 / from.metres_per_unit()) as i32, from.y));
+            let (time_s, day) = (Some(43_000 + i), Some(20_600));
+            a.on_fix(Fix { pos, speed_mps: 5.0, course: Some(90.0), alt_m: Some(700.0), time_s, day, ..Fix::default() }, i * 1000);
+        }
+        a.on_battery(50, false);
+        for (f, instead) in [
+            (ToTurn, Distance), (ToGo, Distance), (ClimbLeft, Climbed), (TopHeight, Climbed), (Arrival, Clock), (TimeToGo, Time), (TopDistance, Altitude), (LastLapTime, LapTime),
+            (Street, Heading), (RouteGraph, HeightGraph), (BatteryLeft, Battery),
+        ] {
+            assert!(a.known(f).is_none(), "{}", f.name());
+            let shown = a.values(&[f]);
+            assert!(shown[0].0 == instead && a.known(instead).is_some_and(|k| (k.0, k.1) == (shown[0].1.clone(), shown[0].2)), "{} shows {:?}", f.name(), shown);
+        }
+        // What has nothing to stand in for it says what it is, and that it does not know.
+        for f in [Heart, Cadence, Power, Gear] {
+            let shown = a.values(&[f]);
+            assert_eq!((shown[0].0, &shown[0].1), (f, &nothing()), "{}", f.name());
+        }
+        // Two that would show the same do not.
+        let two = a.values(&[ToTurn, ToGo, Distance]);
+        assert!(two[0].0 != two[1].0 && two[0].0 != Distance && two[1].0 != Distance && two[2].0 == Distance, "{two:?}");
+    }
+}

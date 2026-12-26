@@ -110,7 +110,7 @@ checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
 
 [[package]]
 name = "debug-page"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ed25519-compact",
  "library",
@@ -271,7 +271,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "library"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "velo-core",
 ]
@@ -296,7 +296,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mapc"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fontdue",
  "library",
@@ -308,7 +308,7 @@ dependencies = [
 
 [[package]]
 name = "maps"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "debug-page",
  "library",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "ota"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "debug-page",
  "ed25519-compact",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "sim"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "debug-page",
  "library",
@@ -686,7 +686,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "velo-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ed25519-compact",
  "libm",

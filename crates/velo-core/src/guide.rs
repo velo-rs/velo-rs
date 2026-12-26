@@ -71,10 +71,12 @@ pub(crate) struct Finder {
     failed: Option<u32>,
     /// The rider wants no way now. That holds until they are on the route again or ask for one.
     declined: bool,
-    /// Since when the rider has been hardly moving near the end.
-    pub stays: Option<u32>,
+    /// Since when the rider has been hardly moving near the end, and when that was last seen.
+    pub stays: Option<(u32, u32)>,
     /// Where on the route the rider last was; `None` if they never were.
     pub left_at: Option<f32>,
+    /// The round of a loop at whose end the rider was told that it is over.
+    pub told: Option<u32>,
 }
 
 impl Finder {
@@ -82,6 +84,9 @@ impl Finder {
     /// for that to a new one.
     pub fn forget(&mut self) {
         *self = Finder { last_id: self.last_id, ..Finder::default() };
+    }
+    fn aims_at_start(&self) -> bool {
+        self.way.as_ref().is_some_and(|w| w.aim == Aim::Start) || self.search.as_ref().is_some_and(|s| s.aim == Aim::Start)
     }
     /// The way has served.
     pub fn end_way(&mut self) {
@@ -261,7 +266,7 @@ impl<'a> App<'a> {
         let on = |n: &'_ Navigator| n.status().is_some_and(|s| s.state == State::On && !s.backwards);
         let way = self.finder.way.as_ref();
         let line = way.map(|w| &w.nav).filter(|n| on(n)).or(self.nav.as_ref().filter(|n| on(n)));
-        let line = line.and_then(|n| Some((&n.route, n.status()?.along)));
+        let line = line.map(|n| (&n.route, n.place()));
         // At the end of a way to the route that is what comes next, though it takes a moment until they are on it.
         let ends = way.filter(|w| !matches!(w.aim, Aim::Place(..)) && w.nav.status().is_some_and(|s| s.state == State::Finished));
         let line = line.or_else(|| Some((&self.nav.as_ref()?.route, ends?.joins)));
@@ -310,9 +315,12 @@ impl<'a> App<'a> {
         self.zoom.speed += (f.speed_mps - self.zoom.speed) * 0.2;
         let renewed = self.nav.as_ref().map(|n| (n.renewed, n.rounds));
         let was_over = self.round_over();
-        let guided = self.finder.way.as_ref().and_then(|w| w.nav.status()).is_some_and(|s| s.state == State::On);
+        let guided = self.finder.way.as_ref().and_then(|w| w.nav.status()).is_some_and(|s| s.state == State::On && !s.backwards);
+        // Without a way to its start, and none being looked for, the rider finds it alone, or begins somewhere else.
+        let to_start = self.finder.aims_at_start();
         let route = self.nav.as_mut().map(|n| {
             n.guided = guided;
+            n.to_start &= to_start;
             n.update(pos, f.course, f.speed_mps)
         });
         if self.nav.as_ref().is_some_and(|n| n.entry == Entry::Nearest && !n.to_start) {
@@ -392,6 +400,10 @@ impl<'a> App<'a> {
             n.set_off(*h);
         }
         self.nav = Some(n);
+        // Its turns in this direction come in a moment, from the map.
+        if !self.route_name.is_empty() {
+            self.request_route(&self.route_name.clone());
+        }
         self.finder.forget();
         (self.beeped, self.hint, self.hushed, self.paced) = (None, None, None, None);
         (self.bend, self.bend_said, self.peek, self.climbing) = (None, None, None, None);
@@ -430,6 +442,12 @@ impl<'a> App<'a> {
         let of = |n: Option<&Navigator>| n.and_then(|n| n.status().copied());
         let (route, way) = (of(self.nav.as_ref()), of(self.finder.way.as_ref().map(|w| &w.nav)));
         let on = route.is_some_and(|s| s.state == State::On);
+        if on && self.finder.way.is_none() && self.finder.aims_at_start() && route.is_some_and(|r| r.along < 150.0) {
+            // They were there before the answer.
+            self.finder.end_way();
+            self.nav.iter_mut().for_each(|n| n.at_start());
+            return;
+        }
         if let Some(w) = &self.finder.way {
             let there = match &w.aim {
                 // See `watch_end`.
@@ -465,7 +483,7 @@ impl<'a> App<'a> {
         if self.about_there() {
             return self.arrive(now);
         }
-        let idle = self.finder.search.is_none() && self.opt(crate::setup::Opt::Reroute) == 0;
+        let idle = self.finder.search.is_none() && !self.nav.as_ref().is_some_and(|n| n.on_another_part()) && self.opt(crate::setup::Opt::Reroute) == 0;
         if idle && !self.finder.declined && self.finder.failed.is_none_or(|t| passed(now, t) >= RETRY_MS) {
             let aim = self.finder.way.as_ref().map_or_else(|| self.way_to_it(), |w| w.aim.clone());
             self.seek(aim, now);
@@ -977,6 +995,134 @@ pub(crate) mod tests {
             let all: Vec<Request> = core::iter::from_fn(|| a.next_request()).collect();
             assert!(all.contains(&Request::Play(Sound::Arrived)) && !all.iter().any(|r| matches!(r, Request::FindWay(..))), "gap {gap}");
         }
+    }
+
+    #[test]
+    fn without_a_way_to_its_start_a_loop_can_be_begun_all_the_same() {
+        let mut p = LOOP;
+        (p[3].1, p[4].1) = (0.0, 0.0);
+        // There is no map, or no way on it: each search says so.
+        let ride = |a: &mut App, p: &[(f32, f32)], mut t: u32| {
+            let mut searches = 0;
+            for w in p.windows(2) {
+                let n = (libm::hypotf(w[1].0 - w[0].0, w[1].1 - w[0].1) / 60.0) as u32;
+                let at = |i: u32| (w[0].0 + (w[1].0 - w[0].0) * i as f32 / n as f32, w[0].1 + (w[1].1 - w[0].1) * i as f32 / n as f32);
+                for i in 0..n {
+                    t = along(a, &[at(i), at(i + 1)], t);
+                    for (id, goal) in asked(a) {
+                        searches += u32::from(matches!(goal, Goal::Rejoin { start: true, .. }));
+                        a.on_way(id, Err(crate::roads::LOST.into()), t);
+                    }
+                }
+            }
+            (t, searches)
+        };
+        // Home is beside its last side. From there to its start, or to the middle of its third side.
+        let home = (2500.0, -300.0);
+        for (to, there) in [((0.0, 0.0), (0.0, 900.0)), ((7000.0, 2000.0), (7000.0, 1000.0)), ((7000.0, 2000.0), (7000.0, 1850.0))] {
+            let mut a = by_itself(App::new(vec![], Some(drawn(&p))));
+            let (t, searches) = ride(&mut a, &[home, (2500.0, -200.0), (to.0, -200.0), to], 0);
+            assert!(searches > 1 && !a.status().unwrap().arrived, "{to:?}: {searches}");
+            ride(&mut a, &[to, there], t);
+            let s = a.status().unwrap();
+            assert!(s.state == State::On && !s.arrived && s.remaining > 7000.0, "{to:?}: {s:?}");
+        }
+    }
+
+    /// Two kilometres of the first road of a loop lie between the rider's home and its start.
+    fn on_its_first_road() -> (App<'static>, u32, u32) {
+        let mut p = LOOP;
+        (p[3].1, p[4].1) = (0.0, 0.0);
+        let mut a = by_itself(App::new(vec![], Some(drawn(&p))));
+        let t = along(&mut a, &[(-350.0, 2500.0), (-250.0, 2500.0)], 0);
+        let q = asked(&mut a);
+        let [(id, Goal::Rejoin { start: true, .. })] = &q[..] else { panic!("{q:?}") };
+        (a, *id, t)
+    }
+
+    #[test]
+    fn whoever_goes_the_other_way_than_to_its_start_is_not_led_there() {
+        let (mut a, id, t) = on_its_first_road();
+        a.on_way(id, Ok(Box::new(drawn(&[(-250.0, 2500.0), (0.0, 2500.0), (0.0, 0.0)]))), t);
+        let t = along(&mut a, &[(-250.0, 2500.0), (0.0, 2500.0), (0.0, 1500.0)], t);
+        assert!(a.on_a_way() && a.nav.as_ref().unwrap().seeks_start(), "it is the way there");
+        // They turn round, and ride the loop from here on.
+        along(&mut a, &[(0.0, 1500.0), (0.0, 2050.0)], t);
+        let s = *a.status().unwrap();
+        assert!(!a.on_a_way() && s.state == State::On && !s.backwards && asked(&mut a).is_empty(), "way {}, {s:?}", a.on_a_way());
+    }
+
+    #[test]
+    fn the_way_to_the_start_may_come_too_late() {
+        let (mut a, id, t) = on_its_first_road();
+        let t = along(&mut a, &[(-250.0, 2500.0), (-250.0, 0.0), (0.0, 0.0), (0.0, 100.0)], t);
+        // They have found it themselves.
+        a.on_way(id, Ok(Box::new(drawn(&[(-250.0, 2500.0), (0.0, 2500.0), (0.0, 0.0)]))), t);
+        assert!(!a.on_a_way() && a.finder.search.is_none());
+        along(&mut a, &[(0.0, 100.0), (0.0, 700.0)], t);
+        let s = *a.status().unwrap();
+        assert!(s.state == State::On && (s.along - 700.0).abs() < 30.0 && asked(&mut a).is_empty(), "{s:?}");
+    }
+
+    #[test]
+    fn a_tunnel_before_the_start_of_a_loop_does_not_end_there() {
+        let mut p = LOOP;
+        (p[3].1, p[4].1) = (0.0, 0.0);
+        let mut a = by_itself(App::new(vec![], Some(drawn(&p))));
+        // They come onto its last kilometre. Where it begins for them is not clear yet when there is no signal for some seconds.
+        let t = along(&mut a, &[(930.0, 0.0), (900.0, 0.0)], 0);
+        assert!(a.status().unwrap().along == 0.0 && a.status().unwrap().state == State::On);
+        for i in 0..100 {
+            a.tick(t + i * 100);
+            let on = metres(a.pos.unwrap(), at(900.0 - i as f32 * 0.6, 0.0));
+            assert!(on < 25.0, "after {i} tenths of a second {on} m from the road");
+        }
+        assert!(a.reckon.active());
+    }
+
+    #[test]
+    fn whoever_follows_another_part_of_it_needs_no_way_back() {
+        // Up and down a valley on two roads. The rider crosses over half-way up.
+        let p = [(0.0, 0.0), (0.0, 8000.0), (600.0, 8000.0), (600.0, 0.0)];
+        let mut a = by_itself(App::new(vec![], Some(drawn(&p))));
+        let t = along(&mut a, &[p[0], (0.0, 2000.0), (540.0, 2000.0)], 0);
+        let q = asked(&mut a);
+        assert_eq!(q.len(), 1);
+        a.on_way(q[0].0, Err(crate::roads::LOST.into()), t);
+        // Down the other road. The next search would be due before it is clear that they stay on it.
+        let t = along(&mut a, &[(540.0, 2000.0), (600.0, 2000.0), (600.0, 1865.0)], t);
+        assert!(a.nav.as_ref().unwrap().on_another_part() && asked(&mut a).is_empty());
+        along(&mut a, &[(600.0, 1865.0), (600.0, 1500.0)], t);
+        let s = *a.status().unwrap();
+        assert!(s.state == State::On && (s.remaining - 1500.0).abs() < 30.0 && asked(&mut a).is_empty(), "{s:?}");
+    }
+
+    #[test]
+    fn a_route_turned_round_gets_the_turns_of_that_direction() {
+        let mut a = app();
+        a.route_name = "R".into();
+        along(&mut a, &[(0.0, 0.0), (2500.0, 0.0)], 0);
+        let asks = |a: &mut App| core::iter::from_fn(|| a.next_request()).filter_map(|r| if let Request::OpenRoute(n) = r { Some(n) } else { None }).collect::<Vec<_>>();
+        assert!(asks(&mut a).is_empty());
+        a.turn_route();
+        assert_eq!((asks(&mut a), a.route_name.as_str()), (vec![String::from("<R")], "<R"));
+        // It can be ridden at once, and goes on when they come.
+        let t = along(&mut a, &[(2500.0, 0.0), (2000.0, 0.0)], 500_000);
+        let before = a.status().unwrap().remaining;
+        let mut r = drawn(&[(6000.0, 0.0), (0.0, 0.0)]);
+        r.cues.insert(0, Cue { point: 250, turn: Turn::Right, exit: 0, road: "New".into() });
+        a.on_net(NetEvent::Route("<R".into(), Ok(Box::new(r))), t);
+        along(&mut a, &[(2000.0, 0.0), (1940.0, 0.0)], t);
+        let s = *a.status().unwrap();
+        assert!(s.state == State::On && !s.backwards && (before - s.remaining - 54.0).abs() < 12.0, "{before}: {s:?}");
+        assert_eq!(a.nav.as_ref().unwrap().route.cues[s.next.unwrap().0].road, "New");
+        // And back again.
+        a.turn_route();
+        assert_eq!((asks(&mut a), a.route_name.as_str()), (vec![String::from("R")], "R"));
+        // One that was only looked for has no file.
+        a.route_name.clear();
+        a.turn_route();
+        assert!(asks(&mut a).is_empty());
     }
 
     #[test]

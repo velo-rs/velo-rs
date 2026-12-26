@@ -148,7 +148,7 @@ impl Open {
 /// How far a map along a route reaches to either side.
 const CORRIDOR_KM: f32 = 2.0;
 /// The stretch to leave out where a road is closed.
-const CLOSED_M: f32 = 600.0;
+pub(crate) const CLOSED_M: f32 = 600.0;
 
 #[derive(Clone)]
 pub enum Act {

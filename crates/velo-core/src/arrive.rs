@@ -4,6 +4,7 @@
 //! the middle of its house or car park, and a recorded route ends behind somebody's garden gate. So near is near enough, and
 //! whoever stays about there has arrived.
 use crate::faces::STRIP_ROOM;
+use crate::geo::Pt;
 use crate::guide::{Aim, Way};
 use crate::icons::Icon;
 use crate::nav::State;
@@ -14,18 +15,20 @@ use crate::ui::App;
 use crate::units::passed;
 
 /// So near to the end the rider is there, if no turn is left before it.
-const NEAR_M: f32 = 40.0;
+pub(crate) const NEAR_M: f32 = 40.0;
 /// So near if they stay there, or have left the road there.
-const ABOUT_M: f32 = 80.0;
+pub(crate) const ABOUT_M: f32 = 80.0;
 /// With more of the way left, the end may be on the other side of a river or a railway.
 const LEFT_M: f32 = 150.0;
 /// Whoever is not faster has stopped, or walks the last metres.
 const SLOW_MPS: f32 = 2.0;
+/// One second that is faster is the receiver, two of them are the rider.
+const BLINK_MS: u32 = 1_500;
 const STOPS_MS: u32 = 10_000;
 /// Longer than a traffic light.
-const STAYS_MS: u32 = 60_000;
+pub(crate) const STAYS_MS: u32 = 60_000;
 /// Longer than a railway crossing is closed, or somebody rests before the next round.
-const RESTS_MS: u32 = 180_000;
+pub(crate) const RESTS_MS: u32 = 180_000;
 /// Nobody who is so far from the end of a loop rides another round.
 const GONE_M: f32 = 150.0;
 
@@ -38,6 +41,8 @@ struct End {
     /// Some of the way has been ridden. Whoever still stands where they chose it has not arrived there.
     ridden: bool,
     place: bool,
+    /// They come there by another road.
+    home: bool,
     there: bool,
     /// It was reached before, and only another round could follow.
     over: bool,
@@ -53,6 +58,7 @@ impl End {
         match self.about() {
             true if self.near < NEAR_M && !self.turns => Some(STOPS_MS),
             true => Some(STAYS_MS),
+            false if self.home && self.near < ABOUT_M => Some(STAYS_MS),
             // A route may pass its own end long before. The way to a place does not.
             false if self.over || self.place && self.ridden && self.near < ABOUT_M => Some(RESTS_MS),
             false => None,
@@ -70,10 +76,12 @@ impl App<'_> {
             _ => (self.nav.as_ref().filter(|n| n.ridden())?, None),
         };
         let s = n.status()?;
-        let near = place.map_or(s.to_end, |p| s.to_end.min(p.units_to(pos) * pos.metres_per_unit()));
+        let to = |p: Pt| p.units_to(pos) * pos.metres_per_unit();
+        // A recorded loop often goes on for a little after the door where it began.
+        let near = place.or(n.door()).map_or(s.to_end, |p| s.to_end.min(to(p)));
         let turns = s.next.is_some_and(|(i, _)| n.route.cues[i].turn != Turn::Arrive);
         let over = place.is_none() && self.round_over();
-        let mut e = End { near, left: s.remaining, turns, ridden: n.ridden(), place: place.is_some(), there: false, over };
+        let mut e = End { near, left: s.remaining, turns, ridden: n.ridden(), place: place.is_some(), home: place.is_none() && n.comes_home(), there: false, over };
         e.there = !over && match s.state {
             State::Finished => true,
             State::On => !s.backwards && !turns && near < NEAR_M && s.remaining < 2.0 * NEAR_M,
@@ -98,19 +106,21 @@ impl App<'_> {
     /// Ends the navigation once the rider is where it leads to. For every position, and several times a second: in a garage
     /// there are no more positions. `was_over`: whether a loop was over before.
     pub(crate) fn watch_end(&mut self, was_over: bool, now: u32) {
-        if self.round_over() && !was_over && !self.heads_for_place() {
+        // Whoever only rode on to their door had not begun another round, and knows already that this one is over.
+        if self.round_over() && !was_over && !self.heads_for_place() && self.finder.told != self.nav.as_ref().map(|n| n.rounds) {
             return self.arrive(now);
         }
         let Some(e) = self.end_ahead() else { return self.finder.stays = None };
         if e.there {
             return self.arrive(now);
         }
-        let stay = e.stay().filter(|_| self.fix.speed_mps < SLOW_MPS);
-        let since = *self.finder.stays.get_or_insert(now);
-        if stay.is_none() {
-            self.finder.stays = None;
-        }
-        let stayed = stay.is_some_and(|ms| passed(now, since) >= ms);
+        let (stay, slow) = (e.stay(), self.fix.speed_mps < SLOW_MPS);
+        let stays = match self.finder.stays {
+            Some((since, last)) if slow || passed(now, last) < BLINK_MS => Some((since, if slow { now } else { last })),
+            _ => slow.then_some((now, now)),
+        };
+        self.finder.stays = stays.filter(|_| stay.is_some());
+        let stayed = slow && stay.zip(stays).is_some_and(|(ms, (since, _))| passed(now, since) >= ms);
         if e.over && (stayed || e.near > GONE_M) {
             self.drop_route();
         } else if stayed {
@@ -130,7 +140,9 @@ impl App<'_> {
         match self.nav.as_mut().filter(|n| !place && (round || n.is_loop())) {
             Some(n) => {
                 n.arrive();
+                let round = n.rounds;
                 self.finder.end_way();
+                self.finder.told = Some(round);
             }
             None => self.leave_off(),
         }
@@ -172,7 +184,6 @@ impl App<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geo::Pt;
     use crate::guide::tests::{along, at, by_itself, drawn, LOOP};
     use crate::nav::Navigator;
     use crate::net::Request;
@@ -253,6 +264,24 @@ mod tests {
         let mut a = going(&way, way[2]);
         let t = along(&mut a, &[way[0], (985.0, 0.0)], 0);
         assert_eq!(stays(&mut a, Some(at(985.0, 0.0)), t), Some(60));
+    }
+
+    #[test]
+    fn one_fast_second_is_the_receiver_and_two_are_the_rider() {
+        let way = [(0.0, 0.0), (1000.0, 0.0)];
+        for (fast, want) in [(1, Some(60)), (2, None)] {
+            let mut a = following(drawn(&way));
+            let t = along(&mut a, &[way[0], (940.0, 0.0)], 0);
+            // Every twenty seconds it says that somebody who stands there rides.
+            let there = (0..180).find(|i| {
+                let speed_mps = if i % 20 < fast && *i > 0 { 3.0 } else { 0.3 };
+                a.on_fix(Fix { pos: Some(at(940.0, 0.0)), speed_mps, ..Fix::default() }, t + i * 1000);
+                (0..5).for_each(|k| a.tick(t + i * 1000 + k * 200));
+                a.guide().is_none()
+            });
+            // Not in that second itself.
+            assert_eq!(there.map(|s| s - s % 5), want, "{fast}");
+        }
     }
 
     #[test]
@@ -398,6 +427,67 @@ mod tests {
         assert!(a.round_over() && heard(&mut a) == (1, 0));
         along(&mut a, &p[..2], t);
         assert!(!a.round_over() && a.nav.as_ref().unwrap().rounds == 1);
+    }
+
+    #[test]
+    fn the_door_behind_the_start_is_no_second_arrival() {
+        let mut p = LOOP;
+        (p[3].1, p[4].1) = (0.0, 0.0);
+        let mut a = following(drawn(&p));
+        let t = along(&mut a, &p, 0);
+        assert_eq!(heard(&mut a), (1, 0));
+        // Home is a little way down the first road, and some steps from it. That was no other round.
+        let t = along(&mut a, &[p[0], (0.0, 300.0), (-80.0, 300.0)], t);
+        stand(&mut a, Some(at(-80.0, 300.0)), 30, t);
+        assert!(a.nav.as_ref().is_none_or(|n| n.rounds == 0) && heard(&mut a) == (0, 0));
+    }
+
+    #[test]
+    fn a_ride_that_is_repeated_is_over_at_its_end_and_not_before_its_start() {
+        // A round of the town and one of the country. The record begins at the door and goes on for a little past it, or it ends
+        // a little before it.
+        for side in [350.0, 3000.0] {
+            for past in [100.0, 20.0, -25.0] {
+                let ring = [(0.0, 0.0), (0.0, side), (side, side), (side, 0.0), (-past, 0.0)];
+                let mut a = following(turning(&ring));
+                // Waiting for the satellites and for the others, and pushing the bicycle to the street.
+                let t = stand(&mut a, None, 20, 0);
+                let t = stand(&mut a, Some(at(12.0, 9.0)), 200, t);
+                let t = along(&mut a, &[(12.0, 9.0), (0.0, 0.0)], t);
+                assert!(heard(&mut a).0 == 0 && a.nav.is_some() && !a.round_over(), "{side}, {past}: over before it began");
+                let t = along(&mut a, &[(0.0, 0.0), (0.0, side), (side, side), (side, 100.0)], t);
+                assert!(heard(&mut a) == (0, 0) && !a.round_over(), "{side}, {past}: over on the way");
+                // Home, where they stop, or go on to where the record ends.
+                let t = along(&mut a, &[(side, 100.0), (side, 0.0), (0.0, 0.0)], t);
+                let t = stand(&mut a, Some(at(0.0, 0.0)), 70, t);
+                assert_eq!(heard(&mut a), (1, 0), "{side}, {past}: at the door");
+                along(&mut a, &[(0.0, 0.0), (-past.max(0.0), 0.0)], t);
+                assert_eq!(heard(&mut a), (0, 0), "{side}, {past}: once is enough");
+            }
+        }
+    }
+
+    #[test]
+    fn whoever_comes_home_by_another_road_has_arrived() {
+        // Up a valley and down again, and at the end once more round a hill. The rider leaves that out and goes home on another
+        // street, so soon that they cannot have been round it.
+        let ring = [(0.0, 0.0), (0.0, 12_000.0), (1000.0, 12_000.0), (1000.0, 1000.0), (3000.0, 1000.0), (3000.0, 0.0), (0.0, 0.0)];
+        let home = (60.0, 50.0);
+        let mut a = following(drawn(&ring));
+        a.set_opt(crate::setup::Opt::Reroute, 1);
+        let t = along(&mut a, &[ring[0], ring[1], ring[2], ring[3], (60.0, 1000.0), home], 0);
+        let t = stand(&mut a, Some(at(home.0, home.1)), 50, t);
+        assert!(!a.round_over() && heard(&mut a).0 == 0, "at a traffic light");
+        let t = stand(&mut a, Some(at(home.0, home.1)), 12, t);
+        assert!(a.round_over() && heard(&mut a).0 == 1);
+        stand(&mut a, Some(at(home.0, home.1)), 60, t);
+        assert_eq!(heard(&mut a).0, 0);
+        // Whoever has not ridden most of it only passes there.
+        let mut a = following(drawn(&ring));
+        a.set_opt(crate::setup::Opt::Reroute, 1);
+        let t = along(&mut a, &[ring[0], (0.0, 3000.0), (60.0, 3000.0), home], 0);
+        stand(&mut a, Some(at(home.0, home.1)), 100, t);
+        assert!(!a.round_over() && heard(&mut a).0 == 0);
     }
 
     #[test]

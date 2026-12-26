@@ -597,7 +597,7 @@ pub fn build(osm: &Osm, track: &Track) -> Matched {
 
     let off: f32 = legs.iter().map(|l| if let Leg::Off(p) = l { p.windows(2).map(|s| s[0].units_to(s[1]) * g.mpu).sum() } else { 0.0 }).sum();
     let ele = heights(track, &pts, g.mpu);
-    Matched { route: Route::new(track.name.clone(), pts, ele, kept), on_roads: 1.0 - off / total.max(1.0) }
+    Matched { route: Route { settled: true, ..Route::new(track.name.clone(), pts, ele, kept) }, on_roads: 1.0 - off / total.max(1.0) }
 }
 
 /// Heights for the new line, from the nearest place on the track, moving forward only.

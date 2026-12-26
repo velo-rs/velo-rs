@@ -66,10 +66,11 @@ CONFIG_MBEDTLS_CHACHA20_C=y
 CONFIG_MBEDTLS_POLY1305_C=y
 CONFIG_MBEDTLS_CHACHAPOLY_C=y
 
-# The file system on the storage chip: long names in UTF-8, and no deleting of files that are being read.
+# The file system on the storage chip: long names in UTF-8, and no deleting of files that are being read. The lock has to know
+# all files that are open, `library::OPEN_AT_ONCE`, and the folders that somebody looks through.
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_API_ENCODING_UTF_8=y
-CONFIG_FATFS_FS_LOCK=14
+CONFIG_FATFS_FS_LOCK=24
 # Without these, every jump in a file walks along its clusters from the start: 1,800 of them for a map of 7 MB, and
 # each tile needs two jumps. For files that are only read. 256 words are enough for 127 pieces of a file.
 CONFIG_FATFS_USE_FASTSEEK=y

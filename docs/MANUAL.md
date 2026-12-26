@@ -67,6 +67,8 @@ The power button (1) is on the far edge, at the left. The left button (3) and th
 | **When the unit asks something** | No | Yes | No |
 | **When somebody calls** | Decline | Answer | Close the message |
 
+Press the left and the right button together for a short press of the power button. On a riding page, this opens the control centre.
+
 ### Home screen
 
 After you turn on the unit, the home screen opens by itself. It closes when you ride off. To open it during a ride, hold the left button or tap the bar at the top of the page.
@@ -96,7 +98,7 @@ While you ride, you see one of your riding pages. Every profile has its own ([Ch
 | --- | --- | --- |
 | 1 | Menu | Tap the bar at the top to open the home screen. |
 | 2 | Pages | The dash is the page you see, the dots are the others. |
-| 3 | Clock | A red dot means that the ride is being recorded. Two yellow bars mean that auto-pause has stopped it. |
+| 3 | Clock | A red dot means that the ride is being recorded. Two amber bars mean that auto-pause has stopped it. |
 | 4 | Position | A black arrow means a good position. See [Symbols in the status bar](#symbols-in-the-status-bar). |
 | 5 | Battery | The charge in percent. |
 | 6 | Data fields | Each has its unit above the number. **TURN M** is the distance to the next turn in metres. To show something else, hold the field. |
@@ -108,7 +110,7 @@ While you ride, you see one of your riding pages. Every profile has its own ([Ch
 
 ### Control centre
 
-To open the control centre, press the power button or swipe down from the top of the screen.
+To open the control centre, press the power button, press the left and the right button together, or swipe down from the top of the screen.
 
 <p><img src="images/controls.png" width="400" alt="The control centre during a ride, with its parts numbered from 1 to 10"></p>
 
@@ -214,7 +216,7 @@ If you are in the wrong row, press the power button to leave it.
 
 Navigation ends with the ride ([Stopping navigation](#stopping-navigation)).
 
-**NOTE:** The unit writes the ride to its storage every five seconds. If it turns off on the way, the ride goes on when you turn it on again, until you finish it.
+**NOTE:** The unit writes the ride to its storage every five seconds. If it turns off on the way, the ride goes on when you turn it on again, until you finish it. If the storage has no room for a finished ride, the unit says **The ride is saved later**. Delete something, and it saves the ride by itself.
 
 **TIP:** If you forget to start, the unit asks you once, after about a minute of riding: **Record this ride?** Press the right button for yes. To record without asking, set **Settings > Preferences > Ride start** to **Automatic**. The ride then begins when you move, and a new one begins after a break of more than six hours.
 
@@ -227,7 +229,7 @@ You can also select **Pause** on the home screen. That pause lasts until you sel
 
 ### Using auto-pause
 
-Auto-pause stops the time while you stand still, for example at traffic lights. Two yellow bars appear beside the clock. The ride goes on by itself one or two seconds after you ride off.
+Auto-pause stops the time while you stand still, for example at traffic lights. Two amber bars appear beside the clock. The ride goes on by itself one or two seconds after you ride off.
 
 1. Select **Settings > Ride settings > Auto-pause**.
 2. Select an option:
@@ -287,7 +289,7 @@ The farther you zoom out, the less the map shows. Small lanes and names go first
 
 - On a small map, the arrows pointing outwards fill the screen with the map. The arrows pointing inwards bring the page back.
 - The map zooms by itself, with your speed and before turns. After you zoom, your zoom stays for one minute.
-- After you move the map, it returns to you by itself after 15 seconds of riding.
+- After you move the map, it returns to you by itself after 15 seconds. While you stand still, it stays where it is.
 - To see all of your route, select **Ride tools > Whole route** in the control centre.
 
 ### Riding in the dark
@@ -374,7 +376,7 @@ You can use the GPX and FIT files of other planners and bike computers.
 - **In a browser:** Open the web page of the unit, select **Routes**, and drop the files there ([Using the web page](#using-the-web-page)).
 - **By cable:** Copy the files into the folder `VELO/ROUTES` ([Connecting the unit as a USB drive](#connecting-the-unit-as-a-usb-drive)).
 
-**NOTE:** If a file has no turns, the unit works them out from its maps the first time you start the route. If it has no heights, they come from the elevation data of the maps.
+**NOTE:** If a file has no turns, the unit works them out when you start the route. A recorded line often runs some metres beside the road, so the unit looks for the roads on its maps that fit the line best. Where a map is missing, there are no turns: get the map, and start the route again. If the file has no heights, they come from the elevation data of the maps.
 
 ### Reading turn prompts
 
@@ -420,9 +422,9 @@ If there is no way around, the unit says so.
 
 ### Riding a loop
 
-A loop is a route that ends where it begins. It needs no special setting.
+A loop is a route that ends where it begins. The two ends of a ride you recorded may be up to 150 metres apart. A loop needs no special setting.
 
-- The unit leads you to the start of the loop. To begin somewhere else, select the route's name on the home screen and then **Join nearest point**, or just ride along the loop for 400 metres.
+- The unit leads you to the start of the loop. There you can wait as long as you like: it begins when you ride off. To begin somewhere else, select the route's name on the home screen and then **Join nearest point**, or just ride along the loop for 400 metres.
 - A loop that you begin somewhere else also ends there. To end it at its own start, select the route's name and then **End it at its own start**.
 - If you ride it the other way round, the unit asks once: **Reverse?** Press the right button for yes.
 - At its end, the unit shows **Arrived**. The loop stays for another round, and the unit counts the rounds. To end it, ride away or rest there for three minutes.
@@ -767,7 +769,7 @@ You see its way on the map, distance, times, speeds, heights, the values of your
 
 ### Riding a ride again
 
-Select **Rides**, the ride, and **Repeat ride**. The unit leads you along the same way.
+Select **Rides**, the ride, and **Repeat ride**. The unit leads you along the same way, with the turns from its maps ([Adding routes](#adding-routes)). If the ride ended where it began, see [Riding a loop](#riding-a-loop).
 
 ### Saving rides on a computer
 
@@ -980,7 +982,7 @@ The unit has room for two firmwares. The stock firmware stays in the first slot,
 - its own slot, for itself and its settings,
 - the folder `VELO` on the storage, for maps, routes, rides and logs.
 
-The stock firmware, its settings and its rides stay as they are. Its country maps go only if you delete them yourself. 200 MB of the storage always stay free.
+The stock firmware, its settings and its rides stay as they are. Its country maps go only if you delete them yourself. Maps and routes leave 200 MB of the storage free, so that there is always room for your rides.
 
 If the power fails during an update, the stock firmware starts. Install vélo-rs again by cable. If vélo-rs crashes three times in a row, it starts without map and route. After six times, the stock firmware starts.
 
@@ -1041,7 +1043,9 @@ An update was interrupted, or vélo-rs crashed six times in a row. Install vélo
 
 ### "Safe start after crashes" appears
 
-vélo-rs crashed three times in a row, and now starts without map and route. Your files are still there. Install a newer version, or save the files in `VELO/LOG` and report the problem.
+vélo-rs crashed three times in a row, and now starts without anything from its storage: no map, no route, no saved Wi-Fi, and it records no ride. Your files are still there. After a minute, turn the unit off and on again. It then starts as usual, and an unfinished ride goes on.
+
+If it happens again, install a newer version, or save the files in `VELO/LOG` and report the problem.
 
 ### There is no position
 
@@ -1063,11 +1067,11 @@ There is no map for this area, or you zoomed far out. Tap **No map here: tap to 
 
 | Message | What to do |
 | --- | --- |
-| **There is no map for a part of the way** | Download the maps between here and there. |
-| **There is no road here**, or **there** | Move to a road, or choose a point on a road. |
+| **There is no map for a part of the way**, or **There is no map of this area** | Download the maps here, there and in between. |
+| **There is no road here**, or **There is no road there** | Move to a road, or choose a point on a road. |
 | **… is too far to find a way** | Choose a stop in between. |
-| **Not enough memory to find a way** | Wait until no download is running, try **Direct**, or choose a stop in between. |
-| **No road on the map leads there** | Check whether a neighbouring map is missing. |
+| **Not enough memory to find a way**, or **There are too many roads in between** | Wait until no download is running, try **Direct**, or choose a stop in between. |
+| **No road on the map leads there**, or **No way was found** | Check whether a neighbouring map is missing. If not, the road there may be closed to bicycles. Choose another point. |
 
 ### A sensor does not connect
 
@@ -1248,7 +1252,7 @@ The colours of climbs and of the route show how steep each part is:
 | Symbol | Meaning |
 | --- | --- |
 | Red dot beside the clock | The ride is being recorded. |
-| Two yellow bars beside the clock | Auto-pause has stopped the time. |
+| Two amber bars beside the clock | Auto-pause has stopped the time. |
 | **PAUSED** | You have paused the ride. |
 | **Map 43%** | A map is being downloaded. |
 | **PREVIEW** | You are watching a preview. |
@@ -1261,7 +1265,7 @@ The colours of climbs and of the route show how steep each part is:
 | Red battery | 20 % or less. |
 | Green battery | Charging. |
 
-With **Ride start** on **Automatic**, the unit always records, so there is no red dot and there are no yellow bars.
+With **Ride start** on **Automatic**, the unit always records, so there is no red dot and there are no amber bars.
 
 ### Button functions
 

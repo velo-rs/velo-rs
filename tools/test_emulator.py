@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Starts the firmware in the emulator and tries what a unit does: draw the screens, answer the web page, take a release and an
-update of one's own.
+update of one's own, and get over crashes.
 
 usage: tools/test_emulator.py MAP.vpak WORK_DIR [PORT]
 
@@ -84,16 +84,20 @@ def version(seconds=60):
     return a[1].decode(errors="replace").strip() if a[0] == 200 else ""
 
 
-def press(key):
-    """One of the unit's own buttons, as its second processor reports them: 1 is the left one, 2 the right one. The zeros
-    mean nothing: the first bytes of all are lost. Nothing may be sent during a restart, or the emulated port hangs."""
-    f = bytes([0xA5, 12, 0x6F, 0x1F, 2, 16, 0x49, key, 0, 0, 0, 0, 1, 0])
-    crc = 0
-    for b in f:
-        crc ^= b << 8
-        for _ in range(8):
-            crc = (crc << 1 ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
-    buttons.sendall(bytes(300) + f + crc.to_bytes(2, "little") + bytes(300))
+def press(*keys):
+    """The unit's own buttons, as its second processor reports them: 1 is the left one, 2 the right one; several are pressed at
+    the same time. The zeros mean nothing: the first bytes of all are lost. Nothing may be sent during a restart, or the
+    emulated port hangs."""
+    said = b""
+    for key in keys:
+        f = bytes([0xA5, 12, 0x6F, 0x1F, 2, 16, 0x49, key, 0, 0, 0, 0, 1, 0])
+        crc = 0
+        for b in f:
+            crc ^= b << 8
+            for _ in range(8):
+                crc = (crc << 1 ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
+        said += f + crc.to_bytes(2, "little")
+    buttons.sendall(bytes(300) + said + bytes(300))
 
 
 def push(keys, command="push"):
@@ -155,8 +159,26 @@ def processors():
     return "\n".join(f"processor {cpu}: {pc} from {a0}" for (cpu, *_), pc, a0 in zip(seen, names[::2], names[1::2]))
 
 
-emulator = subprocess.Popen([ROOT / "tools/emulate.sh", WORK / "blank.bin", WORK / "otadata-ota1.bin", IMAGE, WORK, "600"],
-                            env=dict(os.environ, PORT=PORT, REBOOT=" ", NRF=str(int(PORT) + 1000), MON=str(int(PORT) + 2000)), stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
+def crash():
+    """Lets the first processor go on at address 0, where there is no program, with the emulator's debugger."""
+    def console(line):
+        with socket.create_connection(("127.0.0.1", int(PORT) + 2000), 5) as s:
+            s.sendall(line)
+            time.sleep(1)
+
+    console(b"gdbserver tcp:0.0.0.0:7002\n")
+    with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", int(PORT) + 3000), 10) as s:
+        s.settimeout(5)
+        for said in (b"?", b"P0=00000000", b"c", b"D"):
+            s.sendall(b"+$%s#%02x" % (said, sum(said) % 256))
+            if said not in (b"c", b"D"):
+                s.recv(4096)
+            time.sleep(0.5)
+    console(b"gdbserver none\n")
+
+
+emulator = subprocess.Popen([ROOT / "tools/emulate.sh", WORK / "blank.bin", WORK / "otadata-ota1.bin", IMAGE, WORK, "900"],
+                            env=dict(os.environ, PORT=PORT, REBOOT=" ", NRF=str(int(PORT) + 1000), MON=str(int(PORT) + 2000), GDB=str(int(PORT) + 3000)), stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
 try:
     check("it starts from its own slot", wait(r"running from 0x7f0000", 90))
     trial = wait(r"no memory: went (well|wrong): (.*)", 30)
@@ -205,6 +227,13 @@ try:
         check(f"{path} without permission is refused", status == 422, status)
     check("and it goes on", version() == first)
     buttons = socket.create_connection(("127.0.0.1", int(PORT) + 1000), 5)
+    # The emulated port can keep what it gets until more follows, so press as often as it takes.
+    n, together = len(log()), None
+    for _ in range(10):
+        press(1, 2)
+        if together := wait(r"left and right \d+ ms apart, together the power button", 3, n):
+            break
+    check("left and right together are a press of the power button", together)
     for command in ("page", "push"):
         ok, asked, said = push([1], command)
         check(f"the unit can decline {command} before transfer", asked and ok != 0 and "declined on the unit" in said and "Upload approved" not in said, said)
@@ -250,6 +279,17 @@ try:
     check("the page itself came along", b"<html" in a[:200].lower(), f"{len(a)} bytes")
     crashes = re.findall(r"panicked[^\n]*|Guru[^\n]*|stack overflow[^\n]*|abort\(\)[^\n]*|no memory(?!: went)[^\n]*", log())
     check("nothing crashed", not crashes, crashes[:3] if crashes else "")
+    # From the third crash in a row on it starts without its storage, and after the sixth it leaves the unit to the other firmware.
+    for i in range(1, 7):
+        n = len(log())
+        crash()
+        noticed = wait(rf"a restart after a crash, number {i} in a row", 90, n)
+        if i < 6:
+            up = wait(r"wifi: \d+ network", 120, n)
+            maps = "map(s) opened" in log()[n:]
+            check(f"after crash {i} it starts {'with' if i < 3 else 'without'} its maps", noticed and up and maps == (i < 3))
+        else:
+            check("after crash 6 the other firmware's turn has come", noticed and wait("slot 1 is not bootable", 60, n))
 finally:
     wrong = bad or sys.exc_info()[0]
     if wrong:

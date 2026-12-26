@@ -26,7 +26,7 @@ pub enum Tool {
 }
 
 #[derive(Clone, Copy)]
-enum Cursor {
+pub(crate) enum Cursor {
     Zoom(bool),
     Pan(i32, i32),
     Place,
@@ -34,7 +34,7 @@ enum Cursor {
     Centre,
 }
 
-const CURSOR: [(&str, Cursor); 9] = [
+pub(crate) const CURSOR: [(&str, Cursor); 9] = [
     ("Zoom in", Cursor::Zoom(true)),
     ("Zoom out", Cursor::Zoom(false)),
     ("Move up", Cursor::Pan(0, -1)),
@@ -103,7 +103,7 @@ impl App<'_> {
         self.pages.last().is_some_and(|o| matches!(o.page, Page::Browse))
     }
 
-    fn cursor(&self) -> usize {
+    pub(crate) fn cursor(&self) -> usize {
         self.pages.last().and_then(|o| o.selected).unwrap_or(0) % CURSOR.len()
     }
 

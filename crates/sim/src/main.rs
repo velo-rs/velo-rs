@@ -11,6 +11,7 @@
 //! sim monkey DATA.vpak [--seed N] [--steps N] [--storage FOLDER]    uses it at random and looks for faults
 //! sim fuzz DATA.vpak [--seed N] [--steps N] [--samples FOLDER]    hands damaged files to all that reads files
 //! sim bench DATA.vpak                      how long frames take here, per scale
+mod again;
 mod climb;
 mod far;
 mod hard;
@@ -26,6 +27,8 @@ mod ground;
 mod lean;
 mod memory;
 mod monkey;
+mod real;
+mod turns;
 mod whole;
 
 use std::fs::File;
@@ -192,7 +195,7 @@ fn pace(file: &str) -> Result<(), String> {
 }
 
 /// What does as the unit does, for as long as one likes. All that they take from the memory is looked at.
-const TESTS: [&str; 15] = ["monkey", "fuzz", "loops", "starts", "far", "ways", "gaps", "shifted", "hard", "climb", "ride", "rode", "bends", "long", "lean"];
+const TESTS: [&str; 18] = ["monkey", "again", "real", "turns", "fuzz", "loops", "starts", "far", "ways", "gaps", "shifted", "hard", "climb", "ride", "rode", "bends", "long", "lean"];
 fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let above = std::env::var("PLAIN").ok().and_then(|k| k.parse::<usize>().ok()).map(|k| k << 10);
@@ -215,6 +218,18 @@ fn run(a: Vec<String>) -> Result<(), String> {
     }
     if a.first().is_some_and(|x| x == "lean") {
         return lean::run(a.get(1).ok_or("sim lean PACKAGE.mbtiles [N]")?, a.get(2).and_then(|n| n.parse().ok()).unwrap_or(60));
+    }
+    if a.first().is_some_and(|x| x == "again") {
+        let num = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)?.parse().ok());
+        return again::run(num("--seed").unwrap_or(1), num("--n").unwrap_or(40) as u32, num("--only").map(|n| n as u32));
+    }
+    if a.first().is_some_and(|x| x == "turns") {
+        return turns::run(&a);
+    }
+    if a.first().is_some_and(|x| x == "real") {
+        let num = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)?.parse().ok());
+        let usage = "sim real RIDES STORE [--from 0] [--n 1000]";
+        return real::run(a.get(1).ok_or(usage)?, a.get(2).ok_or(usage)?, num("--from").unwrap_or(0), num("--n").unwrap_or(1000));
     }
     if a.first().is_some_and(|x| x == "long") {
         return fuzz::long(a.get(1).and_then(|h| h.parse().ok()).unwrap_or(72));
@@ -756,7 +771,7 @@ fn run(a: Vec<String>) -> Result<(), String> {
                 }
                 (o.moving_ms, o.elapsed_ms) = (t * 1000, t * 1000);
                 v.extend(totals(start + t, &o));
-                l.append_log(&v)?;
+                l.append_log([&v])?;
             }
             println!("{:?}", l.end_log(true, 7200)?);
             Ok(())

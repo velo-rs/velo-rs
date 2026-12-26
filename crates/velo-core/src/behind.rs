@@ -19,7 +19,7 @@ const QUIET_MS: u32 = 4_000;
 /// A radar that is silent for so long is gone.
 const GONE_MS: u32 = 5_000;
 /// How far the lane reaches back.
-const FAR_M: f32 = 150.0;
+pub(crate) const FAR_M: f32 = 150.0;
 pub(crate) const LANE_W: i32 = 17;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

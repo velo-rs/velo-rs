@@ -6,8 +6,8 @@ use crate::raster::{rgb, Color};
 use crate::route::Route;
 use alloc::vec::Vec;
 
-const MIN_LENGTH: f32 = 500.0;
-const MIN_GRADE: f32 = 3.0;
+pub(crate) const MIN_LENGTH: f32 = 500.0;
+pub(crate) const MIN_GRADE: f32 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Climb {

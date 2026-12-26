@@ -14,7 +14,7 @@ use velo_core::geo::{bearing, Pt};
 use velo_core::iphone;
 use velo_core::net::{Config, NetEvent, Network, Request, Secret, Whole};
 use velo_core::nmea::Fix;
-use velo_core::nrf::{Button::{self, Left, Power, Right}, Press};
+use velo_core::nrf::{Button::{self, Left, Power, Right}, Link, Message, Press};
 use velo_core::online::{Download, Plan, TileId};
 use velo_core::pages::Page;
 use velo_core::phone::{PhoneEvent, Want};
@@ -147,6 +147,23 @@ impl Rider {
         for &b in buttons {
             self.press(b, Press::Click);
         }
+    }
+
+    /// Left and right with two thumbs, let go so many milliseconds apart, as the co-processor reports it.
+    fn thumbs(&mut self, apart: u32) {
+        println!("{}  left and right, {apart} ms apart", self.app.where_now());
+        let mut link = Link::default();
+        link.on_message(Message::OnByHand, self.now.wrapping_sub(5000));
+        for (b, later) in [(Some(Left), 100), (Some(Right), apart), (None, 200)] {
+            self.now += later;
+            if let Some(b) = b {
+                link.on_message(Message::Button(b, Press::Click), self.now);
+            }
+            while let Some((b, p)) = link.press(self.now) {
+                self.app.on_button(b, p, self.now);
+            }
+        }
+        self.step();
     }
 
     fn tap(&mut self, p: (i32, i32)) {
@@ -405,6 +422,36 @@ fn locked_in_the_rain_mark_a_lap_and_finish_with_gloves() {
     let s = r.story();
     assert_eq!((s.ridden.metres, s.ridden.laps), (200.0, 2));
     assert_eq!(s.laps[0].metres, 100.0);
+}
+
+#[test]
+fn two_thumbs_instead_of_the_power_button() {
+    let mut r = Rider::new(|_| {});
+    r.buttons(&[Left, Right]);
+    r.ride(20, 5.0);
+    r.fix(0.0);
+    r.thumbs(60);
+    r.at("control centre");
+    r.thumbs(60);
+    r.at("Map page");
+    // In a menu they go back, one page at a time.
+    r.menu();
+    r.choose("Settings");
+    r.thumbs(0);
+    r.at("Menu");
+    r.thumbs(140);
+    r.at("Map page");
+    // Too far apart they are what they are: closer, and the next page.
+    r.thumbs(200);
+    assert!(!["control centre", "Map page"].contains(&r.app.where_now().as_str()));
+    // With wet hands and a locked screen, from the ride to its file.
+    r.press(Right, Press::Held);
+    r.thumbs(90);
+    r.at("control centre");
+    r.buttons(&[Left, Left, Right]);
+    r.at("EndRide");
+    r.buttons(&[Left, Right]);
+    assert_eq!(r.story().ridden.metres, 100.0);
 }
 
 fn home_network(c: &mut Config) {

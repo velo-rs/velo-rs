@@ -159,4 +159,51 @@ mod tests {
         assert_eq!(Library::new(&dir, |_| None).list().len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn heights_and_regions_come_from_a_computer_as_well() {
+        use velo_core::geo::Pt;
+        use velo_core::online::{square_at, square_bounds};
+        use velo_core::regions::Outline;
+        let dir = std::env::temp_dir().join(format!("velo-parcel-more-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = Library::new(&dir, |_| Some((4 << 30, 3 << 30)));
+        let square = square_at(Pt::from_lat_lon(47.0, 11.0));
+        let b = square_bounds(square);
+        let middle = Pt::new(b.x0 + (b.x1 - b.x0) / 2, b.y0 + (b.y1 - b.y0) / 2);
+        let heights = velo_core::heights::pack(square, 5, &[const { None }; 4].map(|_: Option<()>| Some(vec![321; 256 * 256])));
+        let mut o = Outline { id: "test/one".into(), name: "One".into(), rings: vec![vec![Pt::new(b.x0, b.y0), Pt::new(b.x1, b.y0), Pt::new(b.x1, b.y1)]], squares: vec![square], water: None };
+        let mut all = Vec::new();
+        put(&mut all, What::Heights, "", &heights);
+        put(&mut all, What::Region, "20000&\"edition 7\"", &o.encode());
+        assert_eq!(l.take_parcel(&mut &all[..], all.len() as u64, &mut |_| {}), Ok(2));
+        assert_eq!(velo_core::heights::Heights::new(l.heights()).at(middle).map(|h| h.round()), Some(321.0));
+        assert_eq!((l.outline("test/one").unwrap().name.as_str(), l.record("test/one").done, l.record("test/one").edition.as_str()), ("One", 20_000, "\"edition 7\""));
+        assert!(l.height_file(square).is_some() && l.height_file((1, 1)).is_none());
+        // The coasts that the unit has fetched itself stay, if the computer does not know them; and what it says of a
+        // download that is not finished does not count.
+        o.water = Some(vec![vec![o.rings[0].clone()]]);
+        l.save_outline(&o).unwrap();
+        o.water = None;
+        let mut again = Vec::new();
+        put(&mut again, What::Region, "0&", &o.encode());
+        assert_eq!(l.take_parcel(&mut &again[..], again.len() as u64, &mut |_| {}), Ok(1));
+        assert!(l.outline("test/one").unwrap().water.is_some() && l.record("test/one").done == 20_000);
+        // What is damaged or cut short changes nothing.
+        let files = || { let mut v: Vec<_> = l.heights().iter().map(|s| s.square).collect(); v.sort(); v };
+        let there = files();
+        for (what, data) in [(What::Heights, &heights[..100]), (What::Heights, &vec![0; heights.len()][..]), (What::Region, b"no outline")] {
+            let mut bad = Vec::new();
+            put(&mut bad, what, "", data);
+            assert!(l.take_parcel(&mut &bad[..], bad.len() as u64, &mut |_| {}).is_err());
+        }
+        let half = &all[..heights.len() / 2];
+        assert!(l.take_parcel(&mut &half[..], all.len() as u64, &mut |_| {}).is_err());
+        assert_eq!(files(), there);
+        let full = Library::new(&dir, |_| Some((4 << 30, velo_core::storage::KEEP_FREE)));
+        assert!(full.take_parcel(&mut &all[..], all.len() as u64, &mut |_| {}).unwrap_err().contains("full"));
+        assert_eq!(std::fs::read_dir(dir.join("VELO")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".part")).count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -552,7 +552,7 @@ fn main() {
         // There are no satellites in the emulator.
         u.app.set(velo_core::dev::Setting::Demo, emulated);
     }
-    let mut proven = false;
+    let (began, mut proven) = (now_ms(), false);
     let mut receiving = None;
     let mut permission: Option<debug_page::Permission> = None;
 
@@ -656,7 +656,7 @@ fn main() {
                 }
             }
         }
-        if !proven && now > 60_000 {
+        if !proven && now.wrapping_sub(began) > 60_000 {
             proven = true;
             guard::healthy();
             u.app.set_resume(false);
@@ -828,7 +828,7 @@ fn rehearse_ride(l: &Library) -> Result<(), String> {
         }
         lines.extend(totals(start + part * 30 + 29, &ride));
         let t = now_ms();
-        l.append_log(&lines)?;
+        l.append_log([&lines])?;
         slowest = slowest.max(now_ms() - t);
     }
     let log = l.read_log().ok_or("no log")?;

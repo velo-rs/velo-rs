@@ -3,7 +3,7 @@
 use crate::http::{Head, Stream};
 use crate::net::Worker;
 use crate::tiles::{self, clock, Belt, Item, Times};
-use library::whole::{Keeper, Record, Sorter};
+use library::whole::{Keeper, Sorter};
 use library::Library;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -166,13 +166,7 @@ impl Worker {
         let library = self.library.clone().ok_or("The storage chip is not available")?;
         let o = self.desk.outline(r, &mut crate::net::fetch)?;
         let all = o.squares.len() as u32;
-        let mut record = library.record(&r.id);
-        // An update that was not finished, and the rest of a download, are two different things.
-        let begun = record.done == 0 && record.page > 1 && (record.since > 0) == update;
-        if !begun {
-            record = Record { edition: record.edition, page: 1, ..Record::default() };
-        }
-        let mut missing = library.wanted(&o, update, record.since);
+        let (mut record, mut missing, begun) = library.go_on(&o, update)?;
         if missing.is_empty() && !update {
             return Ok((all, all, 0));
         }

@@ -10,7 +10,7 @@ use crate::units::passed;
 use alloc::format;
 
 /// So long it can be seen.
-const SHOWN_MS: u32 = 10_000;
+pub(crate) const SHOWN_MS: u32 = 10_000;
 /// The bar that is being filled comes and goes.
 const BLINK_MS: u32 = 700;
 /// How bright it is, in thousandths. The light sensor is off, too.

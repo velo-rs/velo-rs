@@ -34,7 +34,7 @@ pub const MAX_LINKS: usize = 4;
 /// A sensor that says nothing for so long has nothing to say.
 const SILENT_MS: u32 = 5_000;
 /// Power jumps with every push on the pedals: the mean of so many milliseconds is shown.
-const SMOOTH_MS: u32 = 3_000;
+pub(crate) const SMOOTH_MS: u32 = 3_000;
 const SEARCH_MS: u32 = 60_000;
 
 pub type Address = [u8; 6];

@@ -1,9 +1,11 @@
 //! `sim monkey MAP.vpak [--seed N] [--steps N]`: uses the unit at random, for a very long time, and checks after
-//! every step that all is as it must be. Real maps, a real folder as the storage chip, restarts included.
+//! every step that all is as it must be. Real maps, a real folder as the storage chip, restarts included. Every second of a
+//! ride is compared with what the receiver has said, first in the log and then in the file.
 use library::desk::Desk;
 use library::Library;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use crate::fuzz::Dice;
 use velo_core::pack;
@@ -14,7 +16,7 @@ use velo_core::pages::Page;
 use velo_core::nmea::Fix;
 use velo_core::ancs::News;
 use velo_core::iphone;
-use velo_core::nrf::{Button, Press};
+use velo_core::nrf::{Button, Link, Message, Press};
 use velo_core::phone::{PhoneEvent, Want, Why};
 use velo_core::raster::Canvas;
 use velo_core::route::Route;
@@ -33,6 +35,8 @@ struct Monkey {
     now: u32,
     /// Seconds since the start of the world, for the receiver's clock.
     clock: u32,
+    /// The time of the last fix.
+    fixed: u32,
     route: Route,
     along: f32,
     speed: f32,
@@ -51,11 +55,131 @@ struct Monkey {
     /// Metres ridden, by the receiver's own account, and points written down.
     ridden: f64,
     logged: u32,
+    /// The buttons as the co-processor reports them.
+    link: Link,
+    /// Seconds that have to get into the ride: those in which it got longer. When the last one was written down, and how many
+    /// there have been since the clock went on by more than a night: that has to be so for a while before it is believed.
+    owed: std::collections::BTreeSet<u32>,
+    last: Option<u32>,
+    far: u32,
+    /// When it was told to switch off. The power goes some seconds later, and the button has nothing to say any more.
+    off: Option<u32>,
+    rides: Rides,
     sensors: Pretend,
     air: Air,
     iphone: iphone::Pretend,
     /// Files with more letters are on the chip, and this is what all of their letters look like.
     letters: Option<velo_core::letters::Picture>,
+}
+
+/// Where the receiver has been in the last hours, second by second. Not in the memory, which is counted.
+static WAS: Mutex<[(u32, i32, i32); 1 << 16]> = Mutex::new([(0, 0, 0); 1 << 16]);
+fn was(at: u32) -> Option<Pt> {
+    let w = WAS.lock().unwrap()[at as usize % (1 << 16)];
+    (w.0 == at).then(|| Pt::new(w.1, w.2))
+}
+/// Free bytes of the storage chip.
+static FREE: AtomicU64 = AtomicU64::new(ROOM);
+const ROOM: u64 = 2_830_000_000;
+fn storage(folder: &std::path::Path) -> Arc<Library> {
+    let l = Library::new(folder, |_| Some((3_827_957_760, FREE.load(Relaxed))));
+    l.tidy();
+    Arc::new(l)
+}
+/// What has been written down, to be compared with the files. It lies in files itself: the memory is counted.
+#[derive(Default)]
+struct Rides {
+    folder: PathBuf,
+    /// When the ride that is going on began, and those that are over and have no file yet.
+    going: Option<u32>,
+    over: Vec<u32>,
+    /// Points that the chip had no room for, and the bytes that they take. They are written later, unless they get too many.
+    waiting: (Vec<(u32, Pt)>, usize),
+    checked: usize,
+}
+impl Rides {
+    fn at(&self, start: u32) -> PathBuf {
+        self.folder.join(format!("expected-{start}"))
+    }
+    fn log(&mut self, points: impl Iterator<Item = (u32, Pt)>, bytes: usize) {
+        if self.waiting.1 < 64 << 10 {
+            self.waiting.0.extend(points);
+        }
+        self.waiting.1 += bytes;
+        if FREE.load(Relaxed) > 0 {
+            self.write();
+        }
+    }
+    fn write(&mut self) {
+        let (points, _) = std::mem::take(&mut self.waiting);
+        let Some(first) = points.first() else { return };
+        let start = *self.going.get_or_insert(first.0);
+        let d: Vec<u8> = points.iter().flat_map(|(t, p)| [*t as i32, p.x, p.y].map(i32::to_le_bytes)).flatten().collect();
+        let f = std::fs::File::options().create(true).append(true).open(self.at(start));
+        f.and_then(|mut f| std::io::Write::write_all(&mut f, &d)).expect("a place for what is expected");
+    }
+    fn end(&mut self, keep: bool) {
+        if FREE.load(Relaxed) > 0 {
+            self.write();
+        }
+        self.waiting = Default::default();
+        match self.going.take() {
+            Some(start) if keep => self.over.push(start),
+            Some(start) => drop(std::fs::remove_file(self.at(start))),
+            None => {}
+        }
+    }
+    /// Every ride that is over has its file by now, with every point where it was.
+    fn check(&mut self, l: &Library) {
+        let rides = l.rides();
+        for start in std::mem::take(&mut self.over) {
+            let want = std::fs::read(self.at(start)).expect("what is expected");
+            let want: Vec<[i32; 3]> = want.as_chunks::<12>().0.iter().map(|c| [0, 4, 8].map(|i| i32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]))).collect();
+            let r = rides.iter().find(|r| r.start == start).unwrap_or_else(|| panic!("the ride of {start} is not there, {} points", want.len()));
+            let have = points_of(&std::fs::read(self.folder.join(format!("VELO/RIDES/{}.fit", r.name))).expect("a ride"));
+            assert_eq!(have.len(), want.len(), "points of {}", r.name);
+            for ((at, p), w) in have.iter().zip(&want) {
+                assert_eq!(*at as i32, w[0], "a second of {}", r.name);
+                assert!(p.units_to(Pt::new(w[1], w[2])) * p.metres_per_unit() < 0.5, "{}: the point of {at} is somewhere else", r.name);
+            }
+            let _ = std::fs::remove_file(self.at(start));
+            self.checked += 1;
+        }
+        // What this took is not the unit's.
+        crate::memory::peak();
+    }
+}
+
+/// When and where each point of a FIT file is. The program's own reader has no part in it: that leaves out what is near the
+/// last one.
+fn points_of(d: &[u8]) -> Vec<(u32, Pt)> {
+    let word = |at: usize| u32::from_le_bytes(d[at..at + 4].try_into().unwrap());
+    let degrees = |v: u32| v as i32 as f64 * 180.0 / (1u32 << 31) as f64;
+    let (mut at, end) = (d[0] as usize, d[0] as usize + word(4) as usize);
+    let mut kinds: [(u16, Vec<(u8, usize)>); 16] = Default::default();
+    let mut out = vec![];
+    while at < end {
+        let head = d[at];
+        let (global, fields) = &mut kinds[head as usize & 15];
+        at += 1;
+        if head & 0x40 != 0 {
+            *global = u16::from_le_bytes([d[at + 2], d[at + 3]]);
+            *fields = (0..d[at + 4] as usize).map(|i| (d[at + 5 + 3 * i], d[at + 6 + 3 * i] as usize)).collect();
+            at += 5 + 3 * fields.len();
+            continue;
+        }
+        let mut of = [0; 3];
+        for (field, size) in fields.iter() {
+            if let Some(i) = [253, 0, 1].iter().position(|f| f == field) {
+                of[i] = word(at);
+            }
+            at += size;
+        }
+        if *global == 20 {
+            out.push((of[0] + 631_065_600, Pt::from_lat_lon(degrees(of[1]), degrees(of[2]))));
+        }
+    }
+    out
 }
 
 fn fresh(library: &Arc<Library>, saved: &Option<Config>) -> App<'static> {
@@ -89,7 +213,7 @@ impl Monkey {
                 let p = (d.roll(240) as i32, d.roll(320) as i32);
                 self.note(format!("tap {p:?}"));
                 self.app.on_touch(&[p], self.now);
-                self.now += 60;
+                self.now = self.now.wrapping_add(60);
                 self.app.on_touch(&[], self.now);
             }
             25..=34 => {
@@ -99,7 +223,7 @@ impl Monkey {
                 for i in 0..=6 {
                     let p = (a.0 + (b.0 - a.0) * i / 6, a.1 + (b.1 - a.1) * i / 6);
                     if two { self.app.on_touch(&[p, b], self.now) } else { self.app.on_touch(&[p], self.now) }
-                    self.now += 25;
+                    self.now = self.now.wrapping_add(25);
                 }
                 self.app.on_touch(&[], self.now);
             }
@@ -107,26 +231,35 @@ impl Monkey {
             35..=36 => {
                 self.note("pull".into());
                 (0..8).for_each(|i| self.app.on_touch(&[(120, 4 + i * 14)], self.now.wrapping_add(i as u32 * 20)));
-                self.now += 200;
+                self.now = self.now.wrapping_add(200);
                 self.app.on_touch(&[], self.now);
             }
             37..=41 => {
                 let p = (d.roll(240) as i32, d.roll(320) as i32);
                 self.note(format!("hold {p:?}"));
                 self.app.on_touch(&[p], self.now);
-                self.now += 800;
+                self.now = self.now.wrapping_add(800);
                 self.app.tick(self.now);
-                self.app.on_touch(&[], self.now + 10);
+                self.app.on_touch(&[], self.now.wrapping_add(10));
             }
             42..=61 => {
                 let b = [Button::Left, Button::Right, Button::Power][d.roll(3) as usize];
                 // Power held switches off; that is a restart of its own below.
                 let held = d.roll(4) == 0 && b != Button::Power;
-                self.note(format!("press {b:?} {held}"));
-                self.app.on_button(b, if held { Press::Held } else { Press::Click }, self.now);
-                if held {
-                    self.app.on_button(b, Press::Released, self.now + 30);
+                // Sometimes the other thumb comes as well, soon or late.
+                let other = if b == Button::Left { Button::Right } else { Button::Left };
+                let apart = (d.roll(4) == 0).then(|| d.roll(400));
+                self.note(format!("press {b:?} {held} {apart:?}"));
+                self.report(b, if held { Press::Held } else { Press::Click });
+                if let Some(ms) = apart {
+                    self.wait(ms);
+                    self.report(other, Press::Click);
                 }
+                if held {
+                    self.wait(30);
+                    self.report(b, Press::Released);
+                }
+                self.wait(200);
             }
             62..=64 => {
                 let a = Action::ALL[d.roll(Action::ALL.len() as u32) as usize];
@@ -165,10 +298,20 @@ impl Monkey {
                     self.app.on_button(Button::Power, Press::Held, self.now);
                     self.perform();
                 }
+                let goes = self.off.take().is_some_and(|t| self.now.wrapping_sub(t) < 10_000);
+                assert!(self.owed.len() < if clean && !goes { 1 } else { 8 }, "a restart costs {:?}", self.owed);
+                self.owed.clear();
+                self.rides.waiting = Default::default();
+                self.link = Link::default();
+                self.library = storage(&self.rides.folder);
+                // What a full chip had no room for is gone.
+                self.last = self.library.read_log().filter(|l| l.begun).map(|l| l.totals.at);
+                self.desk = Desk::new(Some(self.library.clone()));
+                self.desk.room = crate::memory::room;
                 self.app = fresh(&self.library, &self.saved);
-                self.clock += hours * 3600;
+                self.clock += self.now.wrapping_sub(self.fixed).div_ceil(1000) + hours * 3600;
                 self.download = None;
-                self.now = 100;
+                (self.now, self.fixed, self.far) = (100, 100, 0);
                 let d = &mut self.dice;
                 if d.roll(3) == 0 {
                     // Off, on the charger, for a while.
@@ -176,7 +319,7 @@ impl Monkey {
                     self.app.on_battery(d.roll(101) as u8, d.roll(2) == 0);
                     self.app.show_charge(self.now);
                     for _ in 0..self.dice.roll(900) {
-                        self.now += 20;
+                        self.now = self.now.wrapping_add(20);
                         self.app.tick(self.now);
                         self.perform();
                         if self.app.charge_shown(self.now) && self.app.dirty {
@@ -201,7 +344,7 @@ impl Monkey {
                         self.fix();
                         if self.dice.roll(8) == 0 {
                             let b = [Button::Left, Button::Right, Button::Right, Button::Power][self.dice.roll(4) as usize];
-                            self.app.on_button(b, Press::Click, self.now + 900);
+                            self.app.on_button(b, Press::Click, self.now.wrapping_add(900));
                         }
                     }
                 } else {
@@ -263,8 +406,8 @@ impl Monkey {
                 self.note(format!("climbs {taps:?}"));
                 for x in taps {
                     self.app.on_touch(&[(x, 220)], self.now);
-                    self.app.on_touch(&[], self.now + 40);
-                    self.now += 100;
+                    self.app.on_touch(&[], self.now.wrapping_add(40));
+                    self.now = self.now.wrapping_add(100);
                 }
             }
             // A route from the list or from the browser, the demo among them, forwards or backwards.
@@ -276,6 +419,12 @@ impl Monkey {
                     self.note(format!("choose {n}"));
                     self.app.request_route(&n);
                 }
+            }
+            // Full to the last byte, full for all but rides, or not.
+            76 if d.roll(3) == 0 => {
+                let free = [0, 100 << 20, ROOM, ROOM][d.roll(4) as usize];
+                self.note(format!("free {free}"));
+                FREE.store(free, Relaxed);
             }
             76 => {
                 let l = [1, 5, 10, 20, 40, 100][d.roll(6) as usize];
@@ -290,7 +439,6 @@ impl Monkey {
                     self.now = self.now.wrapping_add(s * 50);
                     self.app.tick(self.now);
                 }
-                self.clock += s;
             }
             // Riding, a while.
             _ => {
@@ -327,9 +475,25 @@ impl Monkey {
         }
     }
 
+    /// The co-processor says something about a button.
+    fn report(&mut self, b: Button, p: Press) {
+        self.link.on_message(Message::Button(b, p), self.now);
+        self.wait(0);
+    }
+    /// Lets some time pass, and hands on what has become of the presses.
+    fn wait(&mut self, ms: u32) {
+        self.now = self.now.wrapping_add(ms);
+        while let Some((b, p)) = self.link.press(self.now) {
+            self.app.on_button(b, p, self.now);
+        }
+    }
+
     fn fix(&mut self) {
-        self.now = self.now.wrapping_add(1000);
-        self.clock += 1;
+        // A second later, or at the next full one if more has been done since. The clocks of the unit and of the receiver agree.
+        let secs = self.now.wrapping_sub(self.fixed).div_ceil(1000).max(1);
+        self.fixed = self.fixed.wrapping_add(secs * 1000);
+        self.now = self.fixed;
+        self.clock += secs;
         self.along = (self.along + self.speed) % self.route.length();
         let r = &self.route;
         let i = r.dist.partition_point(|d| *d <= self.along).clamp(1, r.pts.len() - 1);
@@ -348,6 +512,7 @@ impl Monkey {
             day: Some(self.clock / 86_400),
         };
         self.ridden += f.speed_mps as f64;
+        let before = self.app.metres();
         let bluetooth = self.sensors.step(&self.app.wanted_sensors(), f.speed_mps);
         for e in bluetooth.into_iter().chain(self.air.step(self.app.wanted_ant(), self.now)) {
             self.app.on_sensor(e, self.now);
@@ -356,11 +521,21 @@ impl Monkey {
             self.app.on_phone(e, self.now);
         }
         self.app.on_fix(f, self.now);
+        if let Some(p) = f.pos {
+            WAS.lock().unwrap()[self.clock as usize % (1 << 16)] = (self.clock, p.x, p.y);
+            // Only the rider's own ride is kept, not the demo's.
+            if !self.app.in_demo() {
+                self.far = if self.last.is_some_and(|l| self.clock.abs_diff(l) > 6 * 3600) { self.far + 1 } else { 0 };
+                if self.app.metres() > before && !(1..11).contains(&self.far) {
+                    self.owed.insert(self.clock);
+                }
+            }
+        }
         if self.dice.roll(3) == 0 {
             let h = r.height_at(self.along).unwrap_or(400.0) + self.dice.roll(10) as f32 / 10.0;
             self.app.on_weather(101_325.0 * (1.0 - h / 44_330.0).powf(5.255_88), 18.0);
         }
-        self.app.tick(self.now + 1);
+        self.app.tick(self.now.wrapping_add(1));
         self.perform();
     }
 
@@ -372,26 +547,40 @@ impl Monkey {
             assert!(rounds < 200, "it does not stop asking: {r:?}");
             match r {
                 Request::Log(l) => {
-                    // The demo is somewhere else, so a position from it gives itself away.
                     let whole = [&velo_core::log::HEAD[..], &l].concat();
                     let (log, points) = velo_core::log::Log::decode(&whole).expect("the log can be read");
                     let bodies = points.iter().filter(|p| p.body.any()).count();
                     assert_eq!(points.len() + bodies + log.laps.len() + 1, l.len() / velo_core::log::LINE, "a line of the log is damaged");
+                    // Neither the demo nor an estimate, but every second that the receiver has told, and where it was.
                     for p in &points {
-                        assert!(self.route.pts.iter().step_by(50).any(|q| q.units_to(p.pos) * p.pos.metres_per_unit() < 15_000.0), "the demo is being recorded");
+                        assert_eq!(was(p.at), Some(p.pos), "the receiver was somewhere else at {}", p.at);
+                        self.owed.remove(&p.at);
                     }
+                    if let Some(last) = points.last() {
+                        let missing: Vec<_> = self.owed.range(..last.at).collect();
+                        assert!(missing.is_empty(), "these seconds are missing before {}: {missing:?}", last.at);
+                    }
+                    // A ride may have been started without a point yet.
+                    self.last = Some(log.totals.at);
+                    self.rides.log(points.iter().map(|p| (p.at, p.pos)), l.len());
                     self.logged += log.points;
                     if self.aloud {
                         println!("  log: {} points to {:?} m, total {:.0} m", log.points, points.last().map(|p| p.metres as u32), log.totals.lap.metres);
                     }
                     self.answer(Request::Log(l));
                 }
+                Request::EndRide { keep, ahead } => {
+                    assert!(self.owed.is_empty(), "the ride ends without {:?}", self.owed);
+                    self.rides.end(keep);
+                    (self.last, self.far) = (None, 0);
+                    self.answer(Request::EndRide { keep, ahead });
+                }
                 // Some of the letters are there, others not, and some come late.
                 Request::Letters(velo_core::letters::Signs(v)) if self.letters.is_some() => {
                     let p = self.letters.clone();
                     let d = v.into_iter().map(|g| (g, p.clone().filter(|_| self.dice.roll(4) > 0))).collect();
                     let late = if self.dice.roll(3) == 0 { self.dice.roll(4000) } else { 100 };
-                    self.app.on_net(NetEvent::Letters(velo_core::letters::Drawn(d)), self.now + late);
+                    self.app.on_net(NetEvent::Letters(velo_core::letters::Drawn(d)), self.now.wrapping_add(late));
                 }
                 r if Desk::takes(&r) => self.answer(r),
                 Request::Save(mut c) => {
@@ -451,7 +640,8 @@ impl Monkey {
                 Request::PhoneAnswer(same) => self.iphone.answer(same),
                 Request::PhoneCall { uid, answer } => self.iphone.act(uid, answer),
                 Request::PhoneKey(k) => self.iphone.key(k),
-                Request::SwitchOff | Request::Drive(_) | Request::Play(_) | Request::WifiOff => {}
+                Request::SwitchOff => self.off = Some(self.now),
+                Request::Drive(_) | Request::Play(_) | Request::WifiOff => {}
                 r => panic!("nobody does this: {r:?}"),
             }
         }
@@ -465,6 +655,14 @@ impl Monkey {
             std::fs::read(format!("{s}/geo/{n}")).map_err(|_| "Not there".into())
         };
         self.desk.answer(r, &mut fetch, |e| out.push(e));
+        for e in &out {
+            match e {
+                NetEvent::Unfinished(u) => assert_eq!(u.as_ref().and_then(|u| u.start), self.rides.going, "the ride that a restart has interrupted"),
+                NetEvent::Say(t) if t == "Too short to save" => _ = self.rides.over.pop(),
+                NetEvent::Storage(Some(_)) if FREE.load(Relaxed) > 0 => self.rides.check(&self.library),
+                _ => {}
+            }
+        }
         for mut e in out {
             if let (NetEvent::Storage(Some(s)), Some(_)) = (&mut e, &self.letters) {
                 s.letters = [true; 2];
@@ -492,7 +690,7 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
     for (n, len) in [("1784000000.fit", ride.len()), ("1784100000.fit", ride.len()), ("1784200000.fit", ride.len() / 2)] {
         std::fs::write(folder.join("FITS/FIT").join(n), &ride[..len]).map_err(|e| e.to_string())?;
     }
-    let library = Arc::new(Library::new(&folder, |_| Some((3_827_957_760, 2_830_000_000))));
+    let library = storage(&folder);
     let pack = std::fs::read(map).map_err(|e| e.to_string())?;
     let route = pack::Pack::open(&pack).ok().and_then(|p| p.part(pack::ROUTE)).and_then(Route::decode).ok_or("the map needs a route in it")?;
     // Half of the riders have a route with several climbs.
@@ -516,6 +714,7 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
         // Some begin just before the clock of the unit starts again at zero.
         now: if seed.is_multiple_of(3) { u32::MAX - 400_000 } else { 100 },
         clock: 1_784_000_000,
+        fixed: if seed.is_multiple_of(3) { u32::MAX - 400_000 } else { 100 },
         route,
         along: 0.0,
         speed: 6.0,
@@ -534,6 +733,12 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
         air: Air::default(),
         iphone: iphone::Pretend::default(),
         letters: if seed.is_multiple_of(2) { crate::fuzz::a_letter() } else { None },
+        link: Link::default(),
+        owed: Default::default(),
+        off: None,
+        last: None,
+        far: 0,
+        rides: Rides { folder: folder.clone(), ..Rides::default() },
     };
     m.iphone.shy = seed % 9 == 1;
     m.desk.room = crate::memory::room;
@@ -568,6 +773,9 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
             worst = (ms, m.lines.last().cloned().unwrap_or_default());
         }
     }
+    // What had no room gets its file now.
+    FREE.store(ROOM, Relaxed);
+    m.answer(Request::LookAtStorage);
     // Every ride that was kept has to make sense, read the slow way and the quick way.
     let list = m.library.rides();
     for r in &list {
@@ -582,7 +790,7 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
         }
     }
     let kept: f64 = list.iter().map(|r| r.metres as f64).sum();
-    println!("ridden {:.1} km, kept {:.1} km in {} points", m.ridden / 1000.0, kept / 1000.0, m.logged);
+    println!("ridden {:.1} km, kept {:.1} km in {} points, {} files compared point by point", m.ridden / 1000.0, kept / 1000.0, m.logged, m.rides.checked);
     if kept > m.ridden * 1.02 {
         return Err(format!("seed {seed}: more kept than ridden"));
     }

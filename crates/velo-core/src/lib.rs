@@ -44,6 +44,8 @@ pub mod letters;
 pub mod light;
 pub mod log;
 pub mod loose;
+#[cfg(test)]
+mod manual;
 pub mod map;
 mod map_controls;
 pub mod memory;
@@ -79,6 +81,7 @@ pub mod setup;
 mod shelf;
 pub mod shown;
 pub mod sketch;
+mod snap;
 pub mod sound;
 pub mod storage;
 pub mod story;

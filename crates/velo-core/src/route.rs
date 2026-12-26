@@ -6,6 +6,7 @@
 //! varint point count, i32 x y of the first point
 //! per further point: svar dx, svar dy;   then, if heights: per point svar decimetres (differences)
 //! varint cue count, per cue: varint points since the last cue, u8 kind, u8 exit, varint road name
+//! u8 whether the turns are settled; older programs neither write nor miss it
 //! ```
 use crate::bytes::{put_string, put_svar, put_var, Reader};
 use crate::memory::{exactly, room, NoRoom};
@@ -69,6 +70,9 @@ pub struct Cue {
     pub road: String,
 }
 
+/// The way in which turns are found by now. Those of an older one are looked for again.
+const SETTLED: u8 = 1;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Route {
     pub name: String,
@@ -76,6 +80,8 @@ pub struct Route {
     /// Decimetres above sea level; empty if the GPX had no heights.
     pub ele: Vec<i32>,
     pub cues: Vec<Cue>,
+    /// The turns were found with all of the map there, as well as this program can. No need to look for them again.
+    pub settled: bool,
     /// Metres from the start to each point.
     pub dist: Vec<f32>,
     /// What it goes on, if it was looked for on the map; see `roads::Mix`. Not kept in files.
@@ -86,7 +92,7 @@ pub struct Route {
 
 impl Route {
     pub fn new(name: String, pts: Vec<Pt>, ele: Vec<i32>, cues: Vec<Cue>) -> Route {
-        let mut r = Route { name, dist: Vec::with_capacity(pts.len()), pts, ele, cues, mix: Default::default(), coverage_limited: false };
+        let mut r = Route { name, dist: Vec::with_capacity(pts.len()), pts, ele, cues, ..Route::default() };
         r.measure();
         r
     }
@@ -136,8 +142,9 @@ impl Route {
         crate::nav::climb_totals(&self.ele).last().unwrap_or(0.0)
     }
 
-    /// The same way in the other direction. Each turn leads into the road that one came from before. It is turned round where it
-    /// is: there may be no memory for a second one.
+    /// The same way in the other direction. Each turn leads into the road that one came from before. That is only about right:
+    /// what is a turn one way may be none the other way, see `roads::cues`. It is turned round where it is: there may be no
+    /// memory for a second one.
     pub fn reversed(mut self) -> Route {
         let last = self.pts.len() - 1;
         let turns: Vec<Cue> = core::mem::take(&mut self.cues).into_iter().filter(|c| c.turn != Turn::Arrive).collect();
@@ -147,7 +154,7 @@ impl Route {
         self.pts.reverse();
         self.ele.reverse();
         self.measure();
-        let mut r = Route { mix: Default::default(), coverage_limited: false, ..self };
+        let mut r = Route { mix: Default::default(), coverage_limited: false, settled: false, ..self };
         for (i, c) in turns.iter().enumerate().rev() {
             let point = last - c.point as usize;
             let turn = Turn::from_angle(bend(&r.pts, &r.dist, point, 18.0));
@@ -195,6 +202,9 @@ impl Route {
             o.push(c.turn as u8);
             o.push(c.exit);
             put_string(&mut o, &c.road);
+        }
+        if self.settled {
+            o.push(SETTLED);
         }
         Ok(o)
     }
@@ -249,7 +259,8 @@ impl Route {
             let turn = *Turn::ALL.get(r.u8()? as usize)?;
             cues.push(Cue { point: at, turn, exit: r.u8()?, road: String::from(r.string()?) });
         }
-        let mut r = Route { name, pts, ele, cues, dist: Vec::new(), mix: Default::default(), coverage_limited: false };
+        let settled = r.u8() == Some(SETTLED);
+        let mut r = Route { name, pts, ele, cues, settled, ..Route::default() };
         exactly(&mut r.dist, n).ok()?;
         r.measure();
         Some(r)

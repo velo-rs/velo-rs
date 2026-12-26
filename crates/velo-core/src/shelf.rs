@@ -33,6 +33,8 @@ pub(crate) struct Shelf<'m, 'a> {
     /// as sixteen of the others. To the search that is the same world, only smaller: all places in it are a quarter of the
     /// real ones.
     pub rough: bool,
+    /// Of the overview only the larger roads and what links them, where not all of them are needed.
+    pub larger: bool,
 }
 /// How much smaller, as a power of two.
 pub(crate) const ROUGH: u32 = (ZOOMS[0] - ZOOMS[1]) as u32;
@@ -47,16 +49,16 @@ pub(crate) fn only(b: &Found, need: Need) -> Tile {
 
 /// The roads of an overview. The small ones in it that are marked link two others, and their mark is not for the eye alone. That
 /// a road may be ridden one way only is not known there.
-fn links(b: &Found) -> Tile {
+fn links(b: &Found, need: Need) -> Tile {
     let small = |c: Class| c < Class::Cycleway;
-    let mut t = Tile::decode_only(b, |c, f| c.is_road() && f & flag::NO_BIKES == 0 && (f & flag::LABEL == 0 || small(c)));
+    let mut t = Tile::decode_only(b, |c, f| c.is_road() && f & flag::NO_BIKES == 0 && if f & flag::LABEL == 0 { need.has(c) } else { small(c) });
     t.features.iter_mut().for_each(|f| f.flags &= !(flag::LABEL | flag::ONEWAY));
     t
 }
 
 impl<'m, 'a> Shelf<'m, 'a> {
     pub fn new(maps: &'m Atlas<'a>, room: Room) -> Self {
-        Shelf { maps, room, ticket: Default::default(), visited: 0, gap: None, kept: Vec::new(), rough: false }
+        Shelf { maps, room, ticket: Default::default(), visited: 0, gap: None, kept: Vec::new(), rough: false, larger: false }
     }
     pub fn rough(maps: &'m Atlas<'a>, room: Room) -> Self {
         Shelf { rough: true, ..Self::new(maps, room) }
@@ -121,7 +123,7 @@ impl<'m, 'a> Shelf<'m, 'a> {
         if (self.room)() <= SPARE + b.len() * if need == Need::All { 14 } else { 3 } {
             return Err(TOO_LITTLE);
         }
-        let t = if self.rough { links(&b) } else if need == Need::All { Tile::decode_roads(&b) } else { only(&b, need) };
+        let t = if self.rough { links(&b, if self.larger { need } else { Need::All }) } else if need == Need::All { Tile::decode_roads(&b) } else { only(&b, need) };
         drop(b);
         let mut r = Roads::default();
         r.rough = self.rough;

@@ -85,7 +85,7 @@ pub fn speed(l: Arc<Library>) {
 pub fn mount() -> Result<Arc<Library>, String> {
     let e = |e: EspError| e.to_string();
     let card = open()?;
-    let mounted = MountedFatfs::mount(Fatfs::new_sdcard(0, card).map_err(e)?, ROOT, 10).map_err(e)?;
+    let mounted = MountedFatfs::mount(Fatfs::new_sdcard(0, card).map_err(e)?, ROOT, library::OPEN_AT_ONCE).map_err(e)?;
     // It stays mounted until the unit is switched off.
     std::mem::forget(mounted);
     let l = Library::new(ROOT, space);

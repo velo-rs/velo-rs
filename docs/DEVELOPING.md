@@ -4,10 +4,10 @@ For everybody who wants to change, build, test or release vélo-rs. The [README]
 
 - [What you need](#what-you-need)
 - [How it is laid out](#how-it-is-laid-out)
-- [Changing something](#changing-something): [Looking at it](#looking-at-it) · [Testing it](#testing-it) · [Simulating rides](#simulating-rides) · [Drawing the pictures](#drawing-the-pictures)
+- [Changing something](#changing-something): [Looking at it](#looking-at-it) · [Testing it](#testing-it) · [Simulating rides](#simulating-rides) · [Working out the turns of a track](#working-out-the-turns-of-a-track) · [Drawing the pictures](#drawing-the-pictures)
 - [Making maps and routes](#making-maps-and-routes)
 - [Building the firmware](#building-the-firmware): [Reading the log](#reading-the-log) · [Finding a crash](#finding-a-crash) · [Finding what takes time](#finding-what-takes-time) · [Testing it in the emulator](#testing-it-in-the-emulator)
-- [What runs on GitHub](#what-runs-on-github): [Making a release](#making-a-release)
+- [What runs on GitHub](#what-runs-on-github): [Making a release](#making-a-release) · [The key of the releases](#the-key-of-the-releases)
 - [Updates over Wi-Fi](#updates-over-wi-fi): [How an update goes](#how-an-update-goes) · [The web page](#the-web-page) · [The Wi-Fi password](#the-wi-fi-password) · [After a crash](#after-a-crash)
 
 ## What you need
@@ -85,6 +85,10 @@ cargo clippy --locked --workspace --all-targets
 
 The first line runs all tests with the developer build. The next two run the standard build and its rider simulations. The profile `strict` is as fast as a release, but stops at every overflow and every wrong assumption.
 
+[manual.rs](../crates/velo-core/src/manual.rs) reads the [manual](MANUAL.md) and tries what it says: its tables, its paths through the menus, its presses, times and numbers. If one of these tests fails, look first which of the two is right, and change the other one.
+
+[cuts.rs](../crates/library/src/cuts.rs) cuts the power after every single step of writing a file, and fills the storage. Whoever adds something that is written there adds it to these tests.
+
 Clippy has nothing to say, and should keep it that way. Four of its lints are a matter of taste, and are turned off in [Cargo.toml](../Cargo.toml).
 
 The code is laid out by hand. Do not run `cargo fmt`.
@@ -101,7 +105,7 @@ For example, the button test starts a ride with two presses, travels 200 m and s
 
 To look at the screens too, set `PICTURES` to a folder for them.
 
-The longer simulation runs rides, loops, searches, imprecise maps, lost satellites, random users, damaged files and a ride of 72 hours side by side.
+The longer simulation runs rides, loops, repeated rides, searches, turns, imprecise maps, lost satellites, random users, damaged files and a ride of 72 hours side by side.
 
 ```sh
 cargo build --locked --release --workspace --bins
@@ -121,7 +125,10 @@ You can also run one of them alone:
 | `sim long 40` | The memory that a ride of 40 hours needs |
 | `sim ride MAP.vpak FOLDER --every 10` | The whole ride, with a picture every 10 seconds |
 | `sim loops MAP.vpak` | Loops that are begun at their start, elsewhere, or the other way round. `--seed N` and `--n N` choose others. |
+| `sim again` | Loops that were recorded and are repeated from the history. Nothing may be over before the start, and it is over at the end. |
 | `sim shifted MAP.vpak` | The same rides on lines that run 0 to 40 m beside the road: false alarms, wrong roads, and where the ride ends |
+| `sim turns MAPS --error 5` | Which turns a track gets that was recorded 5 m beside the road, and how many of them are right |
+| `sim real RIDES MAPS` | Real rides on real maps: what somebody recorded on one day is followed on another one |
 | `sim climb MAP.vpak FOLDER --watts 230` | Somebody rides up, and what the unit shows |
 | `sim replay MAP.vpak TRACK.gpx` | Checks the navigation on a recorded track |
 | `sim pace RIDE.gpx` | How good the time to go would have been on a recorded ride |
@@ -142,6 +149,19 @@ target/release/sim far maps/VELO/MAPS/*.vpak --only 55 --seed 31 --n 12 --best -
 | `--best` | Adds a perfect search for comparison. Its time and memory do not count, and only pairs with both results are compared. |
 
 The same maps in the same order with the same seed give the same pairs.
+
+`sim real` needs rides of people who took the same way twice. In the folder RIDES, a file `pairs.tsv` names two of them on each line, and each ride is a file with `seconds latitude longitude metres` on every line. MAPS is a folder with `VELO/MAPS` in it. Where somebody rode is private: keep such files out of the repository, also if they are public.
+
+### Working out the turns of a track
+
+GPX and FIT files often have no turns, and neither has a ride that is repeated. [snap.rs](../crates/velo-core/src/snap.rs) looks for them on the map:
+
+1. Every 12 metres along the track, it takes all roads that are up to 35 metres away.
+2. Of all chains of connected roads, it chooses the one that stays closest to the track, goes in the same direction and is about as long. This is a hidden Markov model, as [Newson and Krumm](https://www.microsoft.com/research/publication/hidden-markov-map-matching-noise-sparseness/) have described it. A road wins over a path beside it, and riding against a one-way street costs something.
+3. Where no road fits, it takes the rider at their word: there is none on the map, and no turn.
+4. At every junction on the chain, it compares the roads there as they are on the map, not as the track wobbles. Only a real choice becomes a turn.
+
+So the receiver may be off by the width of a street, on both days. `sim turns` measures how well that works.
 
 ### Drawing the pictures
 
@@ -233,7 +253,7 @@ tools/build-emulator.sh bluetooth                    # out/velo-blue.bin
 tools/test_bluetooth.py out/bluetooth                # all scenarios, or only some: ... music address
 ```
 
-The first test compares the screens with those of the simulator, records a ride, uses the web page, and takes an update. The second one pairs the firmware with a virtual iPhone and virtual sensors, and lets connections fail.
+The first test compares the screens with those of the simulator, records a ride, uses the web page, takes an update, and lets the firmware crash six times in a row. The second one pairs the firmware with a virtual iPhone and virtual sensors, and lets connections fail.
 
 Never install one of these two images on a unit.
 
@@ -308,4 +328,4 @@ This protects a backup of the flash alone. Somebody with both chips, or with a p
 
 ### After a crash
 
-If a new version crashes three times in a row, it starts without the map and the route, so that you can send another update. After six times, it makes its own slot invalid, and the stock firmware starts.
+If a new version crashes three times in a row, it starts without the storage, so that you can send another update. The key of the saved Wi-Fi is on the storage: enter the password once more. After a minute without a crash, the next start is a normal one. After six times, it makes its own slot invalid, and the stock firmware starts.

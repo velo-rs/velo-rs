@@ -5,6 +5,9 @@
 //! gives places inside our folder. The one exception is `delete_stock_map`: the owner may remove the stock
 //! firmware's large country maps. Of the rest of the chip only names and sizes of folders are read.
 pub mod desk;
+#[cfg(test)]
+mod cuts;
+mod disk;
 pub mod ground;
 pub mod letters;
 pub mod parcel;
@@ -12,7 +15,7 @@ pub mod post;
 pub mod whole;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use disk::{self as fs, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
@@ -84,6 +87,8 @@ impl Kind {
 const REGION_LIST: &str = "list";
 /// The ride that is going on, next to those that are over.
 const LOG: (&str, &str) = ("now", "log");
+/// A ride that is over and not a file yet. Behind this stands how many seconds the clock was ahead of UTC.
+const ENDED: &str = "ended";
 /// The download of a region that is going on, so that it goes on after a restart.
 const JOB: &str = "job.txt";
 /// Where the stock firmware keeps its rides, and which of them have been copied.
@@ -105,8 +110,13 @@ const JOURNAL: [&str; 2] = ["log.txt", "log-before.txt"];
 const MAX_JOURNAL: u64 = 2 << 20;
 /// Files still being written. They are removed at the next start.
 const PART: &str = "part";
-/// Left free for the stock firmware, which records rides here.
+/// What is being replaced, until the new file has its place. It gets its name back at the next start if there is no new one.
+const OLD: &str = "old";
+/// Left free for the stock firmware, which records rides here, and for the ride that is going on.
 use velo_core::storage::KEEP_FREE;
+/// How many files the unit can have open at a time: the maps that stay open, those that each thread reads and writes, and some
+/// more. The ride must never be the one too many.
+pub const OPEN_AT_ONCE: usize = 18;
 
 /// Total and free bytes of the chip.
 pub type Space = fn(&Path) -> Option<(u64, u64)>;
@@ -261,14 +271,18 @@ impl Library {
         v
     }
 
-    /// Removes what an interrupted download or upload has left.
+    /// Removes what an interrupted download or upload has left, and gives back what it was about to replace.
     pub fn tidy(&self) {
         let ours = self.root.join(OURS);
-        for folder in Kind::ALL.map(|k| self.folder(k)).into_iter().chain([ours]) {
+        for (folder, ext) in Kind::ALL.map(|k| (self.folder(k), k.ext())).into_iter().chain([(ours.join("LOG"), "csv"), (ours, PART)]) {
             for e in fs::read_dir(&folder).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.strip_suffix(&format!(".{PART}")).is_some_and(good_name) {
+                let is = |end: &str| name.strip_suffix(&format!(".{end}")).filter(|n| good_name(n));
+                if is(PART).is_some() {
                     let _ = fs::remove_file(folder.join(name));
+                } else if let Some(to) = is(OLD).filter(|n| n.ends_with(&format!(".{ext}"))) {
+                    let (old, to) = (folder.join(&name), folder.join(to));
+                    let _ = if fs::metadata(&to).is_ok() { fs::remove_file(old) } else { fs::rename(old, to) };
                 }
             }
         }
@@ -323,14 +337,21 @@ impl Library {
     }
 
     /// Gives a complete file its place. FAT does not replace a file by renaming; but to ask first whether there is one is
-    /// another look through the whole folder.
+    /// another look through the whole folder. The old one stays until the new one is there: see `tidy`.
     fn place(part: &Path, to: &Path) -> io::Result<()> {
         fs::rename(part, to).or_else(|e| {
             if e.kind() != io::ErrorKind::AlreadyExists {
                 return Err(e);
             }
-            fs::remove_file(to)?;
-            fs::rename(part, to)
+            let old = to.with_file_name(format!("{}.{OLD}", to.file_name().unwrap_or_default().to_string_lossy()));
+            let _ = fs::remove_file(&old);
+            fs::rename(to, &old)?;
+            if let Err(e) = fs::rename(part, to) {
+                let _ = fs::rename(&old, to);
+                return Err(e);
+            }
+            let _ = fs::remove_file(&old);
+            Ok(())
         })
     }
 
@@ -574,7 +595,7 @@ impl Library {
         self.save_with(kind, name, data.len() as u64, |f| f.write_all(data))
     }
     fn save_with(&self, kind: Kind, name: &str, size: u64, fill: impl FnOnce(&mut File) -> io::Result<()>) -> Result<(), String> {
-        if size > self.room() {
+        if size > if kind == Ride { self.ride_room() } else { self.room() } {
             return Err("the storage is full".into());
         }
         if kind == Region {
@@ -644,8 +665,8 @@ impl Library {
         Ok(to)
     }
 
-    /// Adds to the log of the ride that is going on, and begins it if there is none.
-    pub fn append_log(&self, lines: &[u8]) -> Result<(), String> {
+    /// Adds these pieces to the log of the ride that is going on, and begins it if there is none.
+    pub fn append_log(&self, lines: impl IntoIterator<Item = impl AsRef<[u8]>>) -> Result<(), String> {
         let p = self.path(Ride, LOG.0, LOG.1)?;
         let there = match fs::metadata(&p) {
             Ok(m) => m.len(),
@@ -655,7 +676,7 @@ impl Library {
         if there > MAX_LOG {
             return Err("this ride is too long to record".into());
         }
-        if self.room() < 1 << 20 {
+        if self.ride_room() == 0 {
             return Err("the storage is full: the ride is not recorded".into());
         }
         fs::create_dir_all(self.folder(Ride)).map_err(text)?;
@@ -669,7 +690,7 @@ impl Library {
         if over > 0 {
             f.write_all(&vec![0; (log::LINE as u64 - over) as usize]).map_err(text)?;
         }
-        f.write_all(lines).and_then(|_| f.sync_all()).map_err(text)
+        lines.into_iter().try_for_each(|l| f.write_all(l.as_ref())).and_then(|_| f.sync_all()).map_err(text)
     }
     fn journal_path(&self, i: usize) -> PathBuf {
         self.root.join(OURS).join("LOG").join(JOURNAL[i])
@@ -701,7 +722,14 @@ impl Library {
         let there = fs::metadata(&p).map_or(0, |m| m.len());
         if there > MAX_BATTERY {
             let late = self.battery(MAX_BATTERY as usize / 2);
-            fs::write(&p, power::HEAD.to_string() + &late.iter().map(|p| p.line()).collect::<String>()).map_err(text)?;
+            let (part, mut f) = self.stage_file().map_err(text)?;
+            let half = power::HEAD.to_string() + &late.iter().map(|p| p.line()).collect::<String>();
+            let written = f.write_all(half.as_bytes()).and_then(|_| f.sync_all());
+            drop(f);
+            written.and_then(|_| Self::place(&part, &p)).map_err(|e| {
+                let _ = fs::remove_file(&part);
+                text(e)
+            })?;
         }
         let mut f = File::options().create(true).append(true).open(&p).map_err(text)?;
         let head = if there == 0 { power::HEAD } else { "" };
@@ -730,10 +758,9 @@ impl Library {
     pub fn delete_journal(&self) {
         (0..2).for_each(|i| drop(fs::remove_file(self.journal_path(i))));
     }
-    /// Hands on the log line by line. It can be longer than there is memory.
-    fn log_lines(&self, mut each: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
-        let p = self.path(Ride, LOG.0, LOG.1).map_err(io::Error::other)?;
-        let mut f = File::open(p)?;
+    /// Hands on a log line by line. It can be longer than there is memory.
+    fn log_lines(log: &Path, mut each: impl FnMut(&[u8]) -> io::Result<()>) -> io::Result<()> {
+        let mut f = File::open(log)?;
         let mut b = vec![0; log::LINE * 256];
         f.read_exact(&mut b[..log::HEAD.len()])?;
         let mut n = 0;
@@ -750,60 +777,94 @@ impl Library {
         }
     }
     pub fn read_log(&self) -> Option<log::Log> {
-        self.read_ride_log().ok()
+        Self::read_ride_log(&self.path(Ride, LOG.0, LOG.1).ok()?).ok()
     }
 
-    fn read_ride_log(&self) -> io::Result<log::Log> {
+    fn read_ride_log(log: &Path) -> io::Result<log::Log> {
         let mut o = log::Log::default();
-        self.log_lines(|l| {
+        match Self::log_lines(log, |l| {
             o.take(l);
             Ok(())
-        })?;
-        Ok(o.finish())
+        }) {
+            // The power went before there was anything in it.
+            Err(e) if e.kind() != io::ErrorKind::UnexpectedEof => Err(e),
+            _ => Ok(o.finish()),
+        }
     }
-    /// The ride a restart has interrupted, if there is one. When the power went after it was saved but before its
-    /// log was gone, it is not a second ride.
+    /// The ride a restart has interrupted, if there is one.
     pub fn unfinished(&self) -> Option<log::Log> {
         let l = self.read_log().filter(|l| l.begun)?;
-        let Some(first) = l.first else { return Some(l) };
-        let (start, t) = (first.at, l.totals.lap);
-        if self.rides().iter().any(|r| r.start == start && r.moving_ms == t.moving_ms && (r.metres - t.metres).abs() < 1.0) {
+        if self.is_saved(&l) {
             let _ = self.end_log(false, 0);
             return None;
         }
         Some(l)
     }
-    /// The ride is over. Returns the name of its file, or nothing if there was hardly a ride.
+    /// When the power went after a ride was saved but before its log was gone, the log is not a second ride.
+    fn is_saved(&self, l: &log::Log) -> bool {
+        let t = l.totals.lap;
+        l.first.is_some_and(|p| self.rides().iter().any(|r| r.start == p.at && r.moving_ms == t.moving_ms && (r.metres - t.metres).abs() < 1.0))
+    }
+    /// The ride is over. Returns the name of its file, or nothing if there was hardly a ride. If it cannot be saved now, its
+    /// log waits: see `save_ended`.
     pub fn end_log(&self, keep: bool, ahead: i32) -> Result<Option<String>, String> {
-        let mut name = None;
-        if keep {
-            let l = match self.read_ride_log() {
-                Ok(l) => l,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(format!("Could not read the ride log: {e}")),
-            };
-            if let (Some(p), Some(size), Some(mut w)) = (l.first, fit::size(&l), fit::Writer::begin(&l)) {
-                let n = self.free_name(Ride, &ride_name(p.at, ahead));
-                // The log goes only once the file is safe.
-                self.save_with(Ride, &n, size as u64, |f| {
-                    let mut again = log::Log::default();
-                    self.log_lines(|x| {
-                        if let Some(p) = again.take(x) {
-                            w.point(&p);
-                        }
-                        w.flush(16 << 10).map_or(Ok(()), |b| f.write_all(&b))
-                    })?;
-                    f.write_all(&w.end(&l))
-                })?;
-                name = Some(n);
-            }
+        let mut p = self.path(Ride, LOG.0, LOG.1)?;
+        if !keep {
+            return Self::gone(&p).map(|_| None);
         }
-        let p = self.path(Ride, LOG.0, LOG.1)?;
-        match fs::remove_file(p) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(text(e)),
+        // First of all it is no longer the ride that is going on. Whatever happens next, the coming one does not get into it.
+        let ended = (1..).find_map(|n| {
+            let to = self.path(Ride, &format!("{ENDED} {ahead} {n}"), LOG.1).ok()?;
+            match fs::rename(&p, &to) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => None,
+                r => Some(r.map(|_| to)),
+            }
+        });
+        match ended {
+            Some(Ok(to)) => p = to,
+            Some(Err(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             _ => {}
         }
-        Ok(name)
+        self.save_log(&p, ahead)
+    }
+    fn gone(p: &Path) -> Result<(), String> {
+        fs::remove_file(p).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(text(e)) })
+    }
+    /// Makes a file of the ride in a log. The log goes only once the file is safe.
+    fn save_log(&self, log: &Path, ahead: i32) -> Result<Option<String>, String> {
+        let l = Self::read_ride_log(log).map_err(|e| format!("Could not read the ride log: {e}"))?;
+        let mut name = None;
+        if let (Some(p), Some(size), Some(mut w)) = (l.first, fit::size(&l), fit::Writer::begin(&l)) {
+            let n = self.free_name(Ride, &ride_name(p.at, ahead));
+            self.save_with(Ride, &n, size as u64, |f| {
+                let mut again = log::Log::default();
+                Self::log_lines(log, |x| {
+                    if let Some(p) = again.take(x) {
+                        w.point(&p);
+                    }
+                    w.flush(16 << 10).map_or(Ok(()), |b| f.write_all(&b))
+                })?;
+                f.write_all(&w.end(&l))
+            })?;
+            name = Some(n);
+        }
+        Self::gone(log).map(|_| name)
+    }
+    /// Saves the rides that are over and could not be saved then: the storage was full, or the power went. Returns how many.
+    pub fn save_ended(&self) -> usize {
+        let ended = |e: fs::DirEntry| {
+            let name = e.file_name().into_string().ok()?;
+            let ahead = name.strip_suffix(&format!(".{}", LOG.1))?.strip_prefix(ENDED)?.trim().split(' ').next()?.parse().ok()?;
+            Some((e.path(), ahead))
+        };
+        let logs: Vec<(PathBuf, i32)> = fs::read_dir(self.folder(Ride)).into_iter().flatten().flatten().filter_map(ended).collect();
+        let save = |(log, ahead): &(PathBuf, i32)| {
+            if Self::read_ride_log(log).is_ok_and(|l| self.is_saved(&l)) {
+                return Self::gone(log).map(|_| None);
+            }
+            self.save_log(log, *ahead)
+        };
+        logs.iter().filter(|l| matches!(save(l), Ok(Some(_)))).count()
     }
     /// The rides, the latest first.
     pub fn rides(&self) -> Vec<RideFile> {
@@ -868,11 +929,9 @@ impl Library {
         if len.saturating_mul(4) > self.room() {
             return Err("the storage is full".into());
         }
-        const NEW: &str = "new ride";
-        let part = self.path(Ride, NEW, PART)?;
         fs::create_dir_all(self.folder(Ride)).map_err(text)?;
+        let (part, mut to) = self.stage_file().map_err(text)?;
         let mut go = || {
-            let mut to = File::create(&part).map_err(text)?;
             let (mut u, mut r) = (fit::Unpacker::default(), fit::Reader::new(0));
             let (mut b, mut out) = (vec![0; 8 << 10], Vec::new());
             loop {
@@ -895,7 +954,9 @@ impl Library {
             let ahead = s.ahead.unwrap_or(self.zone.load(Relaxed));
             Ok::<_, String>(s.ridden.start.saturating_add_signed(ahead))
         };
-        let done = go().and_then(|start| {
+        let read = go();
+        drop(to);
+        let done = read.and_then(|start| {
             let name = ride_name(start, 0);
             // The same ride once more is no second one.
             let same = |n: &str| self.read(Ride, n).is_ok_and(|f| fs::metadata(&part).is_ok_and(|m| m.len() == f.1));
@@ -1181,6 +1242,11 @@ impl Library {
     /// How large a new file may become.
     pub fn room(&self) -> u64 {
         (self.space)(&self.root).map_or(0, |(_, free)| free.saturating_sub(KEEP_FREE)).min(u32::MAX as u64)
+    }
+    /// The same for the ride that is going on. It is small and cannot be had again, so it may use what the rest leaves free.
+    /// If nobody knows how much that is, it is worth a try.
+    fn ride_room(&self) -> u64 {
+        (self.space)(&self.root).map_or(u64::MAX, |(_, free)| free.saturating_sub(1 << 20))
     }
 
     /// The Wi-Fi key lives on a different chip from the settings. It is not a downloadable program part.
@@ -1758,16 +1824,27 @@ mod tests {
         let l = c.library();
         fs::create_dir_all(l.folder(Ride)).unwrap();
         let path = l.path(Ride, LOG.0, LOG.1).unwrap();
-        let interrupted = &log::HEAD[..2];
-        fs::write(&path, interrupted).unwrap();
-        assert!(l.end_log(true, 0).unwrap_err().starts_with("Could not read the ride log"));
-        assert_eq!(fs::read(&path).unwrap(), interrupted);
-        assert_eq!(l.end_log(false, 0), Ok(None));
+        // What was only just begun when the power went is no ride.
+        fs::write(&path, &log::HEAD[..2]).unwrap();
+        assert_eq!(l.end_log(true, 0), Ok(None));
         assert!(!path.exists());
         assert_eq!(l.end_log(true, 0), Ok(None));
+        // One that cannot be read for the moment is kept, even if the next ride comes to an end meanwhile.
+        for n in 1..3 {
+            fs::write(&path, [log::HEAD, &[n; 300][..]].concat()).unwrap();
+            disk::hard_to_read(true);
+            assert!(l.end_log(true, 0).unwrap_err().starts_with("Could not read the ride log"));
+            assert_eq!(l.save_ended(), 0);
+            disk::hard_to_read(false);
+            assert_eq!(fs::read(l.path(Ride, &format!("{ENDED} 0 {n}"), LOG.1).unwrap()).unwrap()[8..], [n; 300]);
+            assert!(!path.exists());
+        }
+        fs::write(&path, log::HEAD).unwrap();
+        assert_eq!(l.end_log(false, 0), Ok(None));
+        assert!(!path.exists());
     }
 
-    fn map_of(plan: Plan, tile: &[u8], l: &Library, name: Option<&str>) -> String {
+    pub fn map_of(plan: Plan, tile: &[u8], l: &Library, name: Option<&str>) -> String {
         let mut d = l.create("new").unwrap();
         let mut x = Download::new(&mut d, plan.clone(), vec![0; 4], 1).unwrap();
         for t in &plan.tiles {
@@ -1805,7 +1882,7 @@ mod tests {
         assert_eq!((n.clone(), l.list()[0].square, l.list()[0].title().to_string()), (square_name("Map", s, 0), Some(s), "Map".to_string()));
         // Renamed on a computer: afterwards the unit starts anew.
         let rename = |l: Library, from: &str, to: &str| {
-            fs::rename(l.path(Map, &square_name(from, s, 0), "vpak").unwrap(), l.path(Map, &square_name(to, s, 0), "vpak").unwrap()).unwrap();
+            std::fs::rename(l.path(Map, &square_name(from, s, 0), "vpak").unwrap(), l.path(Map, &square_name(to, s, 0), "vpak").unwrap()).unwrap();
             c.library()
         };
         let l = rename(l, "Map", "Old name");
@@ -1879,7 +1956,7 @@ mod tests {
         let again = Library::new(&c.0, |_| Some((1 << 30, 1 << 30)));
         assert_eq!(again.list(), s.maps);
         // One that is gone already is no reason to stop; the rest goes too.
-        fs::remove_file(l.path(Map, &single, "vpak").unwrap()).unwrap();
+        std::fs::remove_file(l.path(Map, &single, "vpak").unwrap()).unwrap();
         assert!(l.delete_regions(&["east".into(), "".into()], &mut |_, _| {}).is_ok());
         let s = l.storage();
         assert!(s.maps.is_empty() && s.regions.is_empty() && s.heights.is_empty() && c.stock() == stock);
@@ -2070,10 +2147,12 @@ mod tests {
         // After a restart nothing is opened: even with the files gone bad, the list is the same.
         assert_eq!((see(&new()), new().open_all().len()), (before.clone(), 2));
         // Replaced by another one of the same name, also by somebody who never looked at the catalogue.
+        drop(l);
         let l = new();
         put(&l, "a", (270, 181), 50);
         let after = see(&l);
         assert!(after.len() == 2 && after != before && see(&new()) == after);
+        drop(l);
         let l = new();
         l.delete(Map, &a).unwrap();
         assert_eq!((see(&l).len(), see(&new()).len()), (1, 1));

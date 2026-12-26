@@ -919,7 +919,7 @@ impl<'a> App<'a> {
             }
             NetEvent::Found(id, l, done) => self.on_found(id, l, done),
             NetEvent::Cramped(id) => self.on_cramped(id),
-            NetEvent::Unfinished(u) => self.unfinished(u),
+            NetEvent::Unfinished(u) => self.unfinished(u, now),
             NetEvent::Regions(Ok(v)) => (self.regions, self.region_note) = (v, None),
             // Asked for by the web page, while another one is open here.
             NetEvent::Outline(Ok(o)) if matches!(self.pages.last().map(|p| &p.page), Some(Page::Region(id)) if *id != o.id) => {}
@@ -1686,7 +1686,7 @@ pub(crate) mod tests {
         a.on_touch(&[(x, y)], now);
         a.on_touch(&[], now + 60);
     }
-    fn riding() -> App<'static> {
+    pub(crate) fn riding() -> App<'static> {
         let mut a = app();
         a.on_fix(Fix { pos: Some(Pt::from_lat_lon(45.01, 6.0)), speed_mps: 6.0, course: Some(40.0), ..Fix::default() }, 0);
         a
@@ -2670,7 +2670,7 @@ pub(crate) mod tests {
         assert!(!requests(&mut a).iter().any(|r| matches!(r, Request::Join(..))), "nobody interrupts the typing");
     }
 
-    fn some_regions() -> Vec<Region> {
+    pub(crate) fn some_regions() -> Vec<Region> {
         crate::regions::parse_index(r#"{"features":[{"properties":{"id":"europe","name":"Europe","urls":{"poly":"https://download.geofabrik.de/europe.poly"}}},{"properties":{"id":"france","parent":"europe","name":"France","urls":{"poly":"https://download.geofabrik.de/europe/france.poly"}}},{"properties":{"id":"corse","parent":"france","name":"Corse","urls":{"poly":"https://download.geofabrik.de/europe/france/corse.poly"}}}]}"#)
     }
     fn corsica() -> Outline {
@@ -3361,7 +3361,7 @@ pub(crate) mod tests {
         a.tick(1000);
         assert_eq!(a.ride.stage, Stage::Waiting);
         a.act(Action::Pause, 2_000);
-        ride_on(&mut a, 3, 95, 5.0);
+        ride_on(&mut a, 3, 96, 5.0);
         let m = a.ride.metres;
         requests(&mut a);
 
@@ -3900,6 +3900,27 @@ pub(crate) mod tests {
             let first = l.first.unwrap();
             assert!(first.at <= MORNING + 3 && l.points >= 57, "{told:?}: the first after {} s, {} points", first.at - MORNING, l.points);
             assert!((55_000..=60_000).contains(&l.totals.lap.moving_ms), "{told:?}: {}", l.totals.lap.moving_ms);
+        }
+    }
+
+    /// The clock of the unit begins again after 49 days, and after half of that what has never been counts as still to come.
+    #[test]
+    fn a_ride_is_written_down_however_long_the_unit_has_been_on() {
+        for (on, by_hand) in [100, u32::MAX / 2 + 5_000, u32::MAX - 20_000].into_iter().flat_map(|on| [(on, true), (on, false)]) {
+            let mut chip = Chip::default();
+            let mut a = chip.start();
+            a.set_opt(Opt::Record, !by_hand as u8);
+            if by_hand {
+                a.act(Action::Pause, on);
+            }
+            for t in 1..60 {
+                let now = on.wrapping_add(t * 1000);
+                a.on_fix(north(t as f64 * 5.0, MORNING + t, 5.0), now);
+                a.tick(now.wrapping_add(100));
+                chip.serve(&mut a);
+                let there = crate::log::Log::decode(&chip.log).map_or(0, |l| l.0.points);
+                assert!(there + 8 >= t, "on for {on} ms, by hand: {by_hand}: after {t} s {there} points are safe");
+            }
         }
     }
 

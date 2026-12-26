@@ -28,6 +28,8 @@ export -f one
   for i in $(seq $((4 * ROUNDS))); do echo "scarce-$i monkey @MAP@ --seed 10$i --steps 30000 --storage store"; done    # the same with too little memory
   for i in $(seq $((6 * ROUNDS))); do echo "damaged-$i fuzz @MAP@ --seed $i --steps 60000 --samples ."; done            # damaged files
   for i in $(seq $((8 * ROUNDS))); do echo "loops-$i loops @MAP@ --seed $i --n 12"; echo "starts-$i starts @MAP@ --seed $i --n 12"; done
+  for i in $(seq $((8 * ROUNDS))); do echo "again-$i again --seed $i --n 30"; done                                      # loops from the history
+  for i in $(seq $((2 * ROUNDS))); do echo "turns-$i turns @MAP@ --seed $i --n 20 --error 5 --least 90"; done         # turns of recorded tracks
   for i in $(seq $((3 * ROUNDS))); do echo "far-$i far @MAP@ --seed $i --n 30"; echo "back-$i far @MAP@ --seed $i --n 30 --back"; echo "ways-$i ways @MAP@ --seed $i --n 100 --free 2600"; echo "gaps-$i gaps @MAP@ --seed $i --n 40"; echo "shifted-$i shifted @MAP@ --seed $i --n 40"; done
   for w in 130 230 330; do echo "climb-$w climb @MAP@ ride --watts $w"; done
   echo "ride ride @MAP@ pictures --every 60"
