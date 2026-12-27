@@ -556,7 +556,7 @@ impl Sensors {
     }
     /// What this one measures now, in words.
     pub fn reading(&self, a: Address, now: u32) -> String {
-        let Some(l) = self.link(a) else { return "not here".into() };
+        let Some(l) = self.link(a) else { return "Not connected".into() };
         let mut v = Vec::new();
         v.extend(l.heart(now).map(|h| alloc::format!("{h} bpm")));
         v.extend(l.watts(now).map(|w| alloc::format!("{w} W")));
@@ -569,7 +569,7 @@ impl Sensors {
         if !v.is_empty() {
             return v.join(", ");
         }
-        if Self::silent(l) { "connected".into() } else { "no signal".into() }
+        if Self::silent(l) { "Connected".into() } else { "No signal".into() }
     }
     /// What the rider's sensors measure together.
     pub fn measures(&self) -> u8 {
@@ -791,7 +791,7 @@ impl<'a> App<'a> {
         let reading = |a: Address| {
             // The other radio looks for new ones and listens to the known ones by turns.
             let rests = if self.sensors.is_ant(a) { self.sensors.searching() && !self.sensors.connected(a) } else { waits };
-            if rests { "waits".into() } else { self.sensors.reading(a, now) }
+            if rests { "Waiting".into() } else { self.sensors.reading(a, now) }
         };
         match p {
             Page::Sensor(a) => {
@@ -800,14 +800,14 @@ impl<'a> App<'a> {
                 if let Some(b) = self.sensors.battery(*a) {
                     v.push(info("Battery", alloc::format!("{b}%")));
                 } else if self.sensors.weak(*a) {
-                    v.push(info("Battery", "low".into()));
+                    v.push(info("Battery", "Low".into()));
                 }
                 v.push(info("Radio", if s.is_ant() { "ANT+" } else { "Bluetooth" }.into()));
                 if s.gives & SPEED != 0 {
                     v.push(info("Wheel size", if s.wheel_mm > 0 { alloc::format!("{} mm", s.wheel_mm) } else { "Calibrating".into() }));
                     self.paragraph(&mut v, "GPS calibrates the wheel over the first 500 m.");
                 }
-                v.push(button("Forget", true, Act::ForgetSensor(*a)));
+                v.push(button("Forget sensor", true, Act::ForgetSensor(*a)));
             }
             _ => {
                 if waits && self.sensors.need_bluetooth() {
@@ -815,7 +815,7 @@ impl<'a> App<'a> {
                         v.push(text("Bluetooth paused for download."));
                     } else {
                         v.push(text("Wi-Fi pauses Bluetooth."));
-                        v.push(button("Turn Wi-Fi off", true, Act::SensorsNow));
+                        v.push(button("Turn off Wi-Fi", true, Act::SensorsNow));
                     }
                 }
                 for s in &self.sensors.known {
@@ -950,9 +950,9 @@ mod tests {
         assert!(!a.wanted_sensors().on());
         a.wifi = Wifi::Off;
         let label = |a: &App, l: &str| a.sensor_rows(&Page::Sensors).iter().any(|r| r.label.contains(l) || r.value.contains(l));
-        assert!(label(&a, "not here") && !label(&a, "Turn Wi-Fi off"));
+        assert!(label(&a, "Not connected") && !label(&a, "Turn off Wi-Fi"));
         a.wifi = Wifi::Online("Home".into());
-        assert!(!label(&a, "not here") && label(&a, "waits") && label(&a, "Turn Wi-Fi off"));
+        assert!(!label(&a, "Not connected") && label(&a, "Waiting") && label(&a, "Turn off Wi-Fi"));
         // Not recording: on the road the sensors come first all the same.
         let f = Fix { pos: Some(crate::geo::Pt::from_lat_lon(45.0, 6.0)), speed_mps: 5.0, ..Fix::default() };
         a.on_fix(f, 1000);
@@ -1176,7 +1176,7 @@ mod tests {
         let b = a.sensors.body(76_000);
         assert!(b.heart.is_some() && b.cadence.is_none());
         let shows = |a: &App, l: &str| a.sensor_rows(&Page::Sensors).iter().any(|r| r.value.contains(l));
-        assert!(shows(&a, "bpm") && shows(&a, "waits"));
+        assert!(shows(&a, "bpm") && shows(&a, "Waiting"));
         a.on_sensor(SensorEvent::Failed, 76_000);
         assert!(a.sensors.failed && a.sensors.body(76_000).heart.is_some());
         a.on_sensor(SensorEvent::Ready, 76_100);

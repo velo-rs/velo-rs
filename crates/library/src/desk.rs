@@ -18,7 +18,7 @@ use velo_core::zones;
 use velo_core::route::{Route, Turn};
 
 /// Enough to draw the way of a ride on this screen.
-const STORY_POINTS: usize = 1500;
+const STORY_POINTS: usize = 4000;
 
 pub struct Desk {
     library: Option<Arc<Library>>,
@@ -48,7 +48,7 @@ impl Desk {
     /// Whether this is one of the things done here.
     pub fn takes(r: &Request) -> bool {
         use Request::*;
-        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | DeleteStockMap(_) | OpenRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters)
+        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters)
     }
 
     fn library(&self) -> Result<Arc<Library>, String> {
@@ -145,6 +145,10 @@ impl Desk {
             }
             Request::Story(name) => {
                 let r = self.library().and_then(|l| l.story(&name, STORY_POINTS));
+                tell(NetEvent::Story(name, r.map(Box::new)));
+            }
+            Request::LookAtRoute(name) => {
+                let r = self.route(&name).map(|r| velo_core::fit::Story::of(r, STORY_POINTS));
                 tell(NetEvent::Story(name, r.map(Box::new)));
             }
             Request::DeleteStockMap(n) => {
@@ -682,6 +686,10 @@ mod tests {
         let (name, back) = of(ask(Request::OpenRoute("<First-Loop".into())));
         assert_eq!((name.as_str(), back.unwrap().into_iter().rev().collect::<Vec<_>>()), ("<First-Loop", there.unwrap()));
         assert!(of(ask(Request::OpenRoute("One".into()))).1.is_err());
+        // Only looked at: it comes back as something to look at, and nothing is ridden.
+        let seen = ask(Request::LookAtRoute("First-Loop".into()));
+        assert!(matches!(&seen[..], [NetEvent::Story(n, Ok(s))] if n == "First-Loop" && s.ridden.pts.len() > 20 && s.ridden.metres > 100.0), "{seen:?}");
+        assert!(matches!(&ask(Request::LookAtRoute("One".into()))[..], [NetEvent::Story(_, Err(_))]));
         let e = ask(Request::DeleteRoute("Two".into()));
         assert_eq!((said(&e).0, said(&e).1.routes.len()), (vec!["Deleted"], 2));
         assert_ne!(said(&ask(Request::DeleteRoute("Two".into()))).0, ["Deleted"]);

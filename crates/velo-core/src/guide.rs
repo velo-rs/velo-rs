@@ -364,7 +364,7 @@ impl<'a> App<'a> {
         (self.peek, self.climbing) = (None, None);
         match round {
             Some(n) => self.say(&alloc::format!("Round {n}"), now),
-            None => self.say("A loop: it ends here", now),
+            None => self.say("The loop ends here", now),
         }
     }
     /// A loop can be ridden both ways round. Whoever does so from the beginning is asked once, not sent back.
@@ -385,7 +385,7 @@ impl<'a> App<'a> {
         self.keep_drawn = true;
         let name = self.route_name.clone();
         self.request_route(&name);
-        self.say("It ends at its own start", now);
+        self.say("The route ends at its start", now);
     }
     /// The route in the other direction, from where the rider is.
     pub(crate) fn turn_route(&mut self) {
@@ -1392,7 +1392,7 @@ pub(crate) mod tests {
         // The figures of the page are about the same climb, 3 km ahead.
         let grade = a.climb_shown().unwrap().1.average();
         assert!((7.0..8.6).contains(&grade), "{grade}");
-        assert!(a.known(Figure::TopGrade).is_some() && a.known(Figure::TopDistance).unwrap().1 == "FOOT, KM");
+        assert!(a.known(Figure::TopGrade).is_some() && a.known(Figure::TopDistance).unwrap().1 == "FOOT KM");
         tap(&mut a, true, 70_000);
         tap(&mut a, true, 75_000);
         assert_eq!((shown(&a), arrows(&a)), (Some(2), (true, false)), "nothing after the last");
@@ -1438,7 +1438,7 @@ pub(crate) mod tests {
         for (i, at) in [Some(2), Some(1), Some(0), Some(0)].into_iter().enumerate() {
             tap(&mut a, false, 271_000 + i as u32 * 1000);
             assert_eq!(shown(&a), at);
-            assert!(a.known(Figure::TopDistance).unwrap().1 == "CLIMB, KM");
+            assert!(a.known(Figure::TopDistance).unwrap().1 == "CLIMB KM");
             a.draw(&mut crate::raster::Canvas::new(&mut px, 240, 320), 271_500 + i as u32 * 1000);
         }
         (0..3).for_each(|i| tap(&mut a, true, 280_000 + i * 1000));

@@ -17,6 +17,10 @@ pub(crate) enum Button {
     Farther,
     Locate,
     Restore,
+    /// Leaves a map that was opened from a page.
+    Back,
+    /// All of the way that the map is about.
+    Whole,
 }
 
 #[derive(Clone, Copy)]
@@ -28,6 +32,8 @@ pub(crate) struct Controls {
     /// A long message leaves too little of a small map for any button. They are back as soon as it goes away.
     bare: bool,
     cue: bool,
+    back: bool,
+    way: bool,
 }
 
 impl Controls {
@@ -51,11 +57,19 @@ impl Controls {
             flat: active && !bare && !Self::fits((x, y, w, h)),
             bare,
             cue: false,
+            back: false,
+            way: false,
         }
     }
 
     pub fn with_cue(mut self, cue: bool) -> Self {
         self.cue = cue;
+        self
+    }
+
+    /// On a map that was opened from a page, and whether it is about a way.
+    pub fn on_page(mut self, back: bool, way: bool) -> Self {
+        (self.back, self.way) = (back, way);
         self
     }
 
@@ -99,8 +113,10 @@ impl Controls {
             )),
             Some((Farther, (right, bottom, s, s))),
             self.locate
-                .then_some((Locate, if flat { up(1, 0) } else { up(0, 1) })),
+                .then_some((if self.way { Whole } else { Locate }, if flat { up(1, 0) } else { up(0, 1) })),
             self.expanded.then_some((Restore, up(0, 2))),
+            // Below a turn, if there is room for it: the strip at the top leads back as well.
+            (self.back && !flat && (!self.cue || h > 230)).then_some((Back, (x, if self.cue { y + 56 } else { y }, s, s))),
         ]
         .into_iter()
         .flatten()
@@ -119,7 +135,7 @@ impl Controls {
         self.targets()
             .filter(|(_, (_, t, _, h))| *t < y + top + height && *t + *h > y + top)
             .filter(|(button, _)| {
-                matches!(button, Button::Locate | Button::Layers | Button::Restore)
+                !matches!(button, Button::North | Button::Closer | Button::Farther)
             })
             .map(|(_, (l, _, w, _))| l + w - x)
             .max()
@@ -183,6 +199,8 @@ pub(crate) fn draw(
         }
         Locate => icons::draw(c, Icon::Locate, Size::Normal, cx, cy, ink),
         Restore => icons::draw(c, Icon::Shrink, Size::Normal, cx, cy, ink),
+        Whole => icons::draw(c, Icon::Expand, Size::Normal, cx, cy, ink),
+        Back => c.path([P::new(mx + 4.0, my - 8.0), P::new(mx - 4.0, my), P::new(mx + 4.0, my + 8.0)].into_iter().map(Some), 3.0, ink, 32),
     }
 }
 

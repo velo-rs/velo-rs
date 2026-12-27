@@ -4,6 +4,7 @@ use library::{desk::Desk, Library};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod reach;
 mod rides;
 
 use velo_core::ancs::News;
@@ -136,7 +137,8 @@ impl Rider {
 
     fn press(&mut self, b: Button, p: Press) {
         println!("{}  {b:?} {p:?}", self.app.where_now());
-        self.now += if p == Press::Held { 800 } else { 100 };
+        // Nobody reads a new page and presses again any sooner.
+        self.now += if p == Press::Held { 800 } else { 400 };
         self.app.on_button(b, p, self.now);
         self.app.on_button(b, Press::Released, self.now + 1);
         self.now += 1;
@@ -176,12 +178,18 @@ impl Rider {
     }
 
     fn choose(&mut self, label: &str) {
+        let p = self.look_for(label);
+        println!("choose {label}");
+        self.tap(p);
+    }
+
+    /// Where it is on the page, which a finger moves until it is in view.
+    fn look_for(&mut self, label: &str) -> (i32, i32) {
         // The list of cities opens with the current choice in the middle.
         let (from, to) = if label == "Where I am" { (90, 260) } else { (260, 90) };
         for _ in 0..=20 {
             if let Some(p) = self.app.place_of(label) {
-                println!("choose {label}");
-                return self.tap(p);
+                return p;
             }
             if self.app.scroll_limit() == 0.0 {
                 break;
@@ -293,9 +301,9 @@ impl Rider {
 #[test]
 fn save_after_fifty_metres_even_with_fewer_than_ten_fixes() {
     let mut r = Rider::new(|_| {});
-    r.buttons(&[Left, Right]);
+    r.buttons(&[Right]);
     r.ride(7, 7.0);
-    r.buttons(&[Power, Left, Left, Right]);
+    r.buttons(&[Power, Left, Right]);
     r.at("EndRide");
     assert_eq!(r.app.metres(), 49.0);
     assert!(r.app.place_of("Save ride").is_none());
@@ -303,20 +311,20 @@ fn save_after_fifty_metres_even_with_fewer_than_ten_fixes() {
     r.fix(0.0);
     r.fix(1.0);
     assert_eq!(r.app.metres(), 50.0);
-    r.buttons(&[Power, Left, Left, Right]);
+    r.buttons(&[Power, Left, Right]);
     r.choose("Save ride");
     let s = r.story();
     assert_eq!((s.ridden.metres, s.ridden.moving_ms), (50.0, 8000));
 }
 
 #[test]
-fn two_buttons_to_start_six_to_save_and_one_to_dismiss_a_message() {
+fn one_button_to_start_four_to_save_and_one_to_dismiss_a_message() {
     for interrupt in [false, true] {
         let mut r = Rider::new(|c| c.phone = Some(iphone::Pretend::known()));
-        r.buttons(&[Left, Right]);
+        r.buttons(&[Right]);
         assert_eq!(r.app.rows(&Page::Menu)[0].label, "Pause");
         r.ride(25, 8.0);
-        r.buttons(&[Power, Left, Left, Right, Left]);
+        r.buttons(&[Power, Left, Right]);
         r.at("EndRide");
         if interrupt {
             r.message();
@@ -361,7 +369,7 @@ fn first_ride_without_maps_pause_cancel_resume_and_find_it_again() {
     r.buttons(&[Left, Right]);
     r.at("RideFile");
     r.tap((120, 110));
-    r.at("RideMap");
+    r.at("WayMap");
     assert_eq!(r.story(), s);
 }
 
@@ -375,7 +383,7 @@ fn ride_off_without_starting_then_answer_the_reminder() {
         r.buttons(&[if accept { Right } else { Left }]);
         r.ride(20, 5.0);
         if accept {
-            r.buttons(&[Power, Left, Left, Right, Left, Right]);
+            r.buttons(&[Power, Left, Right, Right]);
             assert_eq!(r.story().ridden.metres, 100.0);
         } else {
             assert_eq!(r.app.rows(&Page::Menu)[0].label, "Start");
@@ -394,7 +402,7 @@ fn power_loss_before_the_clocks_go_back_keeps_the_start_and_the_ride() {
     r.restart();
     assert_eq!(r.app.metres(), 45.0);
     r.ride(11, 5.0);
-    r.buttons(&[Power, Left, Left, Right, Left, Right]);
+    r.buttons(&[Power, Left, Right, Right]);
     let s = r.story();
     assert_eq!(r.library.rides()[0].name, "2027-10-31 02.59");
     assert_eq!((s.ridden.start, s.ridden.metres, s.ridden.moving_ms), (autumn - 13, 100.0, 20_000));
@@ -404,21 +412,21 @@ fn power_loss_before_the_clocks_go_back_keeps_the_start_and_the_ride() {
 #[test]
 fn locked_in_the_rain_mark_a_lap_and_finish_with_gloves() {
     let mut r = Rider::new(|_| {});
-    r.buttons(&[Left, Right]);
+    r.buttons(&[Right]);
     r.ride(20, 5.0);
     r.fix(0.0); // The rider stops to mark the lap.
     r.press(Right, Press::Held);
     r.tap((120, 12));
     r.at("Map page");
-    r.buttons(&[Power, Left, Left, Left, Right, Left, Right]);
+    r.buttons(&[Power, Left, Left, Right, Right]);
     r.buttons(&[Right]);
     assert_ne!(r.app.where_now(), "Map page");
     r.ride(20, 5.0);
-    r.buttons(&[Power, Left, Left, Right]);
+    r.buttons(&[Power, Left, Right]);
     r.at("EndRide");
     r.choose("Discard ride"); // Rain on the locked screen.
     r.at("EndRide");
-    r.buttons(&[Left, Right]);
+    r.buttons(&[Right]);
     let s = r.story();
     assert_eq!((s.ridden.metres, s.ridden.laps), (200.0, 2));
     assert_eq!(s.laps[0].metres, 100.0);
@@ -427,7 +435,7 @@ fn locked_in_the_rain_mark_a_lap_and_finish_with_gloves() {
 #[test]
 fn two_thumbs_instead_of_the_power_button() {
     let mut r = Rider::new(|_| {});
-    r.buttons(&[Left, Right]);
+    r.buttons(&[Right]);
     r.ride(20, 5.0);
     r.fix(0.0);
     r.thumbs(60);
@@ -448,9 +456,9 @@ fn two_thumbs_instead_of_the_power_button() {
     r.press(Right, Press::Held);
     r.thumbs(90);
     r.at("control centre");
-    r.buttons(&[Left, Left, Right]);
-    r.at("EndRide");
     r.buttons(&[Left, Right]);
+    r.at("EndRide");
+    r.buttons(&[Right]);
     assert_eq!(r.story().ridden.metres, 100.0);
 }
 
@@ -481,19 +489,19 @@ fn read_a_message_retry_missing_letters_then_forget_the_phone() {
     let mut s = r.library.storage();
     s.letters = [true, true];
     r.reply(NetEvent::Storage(Some(s)));
-    assert!(r.app.rows(&Page::Letters).iter().any(|row| row.label == "Delete"));
+    assert!(r.app.rows(&Page::Letters).iter().any(|row| row.label == "Delete letters"));
     r.buttons(&[Power]);
     r.choose("Forget iPhone");
     r.at("ForgetPhone");
     r.choose("Cancel");
     assert_eq!(r.app.config().phone, paired);
-    r.path(&["Forget iPhone", "Forget"]);
+    r.path(&["Forget iPhone", "Forget iPhone"]);
     assert!(r.app.config().phone.is_none());
     r.boot();
     assert!(r.app.config().phone.is_none());
     assert_eq!(r.app.wanted_phone(), Want::Nothing);
     r.message(); // A late message from the old phone must not intercept Start.
-    r.buttons(&[Left, Right]);
+    r.buttons(&[Right]);
     assert_eq!(r.app.rows(&Page::Menu)[0].label, "Pause");
 }
 
@@ -520,7 +528,7 @@ fn ride_through_midnight_then_switch_back_to_gps_for_summer_time() {
         r.choose("Start");
         let start = r.utc + 2;
         r.ride(20, 5.0);
-        r.buttons(&[Power, Left, Left, Right, Left, Right]);
+        r.buttons(&[Power, Left, Right, Right]);
         let name = &r.library.rides()[0].name;
         let s = r.library.story(name, 100).unwrap();
         assert_eq!((s.ridden.start, s.ridden.moving_ms, s.elapsed_ms), (start, 20_000, 20_000));
@@ -545,7 +553,7 @@ fn start_over_preserves_files_and_the_saved_setup_can_be_restored() {
     setup.keys = setup::key_set(1);
     r.choose("Start");
     r.ride(20, 5.0);
-    r.buttons(&[Power, Left, Left, Right, Left, Right]);
+    r.buttons(&[Power, Left, Right, Right]);
     let s = r.story();
     let route = r.library.ride_as_route(&r.library.rides()[0].name).unwrap();
     let (map, _) = save_piece(&r.library, &Plan::square((264, 181)), usize::MAX);
@@ -617,7 +625,7 @@ fn get_a_map_lose_wifi_stop_then_resume_a_square() {
     r.at("Region");
     r.tap((220, 250));
     r.at("RegionMore");
-    r.choose("Resume download");
+    r.choose("Download region");
     r.at("Whole");
     assert_eq!(r.pending.pop(), Some(Request::WholeSize(o.id.clone())));
     r.reply(NetEvent::WholeSize(o.id.clone(), Ok(20_000_000)));

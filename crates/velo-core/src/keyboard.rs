@@ -186,7 +186,7 @@ impl Keyboard {
     pub fn draw(&self, c: &mut Canvas, f: &Fonts, th: &Theme) {
         let what = if self.naming { self.what.into() } else { alloc::format!("Password for {}", self.network) };
         f.small.draw(c, 12, 48, &f.small.fit(&what, 216), th.panel_dim);
-        let field = mix(th.panel, th.panel_text, 4);
+        let field = th.tile();
         c.rect(8, 66, 224, 32, field);
         let shown: String = if self.visible {
             self.text.clone()
@@ -215,7 +215,7 @@ impl Keyboard {
             let focused = self.focus.is_some_and(|(r, key)| key.map_or(y == TOP + r * ROW, |v| v == k));
             let pressed = self.under == Some(k) || focused;
             let strong = k == Key::Join && self.ready();
-            let bg = if focused { th.panel_text } else if pressed || strong { th.accent } else { mix(th.panel, th.panel_text, if matches!(k, Key::Char(_)) { 5 } else { 3 }) };
+            let bg = if focused { th.panel_text } else if pressed || strong { th.accent } else { if matches!(k, Key::Char(_)) { mix(th.panel, th.panel_text, 5) } else { th.tile() } };
             let ink = if pressed || strong { th.panel } else { th.panel_text };
             c.rect(x + 1, y + 2, w - 2, ROW - 4, bg);
             let (cx, ty) = (x + w / 2, y + (ROW - f.text.height) / 2);

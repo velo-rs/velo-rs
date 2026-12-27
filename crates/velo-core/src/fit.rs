@@ -360,6 +360,18 @@ pub struct Story {
     pub ahead: Option<i32>,
 }
 
+impl Story {
+    /// What there is to see of a route that has not been ridden, with at most so many points.
+    pub fn of(r: crate::route::Route, most: usize) -> Self {
+        let (metres, climbed) = (r.length(), if r.has_heights() { r.climbing() } else { 0.0 });
+        let crate::route::Route { mut pts, mut ele, .. } = r;
+        while pts.len() > most.max(2) {
+            crate::gpx::thin(&mut pts, &mut ele);
+        }
+        Story { ridden: Ridden { metres, climbed, pts, ele, ..Ridden::default() }, ..Story::default() }
+    }
+}
+
 struct Def {
     kind: u16,
     big: bool,

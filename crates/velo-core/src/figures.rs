@@ -27,18 +27,18 @@ macro_rules! figures {
 figures! {
     Speed Speed "Speed";
     Distance Speed "Distance";
-    ToGo Route "Distance to go";
+    ToGo Route "Distance left";
     Grade Height "Gradient";
     Climbed Height "Climbed";
     Time Time "Riding time";
     Arrival Route "Arrival";
     Altitude Height "Altitude";
-    ClimbLeft Route "Climbing to go";
+    ClimbLeft Route "Climbing left";
     Average Speed "Average speed";
     Clock Time "Time of day";
-    ToTurn Route "To the next turn";
-    Fastest Speed "Top speed";
-    Elapsed Time "Time with stops";
+    ToTurn Route "Next turn";
+    Fastest Speed "Max speed";
+    Elapsed Time "Elapsed time";
     LapTime Laps "Lap: time";
     LapDistance Laps "Lap: distance";
     LapSpeed Laps "Lap: average speed";
@@ -47,17 +47,17 @@ figures! {
     Vam Height "Climbing speed";
     Heading Route "Direction";
     TimeToGo Route "Time left";
-    TopDistance Climb "Distance to the top";
-    TopHeight Climb "Climbing to the top";
+    TopDistance Climb "Distance to top";
+    TopHeight Climb "Climbing to top";
     Temperature Unit "Temperature";
     Sunset Time "Sunset";
     Daylight Time "Daylight left";
     Battery Unit "Battery";
     SpeedGraph Graphs "Graph: speed";
-    HeightGraph Graphs "Graph: height";
+    HeightGraph Graphs "Graph: altitude";
     RouteGraph Graphs "Graph: route ahead";
     Street Route "Next street";
-    TopGrade Climb "Gradient to the top";
+    TopGrade Climb "Gradient to top";
     Map Views "Map";
     ClimbView Views "Climb";
     RouteView Views "Route profile";
@@ -92,16 +92,16 @@ impl Group {
     pub const ALL: [Group; 10] = [Group::Views, Group::Speed, Group::Time, Group::Height, Group::Climb, Group::Route, Group::Laps, Group::Body, Group::Graphs, Group::Unit];
     pub fn name(self) -> &'static str {
         match self {
-            Group::Views => "Map, climb, music",
+            Group::Views => "Map and views",
             Group::Speed => "Speed and distance",
             Group::Time => "Time",
-            Group::Height => "Height",
-            Group::Climb => "The climb",
+            Group::Height => "Altitude",
+            Group::Climb => "Climb",
             Group::Route => "Route and turns",
             Group::Laps => "Laps",
             Group::Body => "Heart and power",
             Group::Graphs => "Graphs",
-            Group::Unit => "Device",
+            Group::Unit => "Other",
         }
     }
 }
@@ -115,7 +115,7 @@ impl Figure {
     pub fn from(b: u8) -> Option<Figure> {
         Self::ALL.get(b as usize).copied()
     }
-    /// What takes its place while it has no value: Garmin calls these alternates.
+    /// What takes its place while it has no value.
     fn stand_in(self) -> Option<Figure> {
         use Figure::*;
         Some(match self {
@@ -285,10 +285,10 @@ impl<'a> App<'a> {
             Figure::Arrival => match self.arrival() {
                 Some(t) => (plain(t), "ARRIVAL"),
                 // Without the time of day at least how long it takes.
-                None => (hours(self.seconds_to_go()? as u32), "TIME TO GO"),
+                None => (hours(self.seconds_to_go()? as u32), "TIME LEFT"),
             },
             Figure::Altitude => (up(r.height?), pick("ALT. M", "ALT. FT", u.miles)),
-            Figure::ClimbLeft => (up(self.climb_left()?), pick("CLIMB, M", "CLIMB, FT", u.miles)),
+            Figure::ClimbLeft => (up(self.climb_left()?), "TO CLIMB"),
             Figure::Average => (speed((r.moving_ms > 5000).then(|| r.average())?), pick("AVG KM/H", "AVG MPH", u.miles)),
             Figure::Clock => (plain(u.clock(self.local_time()?)), "CLOCK"),
             Figure::ToTurn => {
@@ -301,7 +301,7 @@ impl<'a> App<'a> {
                 }
             }
             Figure::Fastest => (speed(r.fastest), pick("MAX KM/H", "MAX MPH", u.miles)),
-            Figure::Elapsed => (took(r.elapsed_ms), "ALL TIME"),
+            Figure::Elapsed => (took(r.elapsed_ms), "ELAPSED"),
             Figure::LapTime => (took(lap.moving_ms), "LAP TIME"),
             Figure::LapDistance => (far(lap.metres), pick("LAP KM", "LAP MILES", u.miles)),
             Figure::LapSpeed => (speed((lap.moving_ms > 3000).then(|| lap.average())?), pick("LAP KM/H", "LAP MPH", u.miles)),
@@ -312,12 +312,12 @@ impl<'a> App<'a> {
                 let c = self.course?;
                 (whole(libm::roundf(c) % 360.0), WINDS[((c + 22.5) / 45.0) as usize % 8])
             }
-            Figure::TimeToGo => (hours(self.seconds_to_go()? as u32), "TIME TO GO"),
+            Figure::TimeToGo => (hours(self.seconds_to_go()? as u32), "TIME LEFT"),
             Figure::TopDistance => match self.climb_shown()? {
                 (_, c, true, at) => (far((c.to - at).max(0.0)), pick("KM TO TOP", "MI TO TOP", u.miles)),
-                (_, c, false, at) if at <= c.from => (far(c.from - at), pick("FOOT, KM", "FOOT, MI", u.miles)),
+                (_, c, false, at) if at <= c.from => (far(c.from - at), pick("FOOT KM", "FOOT MI", u.miles)),
                 // Behind the rider, who only looks back at it.
-                (_, c, false, _) => (far(c.length()), pick("CLIMB, KM", "CLIMB, MI", u.miles)),
+                (_, c, false, _) => (far(c.length()), pick("CLIMB KM", "CLIMB MI", u.miles)),
             },
             Figure::TopHeight => {
                 let (_, c, on, at) = self.climb_shown()?;
@@ -339,7 +339,7 @@ impl<'a> App<'a> {
             Figure::BatteryLeft => (hours(self.battery_left()? * 60), "BATT LEFT"),
             Figure::Gear => (plain(self.gear?.words()), "GEAR"),
             Figure::SpeedGraph => (speed(self.fix.speed_mps), "SPEED, 20 MIN"),
-            Figure::HeightGraph => (r.height.map_or_else(nothing, up), "HEIGHT, 20 MIN"),
+            Figure::HeightGraph => (r.height.map_or_else(nothing, up), "ALTITUDE, 20 MIN"),
             Figure::RouteGraph => {
                 self.followed()?.profile.as_ref()?;
                 (tenths(self.grade().unwrap_or(0.0)), "AHEAD")
@@ -391,7 +391,7 @@ impl<'a> App<'a> {
         let u = self.units();
         match f {
             Figure::Speed => if u.miles { "MPH" } else { "KM/H" },
-            Figure::ToGo => "TO GO",
+            Figure::ToGo => if u.miles { "MI LEFT" } else { "KM LEFT" },
             Figure::Grade => "GRADE %",
             Figure::Arrival => "ARRIVAL",
             Figure::Altitude => "ALTITUDE",
@@ -399,7 +399,7 @@ impl<'a> App<'a> {
             Figure::Average => if u.miles { "AVG MPH" } else { "AVG KM/H" },
             Figure::Clock => "CLOCK",
             Figure::ToTurn => "TO TURN",
-            Figure::TimeToGo => "TIME TO GO",
+            Figure::TimeToGo => "TIME LEFT",
             Figure::LapSpeed => if u.miles { "LAP MPH" } else { "LAP KM/H" },
             Figure::Heading => "DIRECTION",
             Figure::Vam => "CLIMBING",
@@ -420,7 +420,9 @@ impl<'a> App<'a> {
     }
     /// For the lists: the figure as it reads now.
     pub(crate) fn now_reads(&self, f: Figure) -> String {
-        self.known(f).map_or("--".into(), |(v, _)| if v.1.is_empty() { v.0 } else { format!("{}{}{}", v.0, if v.0.contains(':') { ':' } else { '.' }, v.1) })
+        // The map and the graphs show no single value.
+        let none = if f.is_view() || f.group() == Group::Graphs { "" } else { "--" };
+        self.known(f).map_or(none.into(), |(v, _)| if v.1.is_empty() { v.0 } else { format!("{}{}{}", v.0, if v.0.contains(':') { ':' } else { '.' }, v.1) })
     }
 }
 
@@ -495,12 +497,12 @@ pub(crate) mod tests {
             (Climbed, "432", "CLIMBED M", "1418", "CLIMBED FT"),
             (Time, "1:02:03", "RIDING", "1:02:03", "RIDING"),
             (Altitude, "1234", "ALT. M", "4050", "ALT. FT"),
-            (ClimbLeft, "140", "CLIMB, M", "459", "CLIMB, FT"),
+            (ClimbLeft, "140", "TO CLIMB", "459", "TO CLIMB"),
             (Average, "11.9", "AVG KM/H", "7.4", "AVG MPH"),
             (Clock, "14:00", "CLOCK", "2:00", "CLOCK"),
             (ToTurn, "300", "TURN M", "0.2", "TURN MI"),
             (Fastest, "54.0", "MAX KM/H", "33.6", "MAX MPH"),
-            (Elapsed, "1:15:00", "ALL TIME", "1:15:00", "ALL TIME"),
+            (Elapsed, "1:15:00", "ELAPSED", "1:15:00", "ELAPSED"),
             (LapTime, "47:03", "LAP TIME", "47:03", "LAP TIME"),
             (LapDistance, "7.3", "LAP KM", "4.6", "LAP MILES"),
             (LapSpeed, "9.4", "LAP KM/H", "5.8", "LAP MPH"),
@@ -512,7 +514,7 @@ pub(crate) mod tests {
             (Battery, "73", "BATTERY %", "73", "BATTERY %"),
             (BatteryLeft, "7:18", "BATT LEFT", "7:18", "BATT LEFT"),
             (SpeedGraph, "27.0", "SPEED, 20 MIN", "16.8", "SPEED, 20 MIN"),
-            (HeightGraph, "1234", "HEIGHT, 20 MIN", "4050", "HEIGHT, 20 MIN"),
+            (HeightGraph, "1234", "ALTITUDE, 20 MIN", "4050", "ALTITUDE, 20 MIN"),
             (RouteGraph, "0.0", "AHEAD", "0.0", "AHEAD"),
             (Street, "Rue Haute", "STREET", "Rue Haute", "STREET"),
             (Heart, "142", "HEART", "142", "HEART"),
@@ -549,10 +551,10 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
         // The heights of a route are smoothed, which moves the foot and the top of a climb a little.
         for (i, f, value, near, label, its, unit) in [
-            (0, TopDistance, 0.7, 0.13, "FOOT, KM", "FOOT, MI", 1.609),
+            (0, TopDistance, 0.7, 0.13, "FOOT KM", "FOOT MI", 1.609),
             (0, TopHeight, 140.0, 5.0, "M TO TOP", "FT TO TOP", 0.3048),
             (0, TopGrade, 7.0, 0.6, "CLIMB %", "CLIMB %", 1.0),
-            (2, ClimbLeft, 105.0, 5.0, "CLIMB, M", "CLIMB, FT", 0.3048),
+            (2, ClimbLeft, 105.0, 5.0, "TO CLIMB", "TO CLIMB", 0.3048),
             (2, TopDistance, 1.5, 0.13, "KM TO TOP", "MI TO TOP", 1.609),
             (2, TopHeight, 105.0, 5.0, "M TO TOP", "FT TO TOP", 0.3048),
             (2, TopGrade, 7.0, 0.6, "% TO TOP", "% TO TOP", 1.0),
@@ -576,7 +578,7 @@ pub(crate) mod tests {
         for a in &metric {
             let minutes = |f| minutes(a, f);
             assert!((10..60).contains(&minutes(TimeToGo)) && minutes(Arrival) == minutes(Clock) + minutes(TimeToGo));
-            assert_eq!((reads(a, Arrival).1, reads(a, TimeToGo).1), ("ARRIVAL", "TIME TO GO"));
+            assert_eq!((reads(a, Arrival).1, reads(a, TimeToGo).1), ("ARRIVAL", "TIME LEFT"));
         }
         // Nothing was left out, and the others are no figures.
         let seen = all.iter().map(|x| x.0).chain([Arrival, TimeToGo, TopDistance, TopHeight, TopGrade, Sunset, Daylight]);

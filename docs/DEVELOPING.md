@@ -35,6 +35,7 @@ Run all commands in the top folder of the project.
 | `crates/mapc` | Makes maps and routes from OpenStreetMap extracts and GPX files. Also draws the letters and icons for the unit. |
 | `crates/maps` | Makes the maps of whole countries and brings them to the unit. `tools/maps.sh` starts it. |
 | `crates/ota` | Makes the keys, signs the firmware and the web page, and sends them to the unit |
+| `crates/visit` | The encrypted connection from these two to the unit |
 | `firmware` | The program for the ESP32-S3: display, touch, serial lines, radios, storage and USB. It is a workspace of its own, because it needs Espressif's toolchain. |
 | `docker` | The image that the firmware is built in |
 | `tools` | Tests, checks, pictures, and `maps.sh` |
@@ -235,7 +236,7 @@ docker run --rm -v "$PWD/out":/o:ro velo-rs-build:idf5.5.6 sh -c \
 ### Finding what takes time
 
 ```sh
-tools/profile.py http://192.168.1.50/123456 20 out/developer/velo-fw-VERSION.elf      # 20 seconds on the unit
+tools/profile.py https://192.168.1.50/123456 20 out/developer/velo-fw-VERSION.elf     # 20 seconds on the unit
 target/release/sim bench MAP.vpak                                                     # one frame, on the computer
 ```
 
@@ -291,8 +292,8 @@ Commit `release-ota.pub`. Keep a copy of `release-ota.key`: GitHub does not show
 ## Updates over Wi-Fi
 
 ```sh
-target/release/ota push http://192.168.1.50/123456      # the firmware in out/, and then the web page
-target/release/ota page http://192.168.1.50/123456      # only the web page
+target/release/ota push https://192.168.1.50/123456     # the firmware in out/, and then the web page
+target/release/ota page https://192.168.1.50/123456     # only the web page
 ```
 
 The address is under **Settings > Web page** on the unit.
@@ -312,6 +313,14 @@ The address is under **Settings > Web page** on the unit.
 ### The web page
 
 The web page is not part of the firmware, because the firmware runs from the memory that it shares with the maps. It is a signed file on the storage chip, `VELO/PROGRAM/page.vprt`, and is in memory only while somebody uses it. If it is missing, the address shows how to send it.
+
+The connection is encrypted with TLS 1.2 from Mbed TLS, in `firmware/src/tls.rs`. The simulator serves the page without encryption, and only to the computer it runs on.
+
+- No authority signs certificates for addresses in a home network, so the unit signs its own. The key is derived from `wifi.key`, and the certificate from the key and the address. So nothing new is stored, and the certificate stays the same after a restart: the browser asks only once for each address.
+- A browser keeps its connection. Otherwise it would calculate new keys for each picture of the live screen. Up to three stay connected, and one is let go after 20 seconds without a question.
+- Port 80 only leads to the encrypted page. It shows nothing, and does not look at the code.
+- `ota`, `maps` and `profile.py` accept the certificate of any unit. Without `https://` before the address, the first two also find a unit whose page is not encrypted yet.
+- The encryption keeps out those who listen. Somebody who can answer in place of the unit could still pretend to be it. Updates are safe from both, because the unit checks their signatures.
 
 ### The Wi-Fi password
 

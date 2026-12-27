@@ -123,7 +123,7 @@ impl Drop for Unit {
 /// The commands that the manual gives for a release, for another address.
 fn manual(address: &str) -> Vec<String> {
     let t = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/MANUAL.md")).unwrap();
-    let all: Vec<_> = t.lines().map(str::trim).filter(|l| l.starts_with("curl ")).map(|l| l.replace("http://192.168.1.50/123456", address)).collect();
+    let all: Vec<_> = t.lines().map(str::trim).filter(|l| l.starts_with("curl ")).map(|l| l.replace("https://192.168.1.50/123456", address)).collect();
     assert!(all.len() == 2 && all.iter().all(|l| l.contains(address)), "{all:?}");
     all
 }

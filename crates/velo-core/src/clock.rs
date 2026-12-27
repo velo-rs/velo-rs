@@ -109,7 +109,7 @@ mod tests {
         let mut a = App::new(vec![], Some(Route::new("Hill".into(), points, vec![], vec![])));
         let left = a.seconds_to_go().unwrap() as u32;
         assert!((60..3600).contains(&left));
-        assert_eq!(a.known(Figure::Arrival).unwrap().1, "TIME TO GO");
+        assert_eq!(a.known(Figure::Arrival).unwrap().1, "TIME LEFT");
         for (city, day, utc, before, after) in [
             ("Paris", days(2027, 3, 28), 3600, "1:59", "3:00"),
             ("Paris", days(2027, 10, 31), 3600, "2:59", "2:00"),

@@ -87,7 +87,7 @@ options! {
     Record unit 0 "Ride start" ["Manual", "Automatic"] "Manual waits for Start. Automatic records when you move.";
     AutoLap profile 0 "Auto lap" ["Off", "Every km", "Every 5 km", "Every 10 km", "At each climb"] "You can also press New lap in Ride tools.";
     Remind profile 0 "Fuel reminder" ["Off", "Every 15 min", "Every 20 min", "Every 30 min"] "Eat and drink reminders use moving time.";
-    AutoPause profile 2 "Auto-pause" ["Off", "Below 2 km/h", "Below 3 km/h"] "Pauses time and distance below this speed. Use the lower setting for steep climbs.";
+    AutoPause profile 2 "Auto-pause" ["Off", "Below 2 km/h", "Below 3 km/h", "Below 4 km/h", "Below 5 km/h"] "Pauses time and distance below this speed. Use a lower speed for steep climbs.";
     Reroute profile 0 "Off course" ["Automatic", "Alert only"] "Alert only keeps the planned route. To change it, open Navigation.";
 }
 impl Opt {
@@ -193,39 +193,12 @@ impl Action {
             Action::MapPage => "Toggle map",
             Action::WholeRoute => "Whole route",
             Action::Mark => "Mark location",
-            Action::Home => "Route to start",
+            Action::Home => "Back to start",
             Action::Wifi => "Toggle Wi-Fi",
             Action::Finish => "Finish and save",
             Action::Quiet => "Do not disturb",
             Action::Music => "Music",
             Action::PlayMusic => "Play / pause music",
-            Action::NextTrack => "Next track",
-        }
-    }
-    /// For a tile, where there is little room.
-    pub fn short(self) -> &'static str {
-        match self {
-            Action::Nothing => "",
-            Action::NextPage => "Next page",
-            Action::LastPage => "Page back",
-            Action::Closer => "Zoom in",
-            Action::Farther => "Zoom out",
-            Action::Menu => "Menu",
-            Action::Control => "Controls",
-            Action::Lap => "New lap",
-            Action::Pause => "Start",
-            Action::Lock => "Lock touch",
-            Action::Night => "Dark",
-            Action::NorthUp => "North up",
-            Action::MapPage => "Map",
-            Action::WholeRoute => "Full route",
-            Action::Mark => "Mark here",
-            Action::Home => "To the start",
-            Action::Wifi => "Wi-Fi",
-            Action::Finish => "Finish",
-            Action::Quiet => "DND",
-            Action::Music => "Music",
-            Action::PlayMusic => "Play music",
             Action::NextTrack => "Next track",
         }
     }

@@ -1,6 +1,6 @@
 [package]
 name = "velo-fw"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 license = "CC0-1.0"
 description = "Map and navigation firmware for the unit"

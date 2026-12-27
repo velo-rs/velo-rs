@@ -46,6 +46,11 @@ impl Credentials {
         Some(Self { key: key?, nonce })
     }
 
+    /// For the key of the web page: see tls.rs.
+    pub fn secret(&self) -> [u8; 32] {
+        self.key
+    }
+
     fn with_key(&self, run: impl FnOnce(*mut mbedtls_chachapoly_context) -> i32) -> bool {
         let mut ctx = mbedtls_chachapoly_context::default();
         // SAFETY: a live context, initialized and cleared here, and a 32-byte key.

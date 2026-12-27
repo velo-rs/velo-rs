@@ -12,11 +12,11 @@ use library::desk::Desk;
 use library::letters::Arriving;
 use library::Library;
 use std::collections::VecDeque;
-use std::net::TcpListener;
+use std::net::{Ipv4Addr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use library::post::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use velo_core::letters::FACES;
 use velo_core::memory::{self, User};
 use velo_core::net::{NetEvent, Request, Secret};
@@ -69,7 +69,7 @@ pub struct Net {
 }
 
 impl Net {
-    pub fn start(events: Sender<Event>, sysloop: EspSystemEventLoop, library: Option<Arc<Library>>) -> Self {
+    pub fn start(events: Sender<Event>, sysloop: EspSystemEventLoop, library: Option<Arc<Library>>, secret: Option<[u8; 32]>) -> Self {
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
@@ -78,7 +78,7 @@ impl Net {
             (desk.room, desk.small) = (crate::chip::room, crate::chip::small_room);
             desk.clock = Some(|| clock() as u32);
             let bluetooth = Bluetooth::new(events.clone());
-            let mut w = Worker { events, bluetooth, wanted: Task::default(), rx, later: VecDeque::new(), radio: Radio::new(sysloop), online: None, debug: None, page: None, library, desk, lines: vec![], no_tops: false, used: 0, source: None };
+            let mut w = Worker { events, bluetooth, wanted: Task::default(), rx, later: VecDeque::new(), radio: Radio::new(sysloop), online: None, debug: None, page: None, secret, library, desk, lines: vec![], no_tops: false, used: 0, source: None };
             #[cfg(feature = "bluetooth")]
             w.rehearse();
             loop {
@@ -128,6 +128,8 @@ pub struct Worker {
     pub wanted: Task,
     /// Name of the network and our address on it.
     online: Option<(String, String)>,
+    /// What the web page's key is made from. It comes from the storage chip.
+    secret: Option<[u8; 32]>,
     debug: Option<u32>,
     /// Tells the running web page to stop.
     page: Option<Arc<AtomicBool>>,
@@ -245,14 +247,14 @@ impl Worker {
                 let v = self.library.as_ref().map_or(vec![], |l| l.without_heights());
                 let events = self.events.clone();
                 let r = self.ground(&v, stop, &mut |done| drop(events.send(Event::Net(NetEvent::Progress { done, total: v.len(), bytes: done * 560_000 }))));
-                self.tell(NetEvent::Finished(r.map(|n| format!("{n} squares have heights now"))));
+                self.tell(NetEvent::Finished(r.map(|n| format!("Elevation added: {n} squares"))));
             }
             Cmd::Letters => {
                 let r = self.letters(stop);
                 log!("letters: {}", r.as_ref().map_or_else(|e| e.as_str(), |_| "here"));
                 // What the server said is no use to the rider; what is wrong with the file or the chip is.
                 let own = |e: &str| e == library::letters::STOPPED || e.starts_with("The ") || e.contains("storage");
-                self.tell(NetEvent::Finished(r.map(|_| "Letters and emoji are here".into()).map_err(|e| if own(&e) { e } else { "The server for the letters does not answer".into() })));
+                self.tell(NetEvent::Finished(r.map(|_| "Letters and emoji downloaded".into()).map_err(|e| if own(&e) { e } else { "The letter server does not answer".into() })));
             }
             Cmd::Whole(id, update) => {
                 // Should it break off, by a restart for instance, it goes on later by itself; but not for ever.
@@ -290,7 +292,7 @@ impl Worker {
         let clock = || clock() / 1000;
         let t = clock();
         let what = match r {
-            Request::OpenRoute(_) | Request::Demo => "reading a route",
+            Request::OpenRoute(_) | Request::LookAtRoute(_) | Request::Demo => "reading a route",
             Request::Regions => "the list of regions",
             Request::Outline(_) => "an outline",
             Request::Search(..) => "looking for a place",
@@ -422,7 +424,7 @@ impl Worker {
                 line = None;
             }
             log!("heights: {last}");
-            Err("The server for the heights does not answer".into())
+            Err("The elevation server does not answer".into())
         };
         let r = library::ground::add(&library, squares, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32), &mut get, &mut |n| {
             tell(n);
@@ -508,21 +510,31 @@ impl Worker {
             let _ = self.events.send(Event::Code(code));
         }
         let code = code.to_string();
-        let listener = match TcpListener::bind("0.0.0.0:80") {
-            Ok(l) => l,
-            Err(e) => return log!("debug page: {e}"),
-        };
+        // Without the storage chip, a browser warns again after every start.
+        let secret = self.secret.unwrap_or_else(|| {
+            let mut s = [0; 32];
+            // SAFETY: 32 bytes, from the hardware random number generator with the radio on.
+            unsafe { esp_fill_random(s.as_mut_ptr().cast(), s.len()) };
+            s
+        });
         let stop = Arc::new(AtomicBool::new(false));
         self.page = Some(stop.clone());
-        self.tell(NetEvent::DebugPage(Some(format!("http://{ip}/{code}"))));
-        // The code goes on the screen only; the emulator has no screen to read.
-        if cfg!(feature = "emulator") {
-            println!("debug page code {code}");
-        }
-        log!("debug page: open");
         let events = self.events.clone();
         let run = move || {
-            let _ = debug_page::serve(listener, &code, HUB.clone(), stop.clone(), || crate::tell_stack("page"));
+            let door = match door(&secret, &ip, &stop) {
+                Ok(d) => d,
+                Err(e) => return log!("debug page: {e}"),
+            };
+            if stop.load(Relaxed) {
+                return;
+            }
+            let _ = events.send(Event::Net(NetEvent::DebugPage(Some(format!("https://{ip}/{code}")))));
+            // The code goes on the screen only; the emulator has no screen to read.
+            if cfg!(feature = "emulator") {
+                println!("debug page code {code}");
+            }
+            log!("debug page: open");
+            let _ = debug_page::serve(door, &code, HUB.clone(), stop.clone(), || crate::tell_stack("page"));
             if !stop.load(Relaxed) {
                 log!("debug page: closed after too many wrong codes");
                 let _ = events.send(Event::Guessing);
@@ -537,8 +549,21 @@ impl Worker {
     fn close_page(&mut self) {
         if let Some(s) = self.page.take() {
             s.store(true, Relaxed);
-            // Long enough for it to let go of its port.
+            // Mostly long enough for it to let go of its ports.
             std::thread::sleep(Duration::from_millis(400));
         }
     }
+}
+
+/// The ports of the web page and its encryption. The page before may still have to finish an answer.
+fn door(secret: &[u8; 32], ip: &str, stop: &Arc<AtomicBool>) -> std::io::Result<debug_page::Door> {
+    let ip: Ipv4Addr = ip.parse().map_err(std::io::Error::other)?;
+    let began = Instant::now();
+    let listener = loop {
+        match TcpListener::bind("0.0.0.0:443") {
+            Err(_) if began.elapsed() < Duration::from_secs(10) && !stop.load(Relaxed) => std::thread::sleep(Duration::from_millis(200)),
+            r => break r?,
+        }
+    };
+    Ok(debug_page::Door { listener, lock: Some(crate::tls::lock(secret, ip, stop.clone())?), old: TcpListener::bind("0.0.0.0:80").ok() })
 }

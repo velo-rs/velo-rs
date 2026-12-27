@@ -83,11 +83,11 @@ Then send the web page once. On the unit, turn on **Settings > Web page**. On th
 
 ```sh
 cd out                           # with a release; on Windows, write curl.exe instead of curl
-curl -H "@velo-page.sig" --expect100-timeout 120 --data-binary "@velo-page.bin" http://192.168.1.50/123456/part
+curl -k -H "@velo-page.sig" --expect100-timeout 120 --data-binary "@velo-page.bin" https://192.168.1.50/123456/part
 ```
 
 ```sh
-target/release/ota page http://192.168.1.50/123456        # with your own build
+target/release/ota page https://192.168.1.50/123456       # with your own build
 ```
 
 Later versions come over Wi-Fi: [Updating vélo-rs](docs/MANUAL.md#updating-vélo-rs).
@@ -126,6 +126,7 @@ The code of this project is dedicated to the public domain under [CC0 1.0 Univer
 | Text and figures | Inter and Barlow Condensed, in `crates/velo-core/fonts/` | SIL Open Font Licence |
 | Most icons | Google's [Material Symbols](https://fonts.google.com/icons), in [crates/velo-core/icons/](crates/velo-core/icons/README.md) | Apache License 2.0 |
 | Signs of apps in messages | [Simple Icons](https://simpleicons.org) 16.41.0 | CC0 1.0. App names and logos are trademarks of their owners. |
+| QR code of the web page's address | [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library), © Project Nayuki | MIT Licence |
 | Ferris the crab | Drawn by Karen Rustad Tölva. The one on the start screen is drawn anew from the unit's own shapes. | CC0 |
 | Chinese, Japanese and Korean letters | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) 2.004. Not included: the unit downloads them if you want them. | SIL Open Font Licence |
 | Emoji | [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) 2.047. Not included either. | SIL Open Font Licence |

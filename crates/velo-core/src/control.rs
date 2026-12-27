@@ -1,13 +1,13 @@
-//! The control centre: pulled down from the top of the screen, over whatever is there. The ride first, with its time
-//! and what can be done with it: start, go on, finish and save. It is paused as long as this is open. Then Wi-Fi and the
-//! sensors with how they are, four switches and the brightness. All of it works by touch and by the buttons, and it goes
-//! away by itself once one rides.
+//! The control centre: pulled down from the top of the screen, over whatever is there. Each row is of one kind, in the order
+//! in which the buttons go through them: the figures of the ride, what can be done with it, two pages, what is connected,
+//! three switches, and the brightness. A filled tile is on, and only the main button is red. The ride is paused as long as this
+//! is open. All of it works by touch and by the buttons, and it goes away by itself once one rides.
 use crate::dev::Setting;
 use crate::faces::Box4;
 use crate::icons::{self, Icon, Size};
 use crate::net::Wifi;
 use crate::pages::Page;
-use crate::raster::{mix, Canvas, P};
+use crate::raster::{Canvas, P};
 use crate::ride::{Stage, RIDING_MPS};
 use crate::setup::Action;
 use crate::theme::Theme;
@@ -15,11 +15,14 @@ use crate::ui::App;
 use crate::units::{passed, span};
 use alloc::{format, string::String, vec::Vec};
 
-pub const HEIGHT: i32 = 308;
-const RIDE: Box4 = (8, 32, 224, 66);
-/// One of the two buttons in the card of the ride: all of its height, and as wide as a thumb.
-const ACTION_W: i32 = 65;
-const SLIDER: Box4 = (8, 216, 174, 36);
+pub const HEIGHT: i32 = 310;
+/// The rule below the clock, as on every page, and the line with the ride.
+const RULE_Y: i32 = 34;
+const RIDE: Box4 = (8, 38, 224, 26);
+/// Two columns for what is pressed, three for light and sound.
+const HALF: i32 = 109;
+const THIRD: i32 = 70;
+const SLIDER: Box4 = (8, 270, 2 * THIRD + 7, 36);
 pub const DARKEST: u8 = 5;
 /// Forgotten for so long, it gives the screen back.
 const FORGOTTEN_MS: u32 = 20_000;
@@ -44,22 +47,23 @@ pub enum Item {
 }
 /// What follows the ride's buttons.
 const REST: [Item; 10] = [
-    Item::Tools, Item::Wifi, Item::Sensors, Item::Dark, Item::Sound, Item::Quiet, Item::Menu, Item::Brightness, Item::Auto, Item::Summary,
+    Item::Tools, Item::Menu, Item::Wifi, Item::Sensors, Item::Dark, Item::Sound, Item::Quiet, Item::Brightness, Item::Auto, Item::Summary,
 ];
 
 /// Where the i-th of them is; the first `ride` belong to the ride.
 pub fn place(i: usize, ride: usize) -> Box4 {
-    let (x, y, w, h) = RIDE;
+    let half = |i: usize, y, h| (8 + i as i32 * (HALF + 6), y, HALF, h);
+    let third = |i: usize, y, h| (8 + i as i32 * (THIRD + 7), y, THIRD, h);
     if i < ride {
-        return if ride == 1 { (x + 115, y, 109, h) } else { (x + w - (ACTION_W + 6) * (ride - i) as i32 + 6, y, ACTION_W, h) };
+        return if ride == 1 { (8, 68, 224, 54) } else { half(i, 68, 54) };
     }
     match i - ride {
-        0 => (8, 258, 224, 40),
-        n @ 1..=2 => (8 + (n - 1) as i32 * 115, 104, 109, 46),
-        n @ 3..=6 => (8 + (n - 3) as i32 * 57, 156, 53, 54),
+        n @ 0..=1 => half(n, 128, 40),
+        n @ 2..=3 => half(n - 2, 174, 40),
+        n @ 4..=6 => third(n - 4, 220, 44),
         7 => SLIDER,
-        8 => (188, SLIDER.1, 44, SLIDER.3),
-        _ => (x, y, place(0, ride).0 - x - 6, h),
+        8 => third(2, SLIDER.1, SLIDER.3),
+        _ => RIDE,
     }
 }
 
@@ -99,8 +103,13 @@ pub fn level(x: f32) -> u8 {
 
 impl<'a> App<'a> {
     pub(crate) fn open_control(&mut self, now: u32) {
-        (self.control, self.tile, self.control_at) = (true, None, now);
+        // With a button, what comes first is marked at once.
+        (self.control, self.tile, self.control_at) = (true, self.by_button.then_some(0), now);
         self.hold_ride(now);
+        // What it asks can be done right here.
+        if self.alert.as_ref().is_some_and(|a| matches!(a.ask, Some(crate::ui::Ask::StartRide | crate::ui::Ask::GoOn))) {
+            self.alert = None;
+        }
         self.dirty = true;
     }
     pub(crate) fn step_control(&mut self, now: u32) {
@@ -193,6 +202,20 @@ impl<'a> App<'a> {
         }
     }
 
+    pub(crate) fn name_of(&self, item: Item) -> &'static str {
+        match item {
+            Item::Brightness => "Brightness",
+            Item::Summary => "Summary",
+            _ => self.describe(item).0,
+        }
+    }
+    /// Where to tap for what has this name; for the tests.
+    pub fn place_in_control(&self, name: &str) -> Option<(i32, i32)> {
+        let i = self.items().iter().position(|i| self.name_of(*i) == name).filter(|_| self.control)?;
+        let (x, y, w, h) = place(i, self.ride_items());
+        Some((x + w / 2, y + h / 2))
+    }
+
     #[inline(never)]
     pub(crate) fn draw_control(&self, c: &mut Canvas, over: &Theme) {
         let (f, th) = (&self.fonts, &over.paper());
@@ -200,68 +223,62 @@ impl<'a> App<'a> {
 
         c.clear(th.page);
         c.rect(102, HEIGHT, 36, 3, th.panel_dim);
+        c.rect(15, RULE_Y, 211, 2, th.panel_text);
 
         self.draw_readiness(c, th, 16, 228);
         let n = self.ride_items();
-        let tile = mix(th.panel, th.panel_text, 3);
+        let tile = th.tile();
         self.draw_ride(c, th);
         for (i, item) in self.items().into_iter().enumerate() {
-            let b = place(i, n);
-            let (x, y, w, h) = b;
+            let (x, y, w, h) = place(i, n);
             let (name, more, is_on) = self.describe(item);
-            let mid = x + w / 2;
-            let chosen = self.tile == Some(i);
-            if chosen {
+            if self.tile == Some(i) {
                 crate::arrange::frame(c, (x - 3, y - 3, w + 6, h + 6), 2, th.panel_text);
             }
-            match item {
-                Item::Summary | Item::Brightness => continue,
-                Item::Tools => {
-                    c.rect(x, y, w, h, tile);
-                    f.text.draw_centred(c, mid, y + (h - f.text.height) / 2, name, th.panel_text);
+            if let Item::Summary | Item::Brightness = item {
+                continue;
+            }
+            let (bg, ink) = match item {
+                Item::Ride(Action::Pause) => (lit, on_lit),
+                _ if is_on => th.strong_tile(),
+                _ => (tile, th.panel_text),
+            };
+            c.rect(x, y, w, h, bg);
+            if is_on {
+                c.rect(x, y, w, 3, th.accent);
+            }
+            let icon = match item {
+                Item::Ride(Action::Finish) => Some(Icon::Stop),
+                Item::Ride(Action::Lap) => Some(Icon::Lap),
+                Item::Ride(_) if self.ride.stage == Stage::Going => Some(Icon::Pause),
+                Item::Ride(_) => Some(Icon::Play),
+                Item::Wifi => Some(Icon::Wifi),
+                Item::Sensors => Some(Icon::Sensors),
+                Item::Menu => Some(Icon::Menu),
+                Item::Dark => Some(Icon::Moon),
+                Item::Sound => Some(if is_on { Icon::Sound } else { Icon::Mute }),
+                Item::Quiet => Some(Icon::Quiet),
+                _ => None,
+            };
+            let (mid, cy) = (x + w / 2, y + h / 2);
+            match (item, icon) {
+                // How it is, below what it is.
+                (Item::Wifi | Item::Sensors, Some(icon)) => {
+                    icons::draw(c, icon, Size::Normal, x + 21, cy + 1, ink);
+                    f.small.draw(c, x + 41, y + 6, name, ink);
+                    f.small.draw(c, x + 41, y + 21, &f.small.fit(&more, w - 45), if is_on { ink } else { th.panel_dim });
                 }
-                Item::Ride(a) => {
-                    let (bg, ink) = match a {
-                        Action::Finish => th.strong_tile(),
-                        Action::Lap => (tile, th.panel_text),
-                        _ => (lit, on_lit),
-                    };
-                    c.rect(x, y, w, h, bg);
-                    let icon = match a {
-                        Action::Finish => Icon::Stop,
-                        Action::Lap => Icon::Lap,
-                        _ if self.ride.stage == Stage::Going => Icon::Pause,
-                        _ => Icon::Play,
-                    };
-                    icons::draw(c, icon, Size::Normal, mid, y + 21, ink);
-                    let t = if f.text.width(name) <= w - 2 { &f.text } else { &f.small };
-                    t.draw_centred(c, mid, y + 47 - t.height / 2, name, ink);
+                (Item::Dark | Item::Sound | Item::Quiet, Some(icon)) => {
+                    icons::draw(c, icon, Size::Normal, mid, y + 16, ink);
+                    f.small.draw_centred(c, mid, y + h - 17, name, ink);
                 }
-                Item::Wifi | Item::Sensors => {
-                    c.rect(x, y, w, h, tile);
-                    let ink = if is_on { lit } else { th.panel_text };
-                    icons::draw(c, if item == Item::Wifi { Icon::Wifi } else { Icon::Sensors }, Size::Normal, x + 21, y + h / 2, ink);
-                    f.small.draw(c, x + 41, y + 8, name, th.panel_text);
-                    f.small.draw(c, x + 41, y + 23, &f.small.fit(&more, w - 45), th.panel_dim);
+                (Item::Ride(_) | Item::Menu, Some(icon)) => {
+                    let all = 26 + f.text.width(name);
+                    icons::draw(c, icon, Size::Normal, mid - all / 2 + 9, cy, ink);
+                    f.text.draw(c, mid - all / 2 + 26, cy - f.text.height / 2, name, ink);
                 }
                 _ => {
-                    let (bg, ink) = if is_on { th.strong_tile() } else { (tile, th.panel_text) };
-                    c.rect(x, y, w, h, bg);
-                    if is_on {
-                        c.rect(x, y, w, 3, th.accent);
-                    }
-                    let icon = match item {
-                        Item::Dark => Icon::Moon,
-                        Item::Sound => if is_on { Icon::Sound } else { Icon::Mute },
-                        Item::Quiet => Icon::Quiet,
-                        Item::Menu => Icon::Menu,
-                        _ => {
-                            f.small.draw_centred(c, mid, y + (h - f.small.height) / 2, name, ink);
-                            continue;
-                        }
-                    };
-                    icons::draw(c, icon, Size::Normal, mid, y + 21, ink);
-                    f.small.draw_centred(c, mid, y + h - 18, name, ink);
+                    f.text.draw_centred(c, mid, cy - f.text.height / 2, name, ink);
                 }
             }
         }
@@ -275,8 +292,8 @@ impl<'a> App<'a> {
         c.rect(x, y, filled, h, fill);
         icons::draw(c, Icon::Sun, Size::Small, x + 18, y + h / 2, on_lit);
         if self.tile.and_then(|i| i.checked_sub(n)).and_then(|i| REST.get(i)) == Some(&Item::Brightness) {
-            c.rect(x + w - 61, y, 61, h, th.panel_text);
-            f.text.draw_centred(c, x + w - 30, y + (h - f.text.height) / 2, &format!("{}%", self.brightness), th.panel);
+            c.rect(x + w - 51, y, 51, h, th.panel_text);
+            f.text.draw_centred(c, x + w - 25, y + (h - f.text.height) / 2, &format!("{}%", self.brightness), th.panel);
         }
     }
 
@@ -298,24 +315,17 @@ impl<'a> App<'a> {
         }
     }
 
+    /// What it is about: how far and how long, or who is going to ride.
     fn draw_ride(&self, c: &mut Canvas, th: &Theme) {
         let (f, r) = (&self.fonts, &self.ride);
-        let (x, y, _, h) = RIDE;
-        let w = place(0, self.ride_items()).0 - x - 6;
-        let (bg, ink) = th.strong_tile();
-        c.rect(x, y, w, h, bg);
-        let (big, small) = match r.stage {
-            Stage::Waiting => (self.setup.profile().name.clone(), "Profile".into()),
-            Stage::Going => (span(r.moving_ms), self.units().length(r.metres)),
-            Stage::Paused => (span(r.moving_ms), "Paused".into()),
+        let (_, y, _, h) = RIDE;
+        let (name, value) = match r.stage {
+            Stage::Waiting => ("Profile", self.setup.profile().name.clone()),
+            stage => (if stage == Stage::Paused { "Paused" } else { "Riding" }, format!("{} in {}", self.units().length(r.metres), span(r.moving_ms))),
         };
-        let t = if r.stage == Stage::Waiting {
-            if f.title.width(&big) <= w - 10 { &f.title } else { &f.text }
-        } else {
-            f.digits.iter().take(3).rev().find(|t| t.width(&big) <= w - 8).unwrap_or(&f.digits[0])
-        };
-        t.draw_centred(c, x + w / 2, y + 23 - t.height / 2, &t.fit(&big, w - 8), ink);
-        f.small.draw_centred(c, x + w / 2, y + 41, &f.small.fit(&small, w - 6), ink);
+        let room = 226 - 15 - f.small.draw(c, 15, y + (h - f.small.height) / 2, name, th.panel_dim) - 8;
+        let t = if f.text.width(&value) <= room { &f.text } else { &f.small };
+        t.draw_right(c, 226, y + (h - t.height) / 2, &t.fit(&value, room), th.panel_text);
     }
 }
 
@@ -337,7 +347,7 @@ mod tests {
         for ride in [1, 2] {
             let all: Vec<Box4> = (0..ride + REST.len()).map(|i| place(i, ride)).collect();
             for (i, a) in all.iter().enumerate() {
-                assert!(a.0 >= 8 && a.0 + a.2 <= 232 && a.1 + a.3 <= HEIGHT - 10 && a.2 >= 44 && a.3 >= 36, "{a:?}");
+                assert!(a.0 >= 8 && a.0 + a.2 <= 232 && a.1 + a.3 <= HEIGHT - 4 && a.2 >= 70 && (a.3 >= 36 || *a == RIDE), "{a:?}");
                 for b in &all[..i] {
                     assert!(a.0 >= b.0 + b.2 || b.0 >= a.0 + a.2 || a.1 >= b.1 + b.3 || b.1 >= a.1 + a.3, "{a:?} {b:?}");
                 }
@@ -348,9 +358,9 @@ mod tests {
                     _ => assert_eq!(hit(mid, ride), Hit::Item(i)),
                 }
             }
-            assert_eq!(hit(P::new(40.0, 60.0), ride), Hit::Ride);
-            assert_eq!(hit(P::new(0.0, 234.0), ride), Hit::Brightness(DARKEST));
-            assert_eq!(hit(P::new(182.0, 234.0), ride), Hit::Brightness(100));
+            assert_eq!(hit(P::new(40.0, 50.0), ride), Hit::Ride);
+            assert_eq!(hit(P::new(0.0, 288.0), ride), Hit::Brightness(DARKEST));
+            assert_eq!(hit(P::new(156.0, 288.0), ride), Hit::Brightness(100));
             assert_eq!(hit(P::new(100.0, 312.0), ride), Hit::Outside);
             assert_eq!(hit(P::new(100.0, 12.0), ride), Hit::Nothing);
         }
@@ -374,6 +384,7 @@ mod tests {
     #[test]
     fn it_goes_away_when_it_is_forgotten() {
         let mut a = App::new(alloc::vec![], None);
+        a.by_button = false;
         a.open_control(1000);
         a.step_control(20_900);
         assert!(a.control);

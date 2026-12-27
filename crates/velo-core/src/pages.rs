@@ -86,8 +86,8 @@ pub enum Page {
     /// The rides that are over, and one of them.
     Rides,
     RideFile(String),
-    /// Its way over the whole screen.
-    RideMap(String),
+    /// The map with all of the way that the page below is about: a ride, a route, one to a place, or the one that is followed.
+    WayMap,
     DeleteRide(String),
     Settings,
     /// Options that belong together, and the choices of one.
@@ -255,6 +255,10 @@ pub enum Kind {
     /// Any number of several: whether it is chosen, and a second line below the name.
     Check(bool, String),
     Info,
+    /// Two figures side by side, large, each below its name. This is the second one.
+    Pair(&'static str, String),
+    /// A lap: its number, how far, how long, how fast, and how much uphill.
+    Lap([String; 4]),
     /// A choice that acts at once; `false` if it cannot be used now.
     Button(bool),
     /// The same for what the page is there for: a large filled button.
@@ -265,6 +269,8 @@ pub enum Kind {
     /// The way of the ride on the map, so many pixels high; and its heights.
     Picture(i32),
     Heights,
+    /// An address for the camera of a phone.
+    Code(String),
     /// Above rows that belong together.
     Head,
     Signal(u8, bool),
@@ -323,6 +329,12 @@ pub(crate) fn switch(name: &str, on: bool, a: Act) -> Row {
     row(name, "", Kind::Switch(on), a)
 }
 
+/// The answers to the question in the title: the safe one first, and then what it asks, in the same words.
+pub(crate) fn answers(v: &mut Vec<Row>, safe: &str, yes: &str, ok: bool, a: Act) {
+    v.push(button(safe, true, Act::Back));
+    v.push(main(yes, ok, a));
+}
+
 /// "mars_italy_t1_v1783043750.map" is Italy.
 fn stock_title(file: &str) -> String {
     let name = file.strip_prefix("mars_").and_then(|n| n.split("_t1").next()).unwrap_or(file).trim_end_matches(".map").replace('_', " ");
@@ -333,9 +345,13 @@ fn stock_title(file: &str) -> String {
 /// "Dec 2026"
 fn month(date: u32) -> String {
     let (_, m, y) = calendar(date);
-    let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    format!("{} {y}", names[(m as usize).clamp(1, 12) - 1])
+    format!("{} {y}", MONTHS[(m as usize).clamp(1, 12) - 1])
 }
+/// "14 Dec 2026"
+fn day(date: u32) -> String {
+    format!("{} {}", calendar(date).0, month(date))
+}
+pub(crate) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// A number of bytes, as people say it.
 pub fn size(b: u64) -> String {
@@ -357,7 +373,14 @@ const HEAD_H: i32 = 28;
 const MAIN_H: i32 = 54;
 const HEIGHTS_H: i32 = 86;
 /// The map on the page of a ride.
-pub(crate) const PICTURE_H: i32 = 166;
+/// Below it there is room for the four figures that matter most.
+pub(crate) const PICTURE_H: i32 = 146;
+/// A QR code of 29 by 29 squares, with the four that have to stay free on each side.
+const CODE_N: i32 = 29;
+const CODE_PX: i32 = 5;
+const CODE_H: i32 = (CODE_N + 8) * CODE_PX;
+/// Letters that fit into it.
+const CODE_MAX: usize = 42;
 /// The groups of rows, from here to there.
 const SHEET: (i32, i32) = (6, 234);
 /// Where the names begin and the values end.
@@ -371,7 +394,7 @@ fn pinned(p: &Page, rows: &[Row]) -> bool {
 const PIN_Y: i32 = 320 - MAIN_H - 2;
 /// How far a list can be scrolled.
 fn limit_of(p: &Page, rows: &[Row]) -> f32 {
-    if let Page::Menu | Page::RideMap(_) = p {
+    if let Page::Menu = p {
         return 0.0;
     }
     (rows.iter().map(height).sum::<i32>() + LIST_TOP + LIST_END - (320 - TITLE_H)).max(0) as f32
@@ -381,13 +404,14 @@ fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-fn height(r: &Row) -> i32 {
+pub(crate) fn height(r: &Row) -> i32 {
     match r.kind {
         Kind::Text => TEXT_H,
         Kind::Gap => 6,
         Kind::Picture(h) => h,
         Kind::Heights => HEIGHTS_H,
-        Kind::Key(_) => 24,
+        Kind::Code(_) => CODE_H,
+        Kind::Key(_) | Kind::Lap(_) => 24,
         Kind::Head => HEAD_H,
         Kind::Main(_) => MAIN_H,
         _ => ROW_H,
@@ -423,11 +447,33 @@ impl<'a> App<'a> {
             }
         }
         self.pages.push(open);
+        if self.on_way_map() {
+            self.see_way();
+        }
         self.dirty = true;
+        if self.by_button {
+            self.opened = self.stood;
+            self.mark_first();
+        }
+    }
+    /// Whoever opens a page with a button goes on with the buttons: what comes first is marked at once, which saves a press
+    /// on each page.
+    fn mark_first(&mut self) {
+        // These have a mark of their own; the squares of a region arrive a moment later.
+        let own = self.arranging().is_some() || self.browsing() || matches!(self.pages.last().map(|o| &o.page), Some(Page::Region(_)));
+        let Some(o) = self.pages.last_mut().filter(|o| !own && o.selected.is_none()) else { return };
+        if o.page.keyboard().is_some() {
+            return;
+        }
+        let page = o.page.clone();
+        if self.rows(&page).iter().any(can_be_done) {
+            self.select_next(1);
+        }
     }
 
     /// Goes back one page, or all the way to the map.
     pub fn back(&mut self, all: bool) {
+        let way = self.way_map_open();
         self.pages.pop();
         if all {
             self.pages.clear();
@@ -440,11 +486,20 @@ impl<'a> App<'a> {
                 c.leave();
             }
         }
-        if !self.pages.iter().any(|o| matches!(o.page, Page::RideFile(_))) {
+        if !self.pages.iter().any(|o| matches!(o.page, Page::RideFile(_) | Page::RouteFile(_))) {
             self.story = None;
+        }
+        if way && !self.way_map_open() {
+            self.follow_rider();
         }
         self.mark_again();
         self.dirty = true;
+    }
+    /// A page says more than when it was opened. Whoever has not moved the mark of the buttons yet has it on what comes first.
+    pub(crate) fn mark_anew(&mut self) {
+        let Some(o) = self.pages.last_mut().filter(|o| matches!(o.page, Page::RideFile(_)) && o.selected.is_some() && o.scroll == 0.0) else { return };
+        o.selected = None;
+        self.mark_first();
     }
     /// The page below may say more now than before. The mark of the buttons goes on to what can be done next.
     fn mark_again(&mut self) {
@@ -484,8 +539,11 @@ impl<'a> App<'a> {
             Page::Regions(id) | Page::Region(id) | Page::RegionMore(id) | Page::Whole(id) => return name(id),
             Page::Square(_) => "Map square",
             Page::Map(_) => "Map",
-            Page::RouteMaps => "Maps for the route",
-            Page::DeleteRoute(_) | Page::PickRegions(_) | Page::DeleteRegions(_) | Page::DeleteSquare(_) | Page::DeleteMap(_) | Page::DeleteStockMap(_) => "Delete",
+            Page::RouteMaps => "Route maps",
+            Page::DeleteRoute(_) => "Delete route?",
+            Page::PickRegions(_) => "Delete maps",
+            Page::DeleteRegions(_) => "Delete maps?",
+            Page::DeleteSquare(_) | Page::DeleteMap(_) | Page::DeleteStockMap(_) => "Delete map?",
             Page::Download => "Download",
             Page::Storage => "Storage",
             Page::StockMaps => "Stock maps",
@@ -493,11 +551,12 @@ impl<'a> App<'a> {
             Page::Place(_) => "This place",
             Page::Wifi | Page::Password(_) => "Wi-Fi",
             Page::EndRide => "Finish ride",
-            Page::DiscardRide => "Discard?",
+            Page::DiscardRide => "Discard ride?",
             Page::Rides => "Rides",
             Page::RideFile(_) => "Ride",
-            Page::RideMap(_) => "Map",
-            Page::DeleteRide(_) | Page::DeleteProfile => "Delete",
+            Page::WayMap => "Map",
+            Page::DeleteRide(_) => "Delete ride?",
+            Page::DeleteProfile => "Delete profile?",
             Page::Settings => "Settings",
             Page::Area(i) => crate::arrange::AREAS.get(*i).map_or("", |a| a.name),
             Page::Choice(o) => o.name(),
@@ -516,9 +575,10 @@ impl<'a> App<'a> {
             Page::ButtonSets => "Button preset",
             Page::LayerSets => "Layer preset",
             Page::PickAction(slot) => crate::setup::SLOTS.get(*slot).copied().unwrap_or_default(),
-            Page::StartOver => "Start over",
+            Page::StartOver => "Start over?",
             Page::Sensors => "Sensors",
-            Page::Phone | Page::ForgetPhone => "Phone",
+            Page::Phone => "Phone",
+            Page::ForgetPhone => "Forget iPhone?",
             Page::PairPhone => "Pair iPhone",
             Page::Music => "Music",
             Page::Letters => "More letters",
@@ -610,7 +670,7 @@ impl<'a> App<'a> {
         let loose = |r: &Row| matches!(r.kind, Kind::Text | Kind::Key(_));
         let mut i = 1;
         while i < v.len() {
-            if loose(&v[i - 1]) != loose(&v[i]) && !matches!(v[i].kind, Kind::Head | Kind::Main(_)) && !matches!(v[i - 1].kind, Kind::Main(_)) {
+            if loose(&v[i - 1]) != loose(&v[i]) && !matches!(v[i].kind, Kind::Head) && !matches!(v[i - 1].kind, Kind::Main(_)) {
                 v.insert(i, row("", "", Kind::Gap, Act::None));
                 i += 1;
             }
@@ -626,30 +686,25 @@ impl<'a> App<'a> {
         match p {
             Page::Menu => self.menu_rows(),
             Page::Tools => self.tool_rows(),
-            Page::Browse => vec![],
+            Page::Browse | Page::WayMap => vec![],
             Page::Ride => {
                 let r = &self.ride;
-                let start = r.trail.first().copied().filter(|_| r.trail.len() > 3 && self.pos.is_some());
+                let start = self.set_off_from();
                 let any = r.metres > 0.0;
-                let mut v = vec![
-                    info("Distance", u.length(r.metres)),
-                    info("Riding time", span(r.moving_ms)),
-                    info("Elapsed time", span(r.elapsed_ms)),
-                    info("Average", u.speed(r.average())),
-                    info("Max speed", u.speed(r.fastest)),
-                    info("Climbed", u.height(r.climbed)),
-                    info("Descended", u.height(r.descended)),
-                ];
-                if let Some(h) = r.highest {
-                    v.push(info("Highest point", u.height(h)));
-                }
-                v.push(info("Laps", format!("{}", r.laps.len() + 1)));
                 let e = r.effort;
-                for (name, x, unit) in [("Heart", e.heart(), "bpm"), ("Cadence", e.cadence(), "rpm"), ("Power", e.watts(), "W")] {
-                    if let Some((mean, most)) = x {
-                        v.push(info(name, format!("{mean} {unit}, most {most}")));
-                    }
-                }
+                let two = |x: Option<(u16, u16)>, unit: &str, names: [&'static str; 2]| x.map_or(vec![], |(mean, most)| vec![(names[0], format!("{mean} {unit}")), (names[1], format!("{most} {unit}"))]);
+                let mut all = vec![
+                    vec![("Distance", u.length(r.metres)), ("Riding time", span(r.moving_ms))],
+                    vec![("Average speed", u.speed(r.average())), ("Climbed", u.height(r.climbed))],
+                    vec![("Max speed", u.speed(r.fastest)), ("Elapsed time", span(r.elapsed_ms))],
+                    vec![("Laps", format!("{}", r.laps.len() + 1)), ("Descended", u.height(r.descended))],
+                    two(e.heart(), "bpm", ["Heart rate", "Max heart rate"]),
+                    two(e.watts(), "W", ["Power", "Max power"]),
+                    two(e.cadence(), "rpm", ["Cadence", "Max cadence"]),
+                    r.highest.map_or(vec![], |h| vec![("Highest point", u.height(h))]),
+                ];
+                all.retain(|g| !g.is_empty());
+                let mut v = crate::story::grid(&all);
                 v.insert(0, main(self.record_label(), true, Act::Do(Action::Pause)));
                 if r.stage == Stage::Going {
                     v.insert(1, button("New lap", any, Act::Do(Action::Lap)));
@@ -658,7 +713,7 @@ impl<'a> App<'a> {
                     v.insert(if r.stage == Stage::Paused { 1 } else { 2 }, go("Finish", String::new(), Page::EndRide));
                 }
                 v.push(button("Retrace ride", start.is_some(), Act::Retrace));
-                v.push(button("Route to start", start.is_some(), Act::Seek(Aim::Place(start.unwrap_or_default(), "Start".into()))));
+                v.push(button("Back to start", start.is_some(), Act::Seek(Aim::Place(start.unwrap_or_default(), "Start".into()))));
                 v
             }
             Page::EndRide => {
@@ -677,11 +732,11 @@ impl<'a> App<'a> {
                 }
                 v
             }
-            Page::DiscardRide => vec![
-                text("This permanently deletes the ride."),
-                button("Keep ride", true, Act::Back),
-                button("Discard ride", self.own_ride(), Act::EndRide(false)),
-            ],
+            Page::DiscardRide => {
+                let mut v = vec![text(format!("{} in {}", u.length(self.ride.metres), span(self.ride.moving_ms))), text(FOR_GOOD)];
+                answers(&mut v, "Keep ride", "Discard ride", self.own_ride(), Act::EndRide(false));
+                v
+            }
             Page::Rides => {
                 let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
                 let mut v = Vec::new();
@@ -692,32 +747,34 @@ impl<'a> App<'a> {
                     v.push(main(&if s.stock_rides == 1 { "Copy 1 stock ride".into() } else { format!("Copy {} stock rides", s.stock_rides) }, true, Act::TakeRides));
                 }
                 v.extend(s.rides.iter().map(|r| two(&day_of(&r.name), format!("{}, {}, {} up", u.length(r.metres), span(r.moving_ms), u.height(r.climbed)), Page::RideFile(r.name.clone()))));
-                self.paragraph(&mut v, "Fetch them as FIT files in a browser: Menu, Settings, Web page.");
+                self.paragraph(&mut v, "To save rides as FIT files, open Settings > Web page.");
                 v
             }
             Page::RideFile(name) => {
                 let Some(r) = self.storage.iter().flat_map(|s| &s.rides).find(|r| r.name == *name) else {
-                    return vec![text("This ride is gone.")];
+                    return vec![text("Ride unavailable.")];
                 };
                 let mut v = vec![head(&day_of(name))];
                 let story = self.story.as_ref().filter(|s| s.name == *name);
                 match story.map(|s| &s.what) {
-                    Some(Ok(t)) => self.story_rows(&mut v, name, t),
+                    Some(Ok(t)) => self.story_rows(&mut v, t, button("Repeat ride", true, Act::RideAgain(name.clone()))),
                     s => {
                         v.push(text(s.map_or("Reading it…", |s| s.as_ref().err().map_or("", |e| e))));
-                        v.extend([info("Distance", u.length(r.metres)), info("Riding time", span(r.moving_ms)), info("Climbed", u.height(r.climbed))]);
+                        v.extend(crate::story::grid(&[vec![("Distance", u.length(r.metres)), ("Riding time", span(r.moving_ms))], vec![("Climbed", u.height(r.climbed))]]));
+                        v.push(button("Repeat ride", true, Act::RideAgain(name.clone())));
                     }
                 }
-                v.extend([row("", "", Kind::Gap, Act::None), info("File", size(r.bytes)), button("Repeat ride", true, Act::RideAgain(name.clone())), go("Delete", String::new(), Page::DeleteRide(name.clone()))]);
+                v.push(go("Delete ride", String::new(), Page::DeleteRide(name.clone())));
                 v
             }
-            Page::RideMap(_) => vec![row("", "", Kind::Picture(320 - TITLE_H - LIST_TOP), Act::None)],
-            Page::DeleteRide(name) => vec![
-                text("Delete this ride from the unit?"),
-                text(name.clone()),
-                button("Delete", true, Act::DeleteRide(name.clone())),
-                button("Cancel", true, Act::Back),
-            ],
+            Page::DeleteRide(name) => {
+                let mut v = vec![text(day_of(name)), text(FOR_GOOD)];
+                if let Some(r) = self.storage.iter().flat_map(|s| &s.rides).find(|r| r.name == *name) {
+                    v.insert(1, text(format!("{} in {}", u.length(r.metres), span(r.moving_ms))));
+                }
+                answers(&mut v, "Cancel", "Delete ride", true, Act::DeleteRide(name.clone()));
+                v
+            }
             Page::Route => {
                 if self.guide().is_none() {
                     return self.goal_rows(&Page::WhereTo);
@@ -727,12 +784,13 @@ impl<'a> App<'a> {
                 if let Some(w) = &self.finder.way {
                     let (what, stop) = match &w.aim {
                         Aim::Back => ("Back to the route".into(), "End detour"),
-                        Aim::Start => ("To route start".into(), "End detour"),
+                        Aim::Start => ("To the route start".into(), "End detour"),
                         Aim::Around(_) => ("Detour".into(), "End detour"),
                         Aim::Place(_, name) => (name.clone(), "Stop navigation"),
                     };
                     v.push(text(what));
                     v.push(turns(&w.nav));
+                    v.push(go("Whole route", String::new(), Page::WayMap));
                     v.push(button(stop, true, Act::DropWay));
                     let left = w.nav.status().map_or(w.nav.route.length(), |s| s.remaining);
                     v.push(info("Distance left", u.distance(left)));
@@ -740,7 +798,7 @@ impl<'a> App<'a> {
                         v.push(info("Arrival", t));
                     }
                     if let Some(up) = w.nav.status().map_or(w.nav.climbing(), |s| s.climb_left) {
-                        v.push(info("Left to climb", u.height(up)));
+                        v.push(info("Climbing left", u.height(up)));
                     }
                     if w.nav.route.coverage_limited {
                         self.paragraph(&mut v, "Long detour. Check nearby maps for gaps.");
@@ -767,6 +825,7 @@ impl<'a> App<'a> {
                 }
                 if !self.on_a_way() {
                     v.push(turns(n));
+                    v.push(go("Whole route", String::new(), Page::WayMap));
                 }
                 v.push(button("Stop navigation", true, Act::DropRoute));
                 v.push(info("Length", u.length(r.length())));
@@ -774,20 +833,20 @@ impl<'a> App<'a> {
                     v.push(info("Climbing", u.height(up)));
                 }
                 if n.round.is_some() {
-                    v.push(info("A loop", if n.renewed > n.rounds { "ends where you began".into() } else { "ends at its start".into() }));
+                    v.push(info("Loop ends", if n.renewed > n.rounds { "Where you began" } else { "At its start" }.into()));
                     if n.renewed > n.rounds {
-                        v.push(button("End it at its own start", true, Act::AsDrawn));
+                        v.push(button("End at route start", true, Act::AsDrawn));
                     }
                 }
-                v.push(button("Start again", true, Act::Restart));
+                v.push(button("Restart route", true, Act::Restart));
                 let mine = self.route_name.trim_start_matches('<');
                 if !mine.is_empty() {
                     v.push(button("Reverse route", true, Act::Ride(mine.into(), mine == self.route_name)));
                 }
-                let (ok, why) = (self.previewing() || self.can_preview(), if self.in_demo() { "" } else { "riding" });
+                let (ok, why) = (self.previewing() || self.can_preview(), if self.in_demo() { "" } else { "Riding" });
                 v.push(row(if self.previewing() { "Stop preview" } else { "Preview route" }, if ok { "" } else { why }, Kind::Button(ok), Act::Preview));
                 let missing = self.route_squares().len();
-                v.push(go("Route maps", if missing == 0 { "all here".into() } else { format!("{missing} missing") }, Page::RouteMaps));
+                v.push(go("Route maps", if missing == 0 { "Downloaded".into() } else { format!("{missing} missing") }, Page::RouteMaps));
                 v
             }
             Page::Turns => {
@@ -802,9 +861,6 @@ impl<'a> App<'a> {
             Page::Routes => {
                 let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
                 let mut v = Vec::new();
-                if self.nav.is_some() {
-                    v.push(button("Stop navigation", true, Act::DropRoute));
-                }
                 if s.routes.is_empty() {
                     v.push(text("No saved routes."));
                 }
@@ -812,10 +868,13 @@ impl<'a> App<'a> {
                 let demo = |r: &&crate::storage::RouteFile| r.name == DEMO_MAP;
                 for r in s.routes.iter().filter(|r| !demo(r)).chain(s.routes.iter().filter(demo)) {
                     // Short, so that there is room for the name; the climbing is on the next page.
-                    let t = if self.in_use(&r.name) { "now".into() } else if r.km < 10.0 { u.length(r.km * 1000.0) } else { u.distance(r.km * 1000.0) };
+                    let t = if self.in_use(&r.name) { "In use".into() } else if r.km < 10.0 { u.length(r.km * 1000.0) } else { u.distance(r.km * 1000.0) };
                     v.push(go(&r.name, t, Page::RouteFile(r.name.clone())));
                 }
-                self.paragraph(&mut v, "To add GPX or FIT files, open Settings then Web page.");
+                if self.nav.is_some() {
+                    v.push(button("Stop navigation", true, Act::DropRoute));
+                }
+                self.paragraph(&mut v, "To add GPX or FIT files, open Settings > Web page.");
                 v
             }
             Page::RouteFile(name) => {
@@ -823,25 +882,27 @@ impl<'a> App<'a> {
                     return vec![text("Route unavailable.")];
                 };
                 let used = self.in_use(name);
-                let mut v = vec![text(name.clone()), info("Length", u.length(r.km * 1000.0))];
-                if let Some(c) = r.climb {
-                    v.push(info("Climbing", u.height(c)));
-                }
-                v.insert(1, main("Start route", true, Act::Ride(name.clone(), false)));
+                let mut v = vec![text(name.clone()), main("Start route", true, Act::Ride(name.clone(), false))];
+                self.picture_row(&mut v);
+                let mut facts = vec![("Length", u.length(r.km * 1000.0))];
+                // A file without heights gets them from the terrain when it is read.
+                let read = self.story.as_ref().filter(|s| s.name == *name).and_then(|s| s.what.as_ref().ok()).map(|s| s.ridden.climbed).filter(|c| *c > 0.0);
+                facts.extend(r.climb.or(read).map(|c| ("Climbing", u.height(c))));
+                v.extend(crate::story::grid(&[facts]));
+                self.heights_row(&mut v);
                 v.push(button("Ride in reverse", true, Act::Ride(name.clone(), true)));
                 // The demo is found by its name.
                 if name != DEMO_MAP {
                     v.push(go("Rename", String::new(), Page::RenameRoute(name.clone(), Box::new(Keyboard::route(name)))));
                 }
-                v.push(row("Delete", if used { "not while riding it" } else { "" }, Kind::Button(!used), Act::Open(Page::DeleteRoute(name.clone()))));
+                v.push(row("Delete route", if used { "In use" } else { "" }, Kind::Button(!used), Act::Open(Page::DeleteRoute(name.clone()))));
                 v
             }
-            Page::DeleteRoute(name) => vec![
-                text("Delete this route from the unit?"),
-                text(name.clone()),
-                button("Delete", true, Act::DeleteRoute(name.clone())),
-                button("Cancel", true, Act::Back),
-            ],
+            Page::DeleteRoute(name) => {
+                let mut v = vec![text(name.clone())];
+                answers(&mut v, "Cancel", "Delete route", true, Act::DeleteRoute(name.clone()));
+                v
+            }
             Page::Maps => {
                 let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
                 let used = s.total.saturating_sub(s.free);
@@ -887,16 +948,16 @@ impl<'a> App<'a> {
                 if let Some(c) = self.centre() {
                     let q = square_at(c);
                     let t = match self.square_state(q) {
-                        SquareState::Here => "on the unit",
-                        SquareState::Part(_) => "begun",
-                        SquareState::Missing if self.map.maps.covers(c) => "on the unit",
-                        SquareState::Missing => "not here",
+                        SquareState::Here => "Downloaded",
+                        SquareState::Part(_) => "Partial",
+                        SquareState::Missing if self.map.maps.covers(c) => "Downloaded",
+                        SquareState::Missing => "Missing",
                     };
                     v.push(go(if self.in_demo() { "Around the demo" } else { "Around here" }, t.into(), Page::Square(q)));
                 }
                 if self.nav.is_some() {
                     let n = self.route_squares().len();
-                    v.push(go("For the route", if n == 0 { "all here".into() } else { format!("{n} missing") }, Page::RouteMaps));
+                    v.push(go("Route maps", if n == 0 { "Downloaded".into() } else { format!("{n} missing") }, Page::RouteMaps));
                 }
                 v.push(go("Country or region", String::new(), Page::Regions(String::new())));
                 self.wifi_row(&mut v);
@@ -915,12 +976,12 @@ impl<'a> App<'a> {
                 }
                 self.wifi_row(&mut v);
                 if missing.is_empty() {
-                    v.push(text("Entire route covered."));
+                    v.push(text("All maps for this route are downloaded."));
                 } else {
-                    v.push(row("Route corridor", self.along_text(), Kind::Main(self.along_plan().is_some() && self.wifi_ready()), Act::AlongRoute));
+                    v.push(row("Download corridor", self.along_text(), Kind::Main(self.along_plan().is_some() && self.wifi_ready()), Act::AlongRoute));
                     self.paragraph(&mut v, &format!("Covers {CORRIDOR_KM:.0} km on each side. Download full maps for longer detours."));
                     v.push(head("Full maps"));
-                    v.extend(missing.iter().map(|s| go(&self.square_title(*s), if self.queue.contains(s) { "waiting" } else { "" }.into(), Page::Square(*s))));
+                    v.extend(missing.iter().map(|s| go(&self.square_title(*s), if self.queue.contains(s) { "Waiting" } else { "" }.into(), Page::Square(*s))));
                 }
                 v
             }
@@ -970,7 +1031,7 @@ impl<'a> App<'a> {
                     v.push(info("Oldest map", month(d)));
                 }
                 if !complete {
-                    v.push(go("Resume download", String::new(), Page::Whole(id.clone())));
+                    v.push(go(if self.region_begun(id, squares) { "Resume download" } else { "Download region" }, String::new(), Page::Whole(id.clone())));
                 }
                 if here > 0 {
                     v.push(button("Check for updates", self.progress.is_none() && self.wifi_ready(), Act::GetWhole(id.clone(), true)));
@@ -1017,20 +1078,21 @@ impl<'a> App<'a> {
                 }
                 let ids = self.chosen(s);
                 let label = match ids.len() {
-                    0 => "Choose what to delete".into(),
-                    _ if all => "Delete all".into(),
-                    n => format!("Delete {}", if ids[0] == SINGLE && n == 1 { "them".into() } else { format!("{n}") }),
+                    0 => "Select maps".into(),
+                    _ if all => "Delete all maps".into(),
+                    1 if ids[0] == SINGLE => "Delete maps".into(),
+                    n => format!("Delete {}", count(n, "region")),
                 };
                 let bytes: u64 = if ids.is_empty() { 0 } else { s.only_of(&ids).iter().map(|m| m.bytes).sum() };
                 let ready = !ids.is_empty() && self.progress.is_none();
-                v.push(row(&label, if self.progress.is_some() { "wait".into() } else if bytes > 0 { size(bytes) } else { String::new() }, Kind::Main(ready), Act::Open(Page::DeleteRegions(ids))));
+                v.push(row(&label, if self.progress.is_some() { "Wait".into() } else if bytes > 0 { size(bytes) } else { String::new() }, Kind::Main(ready), Act::Open(Page::DeleteRegions(ids))));
                 v
             }
             Page::DeleteRegions(ids) => {
                 let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
                 let maps = s.only_of(ids);
                 let all = maps.len() == s.maps.len();
-                let mut v = vec![text(if all { "Delete ALL maps from the unit?" } else { "Delete these maps from the unit?" })];
+                let mut v = vec![head(&format!("{}, {}", if all { format!("All {}", count(maps.len(), "map")) } else { count(maps.len(), "map") }, size(maps.iter().map(|m| m.bytes).sum())))];
                 let names = ids.iter().map(|id| s.regions.iter().find(|r| r.id == *id).map_or("Single maps", |r| &r.name));
                 const FEW: usize = 5;
                 let shown = if ids.len() > FEW { FEW - 1 } else { FEW };
@@ -1038,9 +1100,7 @@ impl<'a> App<'a> {
                 if ids.len() > shown {
                     v.push(info(&format!("and {} more", ids.len() - shown), String::new()));
                 }
-                v.push(head(&format!("{}: {}", count(maps.len(), "map"), size(maps.iter().map(|m| m.bytes).sum()))));
-                v.push(button("Delete maps", self.progress.is_none(), Act::DeleteRegions(ids.clone())));
-                v.push(button("Cancel", true, Act::Back));
+                answers(&mut v, "Cancel", "Delete maps", self.progress.is_none(), Act::DeleteRegions(ids.clone()));
                 self.paragraph(&mut v, if all { "Navigation needs maps. Your saved routes and rides will stay." } else { "Maps shared with other regions will stay." });
                 v
             }
@@ -1048,10 +1108,10 @@ impl<'a> App<'a> {
                 let mut v = Vec::new();
                 if let Some((w, minutes)) = self.getting.as_ref().filter(|g| g.w.id == *id).map(|g| (&g.w, g.minutes)) {
                     if w.kb.1 == 0 {
-                        v.push(text(if w.peaks { "First the names of the peaks…" } else { "Asking the server…" }));
+                        v.push(text(if w.peaks { "Reading the names of peaks…" } else { "Asking the server…" }));
                     } else {
                         v.push(row(&format!("{} of {} MB", w.kb.0 / 1000, w.kb.1.div_ceil(1000)), format!("{}%", w.kb.0 as u64 * 100 / w.kb.1 as u64), Kind::Progress(w.kb.0 as f32 / w.kb.1 as f32), Act::None));
-                        v.push(info("Squares", format!("{} of {}", w.squares.0, w.squares.1)));
+                        v.push(info("Map squares", format!("{} of {}", w.squares.0, w.squares.1)));
                     }
                     if w.relief.1 > 0 {
                         v.push(info("Elevation", format!("{} of {}", w.relief.0, w.relief.1)));
@@ -1097,8 +1157,8 @@ impl<'a> App<'a> {
                 if n > 0 {
                     v.push(info("Elevation data", size(n as u64 * 560_000)));
                 }
-                let what = if here == 0 { "Download region" } else if !complete { "Resume download" } else { "Check for updates" };
-                let note = if self.progress.is_some() { "wait" } else if room.is_none() { "no storage" } else if full { "no room" } else { "" };
+                let what = if !self.region_begun(id, squares) { "Download region" } else if !complete { "Resume download" } else { "Check for updates" };
+                let note = if self.progress.is_some() { "Wait" } else if room.is_none() { "No storage" } else if full { "No space" } else { "" };
                 v.push(row(what, note, Kind::Main(self.wifi_ready() && note.is_empty()), Act::GetWhole(id.clone(), complete)));
                 self.paragraph(&mut v, "Geofabrik sends the full region even for a partial download. You can stop and resume later.");
                 v
@@ -1120,26 +1180,24 @@ impl<'a> App<'a> {
                         SquareState::Part(_) => "Resume download",
                         SquareState::Here => "Download again",
                     };
-                    let note = if self.storage.is_none() { "no storage" } else if waiting { "waiting" } else { "" };
+                    let note = if self.storage.is_none() { "No storage" } else if waiting { "Waiting" } else { "" };
                     v.push(row(what, note, Kind::Main(self.wifi_ready() && note.is_empty()), Act::GetSquare(*s)));
                 }
                 if !files.is_empty() {
                     v.push(info("Size", size(files.iter().map(|m| m.bytes).sum())));
-                    let (d, m, y) = calendar(files[0].date);
-                    v.push(info("Map date", format!("{d}.{m}.{y}")));
-                    v.push(go("Delete", String::new(), Page::DeleteSquare(*s)));
+                    v.push(info("Map date", day(files[0].date)));
+                    v.push(go("Delete map", String::new(), Page::DeleteSquare(*s)));
                 }
                 v.push(info("Latitude", lat));
                 v.push(info("Longitude", lon));
-                self.paragraph(&mut v, "Each square covers about 55 km across and uses 5 to 40 MB.");
+                self.paragraph(&mut v, "A map square is about 55 km wide and takes 5 to 40 MB.");
                 v
             }
-            Page::DeleteSquare(s) => vec![
-                text("Delete the map of this square?"),
-                text(self.square_title(*s)),
-                button("Delete", !self.loading(*s), Act::DeleteSquare(*s)),
-                button("Cancel", true, Act::Back),
-            ],
+            Page::DeleteSquare(s) => {
+                let mut v = vec![text(self.square_title(*s))];
+                answers(&mut v, "Cancel", "Delete map", !self.loading(*s), Act::DeleteSquare(*s));
+                v
+            }
             Page::AllMaps => {
                 let maps = self.storage.iter().flat_map(|s| s.single());
                 let mut v: Vec<Row> = maps
@@ -1159,22 +1217,20 @@ impl<'a> App<'a> {
                 };
                 let mut v = vec![text(m.name.clone())];
                 if m.km.0 > 0.0 {
-                    let (d, mo, y) = calendar(m.date);
                     v.push(info("Area", format!("{:.0} x {:.0} km", m.km.0, m.km.1)));
-                    v.push(info("Map date", format!("{d}.{mo}.{y}")));
+                    v.push(info("Map date", day(m.date)));
                 } else {
-                    v.push(text("It cannot be opened."));
+                    v.push(text("This map cannot be opened."));
                 }
                 v.push(info("Size", size(m.bytes)));
-                v.push(go("Delete", String::new(), Page::DeleteMap(m.name.clone())));
+                v.push(go("Delete map", String::new(), Page::DeleteMap(m.name.clone())));
                 v
             }
-            Page::DeleteMap(name) => vec![
-                text("Delete this map from the unit?"),
-                text(name.clone()),
-                row("Delete", "", Kind::Button(true), Act::DeleteMap(name.clone())),
-                row("Cancel", "", Kind::Button(true), Act::Back),
-            ],
+            Page::DeleteMap(name) => {
+                let mut v = vec![text(name.clone())];
+                answers(&mut v, "Cancel", "Delete map", true, Act::DeleteMap(name.clone()));
+                v
+            }
             Page::Storage => {
                 let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
                 let ours: u64 = s.maps.iter().map(|m| m.bytes).sum();
@@ -1182,12 +1238,12 @@ impl<'a> App<'a> {
                 let mut v = vec![
                     row("Used", format!("{} of {}", size(used), size(s.total)), Kind::Progress(used as f32 / s.total.max(1) as f32), Act::None),
                     row("Free", size(s.free), Kind::Info, Act::None),
-                    row("Our maps", size(ours), Kind::Go, Act::Open(Page::Maps)),
+                    row("Maps", size(ours), Kind::Go, Act::Open(Page::Maps)),
                 ];
                 if !s.stock_maps.is_empty() {
                     v.push(row("Stock maps", size(s.stock_maps.iter().map(|m| m.1).sum()), Kind::Go, Act::Open(Page::StockMaps)));
                 }
-                self.paragraph(&mut v, "Original firmware files. Only maps can be deleted here.");
+                self.paragraph(&mut v, "Files of the stock firmware. Only its maps can be deleted here.");
                 v.extend(s.stock.iter().map(|f| row(&f.name, format!("{} file{}, {}", f.files, if f.files == 1 { "" } else { "s" }, size(f.bytes)), Kind::Info, Act::None)));
                 v
             }
@@ -1200,26 +1256,25 @@ impl<'a> App<'a> {
                 }
                 let why = if self.ride.stage != Stage::Waiting { "Finish your ride first." } else if self.downloading() { "Wait for the download, or stop it." } else { "" };
                 v.push(button("Connect", why.is_empty(), Act::Cable));
-                self.paragraph(&mut v, if why.is_empty() { "The device restarts when USB connects and disconnects." } else { why });
+                self.paragraph(&mut v, if why.is_empty() { "The unit restarts when USB connects and disconnects." } else { why });
                 v
             }
             Page::StockMaps => {
-                let mut v = vec![text("Used by the original firmware only."), text("Select a map to delete it.")];
+                let mut v = vec![text("Used by the stock firmware only."), text("Select a map to delete it.")];
                 v.extend(self.storage.iter().flat_map(|s| &s.stock_maps).map(|(n, b)| row(&stock_title(n), size(*b), Kind::Go, Act::Open(Page::DeleteStockMap(n.clone())))));
                 v
             }
-            Page::DeleteStockMap(name) => vec![
-                text(name.clone()),
-                text("To restore this map, use the app"),
-                text("for the original firmware."),
-                row("Delete", "", Kind::Button(true), Act::DeleteStockMap(name.clone())),
-                row("Cancel", "", Kind::Button(true), Act::Back),
-            ],
+            Page::DeleteStockMap(name) => {
+                let mut v = vec![text(stock_title(name))];
+                self.paragraph(&mut v, "To get it back, use the app for the stock firmware.");
+                answers(&mut v, "Cancel", "Delete map", true, Act::DeleteStockMap(name.clone()));
+                v
+            }
             Page::Download => match self.progress {
                 Some((done, total, bytes)) => {
                     let what = match self.auxiliary {
                         Some(Auxiliary::Letters) => "More letters".into(),
-                        Some(Auxiliary::Heights) => format!("Heights for {done} of {total} squares"),
+                        Some(Auxiliary::Heights) => format!("Elevation: {done} of {total}"),
                         None => format!("{done} of {total} tiles"),
                     };
                     let mut v = vec![row(&what, size(bytes as u64), Kind::Progress(done as f32 / total.max(1) as f32), Act::None)];
@@ -1246,14 +1301,14 @@ impl<'a> App<'a> {
                 if !self.in_demo() {
                     v.push(button("Mark location", self.pin != Some(*p), Act::Mark(Some(*p))));
                     if let Some(q) = self.pin.filter(|q| q != p) {
-                        v.push(go("The marked place", self.pos.map_or(String::new(), |x| u.distance(x.units_to(q) * x.metres_per_unit())), Page::Place(q)));
+                        v.push(go("Marked place", self.pos.map_or(String::new(), |x| u.distance(x.units_to(q) * x.metres_per_unit())), Page::Place(q)));
                     }
                     if self.pin.is_some() {
                         v.push(button("Remove marker", true, Act::Mark(None)));
                     }
                 }
                 let s = square_at(*p);
-                v.push(go("Map of this area", if self.map.maps.covers(*p) { "on the unit".into() } else { "not here".into() }, Page::Square(s)));
+                v.push(go("Map here", if self.map.maps.covers(*p) { "Downloaded".into() } else { "Missing".into() }, Page::Square(s)));
                 v
             }
             Page::Wifi => {
@@ -1275,7 +1330,7 @@ impl<'a> App<'a> {
                     }
                 }
                 if let Some((n, _)) = &self.known {
-                    v.push(row("Forget", n.clone(), Kind::Button(true), Act::Forget));
+                    v.push(row("Forget network", n.clone(), Kind::Button(true), Act::Forget));
                 }
                 v
             }
@@ -1310,20 +1365,28 @@ impl<'a> App<'a> {
                 if self.debugging() {
                     match (&self.debug_at, &self.wifi) {
                         (Some(a), _) => {
-                            v.push(text("Open on the same Wi-Fi network"));
-                            v.push(info(a.trim_start_matches("http://"), String::new()));
-                            self.paragraph(&mut v, "Select a map folder in the browser to send maps.");
+                            if a.len() <= CODE_MAX {
+                                v.push(text("On the same Wi-Fi, scan or open:"));
+                                v.push(row("", "", Kind::Code(a.clone()), Act::None));
+                            } else {
+                                v.push(text("On the same Wi-Fi, open:"));
+                            }
+                            // Too long for one row in letters that one can read while typing.
+                            let (number, code) = a.rsplit_once('/').unwrap_or((a, ""));
+                            v.push(info(number, String::new()));
+                            v.push(info(&format!("/{code}"), String::new()));
+                            self.paragraph(&mut v, "The browser warns the first time. Check the address, then continue.");
                             if !self.visitors.is_empty() {
                                 v.push(text(format!("Used by {}", self.visitors.join(", "))));
                             }
-                            v.push(row("Change the code", "", Kind::Button(true), Act::NewCode));
+                            v.push(button("Change code", true, Act::NewCode));
                         }
                         (None, Wifi::Online(_)) => v.push(text("Starting…")),
                         (None, Wifi::Failed(_)) if self.again.is_some() => v.push(text("Wi-Fi: trying again…")),
                         _ => v.push(text("Waiting for Wi-Fi.")),
                     }
                 }
-                self.paragraph(&mut v, "Use a browser for maps, routes, rides and settings. Anyone with the address can see your screen and location. Approve updates on this device.");
+                self.paragraph(&mut v, "Use a browser for maps, routes, rides and settings. Anyone with the address can see your screen and location. Approve updates on the unit.");
                 v
             }
             Page::About => {
@@ -1366,9 +1429,9 @@ impl<'a> App<'a> {
     fn region_state(&self, r: &RegionFile) -> String {
         let sum = self.storage.as_ref().and_then(|s| s.sum(&r.id)).cloned().unwrap_or_default();
         if sum.here == 0 {
-            return format!("{} squares, none here yet", r.squares.len());
+            return format!("Missing, {}", count(r.squares.len(), "square"));
         }
-        let what = if sum.complete { "Complete".into() } else { format!("{} of {}", sum.here, r.squares.len()) };
+        let what = if sum.complete { "Downloaded".into() } else { format!("{} of {}", sum.here, r.squares.len()) };
         format!("{what}, {}, {}", size(sum.bytes), month(sum.oldest))
     }
     /// What is marked to be deleted. Without any region on the list, "single" are all maps there are.
@@ -1389,10 +1452,10 @@ impl<'a> App<'a> {
     }
     fn along_text(&self) -> String {
         match self.along_plan() {
-            _ if self.progress.is_some() => "busy".into(),
-            Some(_) if !self.wifi_ready() => "no Wi-Fi".into(),
+            _ if self.progress.is_some() => "Wait".into(),
+            Some(_) if !self.wifi_ready() => "No Wi-Fi".into(),
             Some(p) => format!("{} tiles", p.tiles.len()),
-            None => "too long".into(),
+            None => "Too long".into(),
         }
     }
     /// For pictures of a page.
@@ -1474,6 +1537,15 @@ impl<'a> App<'a> {
         (TITLE_H + 8..314).contains(&y).then_some((100, y))
     }
 
+    /// What the buttons are on now, by its name; for the tests as well.
+    pub fn marked(&self) -> Option<String> {
+        if self.control {
+            return self.tile.and_then(|t| self.items().get(t).copied()).map(|i| self.name_of(i).into());
+        }
+        let o = self.pages.last()?;
+        self.rows(&o.page).into_iter().nth(o.selected?).map(|r| r.label)
+    }
+
     /// The buttons on a page: one on, or one back.
     pub fn select_next(&mut self, by: i32) {
         self.dirty = true;
@@ -1520,7 +1592,7 @@ impl<'a> App<'a> {
             let r = &rows[i];
             gap += height(r);
             let end = (i + 1 == rows.len() && by > 0 && o.scroll < limit) || (i == 0 && by < 0 && o.scroll > 0.0);
-            actionable(r) || end || (limit > 0.0 && gap >= 320 - TITLE_H - 2 * ROW_H && matches!(r.kind, Kind::Info | Kind::Text | Kind::Key(_)))
+            actionable(r) || end || (limit > 0.0 && gap >= 320 - TITLE_H - 2 * ROW_H && matches!(r.kind, Kind::Info | Kind::Text | Kind::Key(_) | Kind::Pair(..) | Kind::Lap(_)))
         });
         let grid = matches!(o.page, Page::Menu);
         let below = if pinned(&o.page, &rows) { MAIN_H } else { 0 };
@@ -1770,8 +1842,8 @@ impl<'a> App<'a> {
             Act::PickWay(i) => self.pick_way(i),
             Act::StartWay => self.start_way(now),
             Act::ShowPlace(p) => {
-                self.show_place(p, now);
                 self.back(true);
+                self.show_place(p, now);
             }
             Act::ForgetPlaces => {
                 self.goals.recent.clear();
@@ -1828,8 +1900,13 @@ impl<'a> App<'a> {
                 if y + h > TITLE_H && y < 320 {
                     match r.kind {
                         Kind::Picture(h) => self.draw_way(c, th, (y, h), o.selected == Some(i)),
+                        Kind::Code(ref a) => draw_code(c, a, y),
                         Kind::Heights => self.draw_heights(c, th, (SHEET.0, y, SHEET.1 - SHEET.0, HEIGHTS_H)),
                         _ => draw_row(c, f, th, r, y, o.selected == Some(i)),
+                    }
+                    // A section begins with a rule. Below the title there is one already.
+                    if matches!(r.kind, Kind::Head) && i > 0 && y + h <= 320 {
+                        c.rect(LEFT, y + 4, RIGHT - LEFT, 1, th.panel_text);
                     }
                     // Between rows, not below the last of a group.
                     if h == ROW_H && rows.get(i + 1).is_some_and(|n| height(n) == ROW_H) {
@@ -1850,8 +1927,8 @@ impl<'a> App<'a> {
             c.rect(0, 0, 240, TITLE_H, ground);
             c.rect(LEFT, TITLE_H - 2, RIGHT - LEFT, 2, th.panel_text);
             let x = 14.0;
-            c.line(P::new(x + 7.0, y - 7.0), P::new(x, y), 2.6, th.accent, 32);
-            c.line(P::new(x, y), P::new(x + 7.0, y + 7.0), 2.6, th.accent, 32);
+            c.line(P::new(x + 7.0, y - 7.0), P::new(x, y), 2.6, th.panel_text, 32);
+            c.line(P::new(x, y), P::new(x + 7.0, y + 7.0), 2.6, th.panel_text, 32);
             let title = self.title(&o.page);
             // Long names of regions in the smaller letters.
             let big = f.title.width(&title) <= 172;
@@ -1870,7 +1947,7 @@ impl<'a> App<'a> {
             let view = (320 - TITLE_H) as f32;
             let size = (view * view / (view + limit)).max(20.0);
             let at = TITLE_H as f32 + (view - size) * (o.scroll / limit).clamp(0.0, 1.0);
-            c.round_rect(235, at as i32, 3, size as i32, 1, th.panel_dim);
+            c.rect(235, at as i32, 3, size as i32, th.panel_dim);
         }
     }
 }
@@ -1897,7 +1974,7 @@ pub fn fitted(f: &Fonts, r: &Row) -> (String, String) {
         Kind::Main(_) => (f.text.fit(&r.label, 204), f.small.fit(&r.value, 90)),
         Kind::Go | Kind::Two(_) => fit_row(f, r, left, 213),
         Kind::Check(..) => fit_row(f, r, left, 196),
-        Kind::Way(..) => fit_row(f, r, left, 200),
+        Kind::Way(..) => fit_row(f, r, left, 202),
         Kind::Switch(_) => fit_row(f, r, left, 184),
         Kind::Radio(_) => fit_row(f, r, left, 202),
         _ => fit_row(f, r, left, RIGHT),
@@ -1910,17 +1987,39 @@ fn mix_line(th: &Theme) -> Color {
     mix(th.panel, th.panel_text, 5)
 }
 
-/// What cannot be undone is said in red.
+const FOR_GOOD: &str = "This cannot be undone.";
+/// What deletes, discards, forgets or starts over is said in red, and nothing else is.
 fn gone(a: &Act) -> bool {
-    matches!(a, Act::DeleteRegions(_) | Act::DeleteMap(_) | Act::DeleteRoute(_) | Act::DeleteRide(_) | Act::DeleteStockMap(_) | Act::DeleteSquare(_) | Act::DeleteProfile | Act::StartOver | Act::EndRide(false) | Act::ForgetSensor(_) | Act::Forget)
-        || matches!(a, Act::Open(Page::DiscardRide | Page::DeleteMap(_) | Page::DeleteRoute(_) | Page::DeleteRide(_) | Page::DeleteStockMap(_) | Page::DeleteSquare(_) | Page::DeleteRegions(_) | Page::DeleteProfile))
+    matches!(a, Act::DeleteRegions(_) | Act::DeleteMap(_) | Act::DeleteRoute(_) | Act::DeleteRide(_) | Act::DeleteStockMap(_) | Act::DeleteSquare(_) | Act::DeleteLetters)
+        || matches!(a, Act::DeleteProfile | Act::DropPage(_) | Act::Edit(_, _, crate::arrange::Edit::Remove) | Act::StartOver | Act::EndRide(false))
+        || matches!(a, Act::Forget | Act::ForgetSensor(_) | Act::ForgetPhone | Act::ForgetPlaces | Act::ForgetRegion(_) | Act::Mark(None))
+        || matches!(a, Act::Open(Page::DiscardRide | Page::DeleteMap(_) | Page::DeleteRoute(_) | Page::DeleteRide(_) | Page::DeleteStockMap(_) | Page::DeleteSquare(_)))
+        || matches!(a, Act::Open(Page::PickRegions(_) | Page::DeleteRegions(_) | Page::DeleteProfile | Page::ForgetPhone | Page::StartOver))
 }
 
+/// At the one of several that counts; the others have nothing there.
+fn tick(c: &mut Canvas, th: &Theme, y: f32) {
+    c.path([P::new(209.0, y), P::new(214.0, y + 5.5), P::new(223.5, y - 5.5)].into_iter().map(Some), 2.6, th.accent, 32);
+}
 fn can_be_done(r: &Row) -> bool {
     !matches!(r.act, Act::None) && !matches!(r.kind, Kind::Button(false) | Kind::Main(false))
 }
+/// What `a` says, for a camera: at most `CODE_MAX` letters. Up to 32, which every address has, a quarter of it may be unreadable.
+/// Dark on light also at night, because not every camera reads it the other way round.
+fn draw_code(c: &mut Canvas, a: &str, y: i32) {
+    use qrcodegen_no_heap::{Mask, QrCode, QrCodeEcc, Version};
+    const V: Version = Version::new(3);
+    // To look for the best of the eight masks takes 19 times as long, for every picture while the page moves. Readers cope with each.
+    let (mut work, mut code) = ([0; V.buffer_len()], [0; V.buffer_len()]);
+    let Ok(q) = QrCode::encode_text(a, &mut work, &mut code, QrCodeEcc::Medium, V, V, Some(Mask::new(0)), true) else { return };
+    let x = (240 - CODE_H) / 2;
+    c.rect(x, y, CODE_H, CODE_H, 0xFFFF);
+    for (i, j) in (0..CODE_N).flat_map(|j| (0..CODE_N).map(move |i| (i, j))).filter(|&(i, j)| q.get_module(i, j)) {
+        c.rect(x + (i + 4) * CODE_PX, y + (j + 4) * CODE_PX, CODE_PX, CODE_PX, 0);
+    }
+}
 fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bool) {
-    if let Kind::Gap | Kind::Picture(_) | Kind::Heights = r.kind {
+    if let Kind::Gap | Kind::Picture(_) | Kind::Heights | Kind::Code(_) = r.kind {
         return;
     }
     if selected && matches!(r.kind, Kind::Text | Kind::Key(_) | Kind::Head) {
@@ -1934,13 +2033,40 @@ fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bo
         if y + HEAD_H > 320 {
             return;
         }
-        f.small.draw(c, LEFT, y + HEAD_H - 4 - f.small.height, &f.small.fit(&r.label, 212), th.accent);
+        f.small.draw(c, LEFT, y + HEAD_H - 4 - f.small.height, &f.small.fit(&r.label, 212), th.panel_text);
         return;
     }
     if let Kind::Key(i) = r.kind {
-        c.round_rect(16, y + 6, 11, 11, 3, WAY_COLORS[i % 5]);
+        c.rect(LEFT, y + 6, 11, 11, WAY_COLORS[i % 5]);
         f.small.draw(c, 34, y + 4, &r.label, th.panel_text);
         f.small.draw_right(c, RIGHT, y + 4, &r.value, th.panel_dim);
+        return;
+    }
+    if let Kind::Pair(name, value) = &r.kind {
+        if selected {
+            c.rect(SHEET.0, y + 1, 4, ROW_H - 2, th.accent);
+        }
+        for (x, name, value) in [(LEFT, r.label.as_str(), &r.value), (LEFT + 109, *name, value)] {
+            f.small.draw(c, x, y + 4, name, th.panel_dim);
+            // The number large and its unit small, both on one line.
+            let (number, unit) = value.split_once(' ').unwrap_or((value, ""));
+            if number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '-')) {
+                let d = &f.digits[1];
+                let end = x + d.draw(c, x, y + ROW_H - 6 - d.height, number, th.panel_text);
+                f.small.draw(c, end + 4, y + ROW_H - 5 - f.small.height, unit, th.panel_text);
+            } else {
+                f.text.draw(c, x, y + ROW_H - 5 - f.text.height, &f.text.fit(value, 102), th.panel_text);
+            }
+        }
+        return;
+    }
+    if let Kind::Lap(more) = &r.kind {
+        let headed = r.label.parse::<u32>().is_err();
+        let ink = if headed { th.panel_dim } else { th.panel_text };
+        f.small.draw(c, LEFT, y + 4, &r.label, ink);
+        for (x, t) in [74, 130, 178, RIGHT].into_iter().zip(more) {
+            f.small.draw_right(c, x, y + 4, t, ink);
+        }
         return;
     }
     if let Kind::Main(ok) = r.kind {
@@ -1958,7 +2084,7 @@ fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bo
         f.small.draw(c, end + 8, mid - f.small.height / 2, &value, ink);
         return;
     }
-    let bg = if selected { mix(th.panel, th.panel_text, 4) } else { th.panel };
+    let bg = if selected { th.tile() } else { th.panel };
     if selected {
         c.rect(SHEET.0, y + 1, SHEET.1 - SHEET.0, ROW_H - 2, bg);
         c.rect(SHEET.0, y + 1, 5, ROW_H - 2, th.accent);
@@ -1977,35 +2103,28 @@ fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bo
             right = 213;
         }
         Kind::Switch(on) => {
-            c.round_rect(190, mid - 10, 36, 20, 10, if on { th.accent } else { mix(th.panel, th.panel_text, 17) });
-            c.disc(if on { 216.0 } else { 200.0 }, mid as f32 - 0.5, 7.6, th.panel);
+            c.rect(190, mid - 10, 36, 20, if on { th.accent } else { mix(th.panel, th.panel_text, 17) });
+            c.rect(if on { 209 } else { 193 }, mid - 7, 14, 14, th.panel);
             right = 184;
         }
         Kind::Radio(on) => {
-            // A tick at the one that counts, nothing at the others.
-            let (x, y) = (216.0, mid as f32);
             if on {
-                c.path([P::new(x - 7.0, y), P::new(x - 2.0, y + 5.5), P::new(x + 7.5, y - 5.5)].into_iter().map(Some), 2.6, th.accent, 32);
+                tick(c, th, mid as f32);
             }
             right = 202;
         }
         Kind::Check(on, _) => {
             let (x, y) = (214.0, mid as f32);
             let edge = if on { th.accent } else { mix(th.panel, th.panel_text, 17) };
-            c.round_rect(205, mid - 9, 19, 19, 5, edge);
+            c.rect(205, mid - 9, 19, 19, edge);
             if on {
                 c.path([P::new(x - 4.5, y + 0.5), P::new(x - 1.0, y + 4.0), P::new(x + 5.0, y - 3.0)].into_iter().map(Some), 2.2, th.panel, 32);
             } else {
-                c.round_rect(207, mid - 7, 15, 15, 3, bg);
+                c.rect(207, mid - 7, 15, 15, bg);
             }
             right = 196;
         }
-        Kind::Button(ok) => ink = match r.act {
-            _ if !ok => th.panel_dim,
-            Act::Edit(_, _, crate::arrange::Edit::Remove) => th.accent,
-            Act::Back | Act::Edit(..) | Act::Tool(_) | Act::Music(_) | Act::Do(Action::NorthUp | Action::WholeRoute) => th.panel_text,
-            _ => th.accent,
-        },
+        Kind::Button(ok) => ink = if !ok { th.panel_dim } else if gone(&r.act) { th.accent } else { th.panel_text },
         Kind::Signal(bars, locked) => {
             icons::signal(c, 214, mid, bars, th.panel_text, mix(th.panel, th.panel_text, 8));
             right = 198;
@@ -2015,16 +2134,16 @@ fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bo
             }
         }
         Kind::Progress(p) => {
-            c.round_rect(LEFT, mid + 12, 211, 4, 2, mix(th.panel, th.panel_text, 5));
-            c.round_rect(LEFT, mid + 12, ((211.0 * p) as i32).max(4), 4, 2, th.accent);
+            c.rect(LEFT, mid + 12, 211, 4, mix(th.panel, th.panel_text, 5));
+            c.rect(LEFT, mid + 12, ((211.0 * p) as i32).max(4), 4, th.accent);
         }
         Kind::Way(on, parts) => {
-            let (x, y1) = (215.0, mid as f32 - 5.0);
-            c.disc(x, y1, 8.0, if on { th.accent } else { mix_line(th) });
-            c.disc(x, y1, if on { 3.6 } else { 6.4 }, if on { th.panel } else { bg });
-            right = 200;
+            if on {
+                tick(c, th, mid as f32 - 5.0);
+            }
+            right = 202;
             let all = parts.iter().sum::<f32>();
-            c.round_rect(LEFT, y + ROW_H - 9, 211, 5, 2, mix_line(th));
+            c.rect(LEFT, y + ROW_H - 9, 211, 5, mix_line(th));
             let mut at = 0.0;
             for (i, m) in parts.iter().enumerate().filter(|_| all > 0.0) {
                 let (a, b) = ((at / all * 211.0) as i32, ((at + m) / all * 211.0) as i32);
@@ -2032,7 +2151,7 @@ fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bo
                 at += m;
             }
         }
-        Kind::Info | Kind::Text | Kind::Gap | Kind::Picture(_) | Kind::Heights | Kind::Head | Kind::Key(_) | Kind::Main(_) => {}
+        Kind::Info | Kind::Text | Kind::Gap | Kind::Picture(_) | Kind::Heights | Kind::Code(_) | Kind::Head | Kind::Key(_) | Kind::Pair(..) | Kind::Lap(_) | Kind::Main(_) => {}
     }
     let left = draw_mark(c, th, &r.mark, y, ROW_H, ink);
     let (label, value) = fit_row(f, r, left, right);
@@ -2045,8 +2164,65 @@ fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bo
         Kind::Way(..) => 5,
         _ => 0,
     };
+    // Where there is only something to read, that is the value; anywhere else the name says what a tap does.
+    let reads = matches!(r.act, Act::None) && matches!(r.kind, Kind::Info | Kind::Progress(_)) && !value.is_empty();
+    let (ink, more) = if reads { (th.panel_dim, th.panel_text) } else { (ink, th.panel_dim) };
     f.text.draw(c, left, mid - up - f.text.height / 2, &label, ink);
     if !value.is_empty() {
-        f.small.draw_right(c, right, mid - up - f.small.height / 2, &value, th.panel_dim);
+        f.small.draw_right(c, right, mid - up - f.small.height / 2, &value, more);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SCREEN_H, SCREEN_W};
+    use qrcodegen_no_heap::{Mask, QrCode, QrCodeEcc, Version};
+
+    fn at(address: &str) -> App<'static> {
+        let mut a = App::new(vec![], None);
+        a.wifi = Wifi::Online("Home".into());
+        a.settings.set(Setting::DebugPage, true);
+        a.debug_at = Some(address.into());
+        a.open_page(Page::Web);
+        a
+    }
+    fn code(a: &App) -> Option<String> {
+        a.rows(&Page::Web).into_iter().find_map(|r| if let Kind::Code(c) = r.kind { Some(c) } else { None })
+    }
+
+    #[test]
+    fn a_camera_reads_the_address_from_the_screen() {
+        // The longest address there is.
+        const LONG: &str = "https://255.255.255.255/999999";
+        for night in [false, true] {
+            let a = &mut at(LONG);
+            a.settings.set(Setting::Night, night);
+            assert_eq!(code(a).as_deref(), Some(LONG));
+            let mut px = vec![0x1234; SCREEN_W * SCREEN_H];
+            a.draw(&mut Canvas::new(&mut px, SCREEN_W, SCREEN_H), 5000);
+            let v = Version::new(3);
+            let (mut work, mut out) = (vec![0; v.buffer_len()], vec![0; v.buffer_len()]);
+            let q = QrCode::encode_text(LONG, &mut work, &mut out, QrCodeEcc::Medium, v, v, Some(Mask::new(0)), true).unwrap();
+            // These two squares name the level. The library's own answer about it forgets that they are stored with a pattern over them.
+            assert!(q.size() == CODE_N && [0, 1].map(|x| q.get_module(x, 8)) == [false, true], "a quarter of it may be unreadable");
+            let top: i32 = TITLE_H + LIST_TOP + a.rows(&Page::Web).iter().take_while(|r| !matches!(r.kind, Kind::Code(_))).map(height).sum::<i32>();
+            assert!(top + CODE_H <= SCREEN_H as i32, "all of it is in view at once");
+            // Every point of it, and the free edge around it, which is outside of the squares and so not dark.
+            for (x, y) in (0..CODE_H).flat_map(|y| (0..CODE_H).map(move |x| (x, y))) {
+                let dark = q.get_module(x.div_euclid(CODE_PX) - 4, y.div_euclid(CODE_PX) - 4);
+                let at = (top + y) * SCREEN_W as i32 + (SCREEN_W as i32 - CODE_H) / 2 + x;
+                assert_eq!(px[at as usize], if dark { 0 } else { 0xFFFF }, "{x}, {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_address_too_long_for_the_code_is_there_as_text() {
+        let long = format!("https://192.168.1.50/{}", "1".repeat(CODE_MAX));
+        assert!(code(&at(&long)).is_none() && at(&long).rows(&Page::Web).iter().any(|r| r.label == "https://192.168.1.50"));
+        let a = &mut at("https://192.168.1.50/123456");
+        a.debug_at = None;
+        assert!(code(a).is_none());
     }
 }

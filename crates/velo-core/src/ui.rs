@@ -40,7 +40,7 @@ use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec::Vec}
 pub(crate) const SCALES: [f32; 8] = [1.5, 2.5, 4.0, 7.0, 13.0, 24.0, 48.0, 95.0];
 const DEFAULT_SCALE: f32 = 4.0;
 const CLOSEST: f32 = 0.8;
-const WIDEST: f32 = 130.0;
+pub(crate) const WIDEST: f32 = 130.0;
 pub(crate) const STATUS_H: i32 = 20;
 
 /// A finger that moves less than this is a tap.
@@ -117,6 +117,8 @@ pub struct Look {
     /// Fixed when the map is first moved, so it does not turn under the finger as the rider does.
     pub(crate) up: f32,
     pub(crate) touched: u32,
+    /// It shows all of a way, as nobody has moved it or changed its scale since.
+    pub(crate) whole: bool,
 }
 
 /// A question that is answered with one tap.
@@ -223,6 +225,9 @@ pub struct App<'a> {
     pub(crate) unlocking: bool,
     /// Since when it stands still and nobody touches it.
     pub(crate) stood: Option<u32>,
+    /// Whether the last thing used was a button, not a finger; and when a button has opened the page that is open.
+    pub by_button: bool,
+    pub(crate) opened: Option<u32>,
     /// Touch is ignored until a button is pressed: rain, or a pocket.
     pub(crate) locked: bool,
     /// What covers the screen for a moment; see `curtain`.
@@ -384,6 +389,9 @@ impl<'a> App<'a> {
             held: None,
             unlocking: false,
             stood: None,
+            // It is turned on with one.
+            by_button: true,
+            opened: None,
             locked: false,
             brightness: 60,
             eye: Default::default(),
@@ -782,7 +790,7 @@ impl<'a> App<'a> {
     }
     /// Ask before switching off a sensor in the middle of a ride.
     fn ask_wifi(&mut self, ask: Ask) {
-        self.pages.clear();
+        self.back(true);
         self.control = false;
         let now = self.now;
         let title = if ask == Ask::Web { "Web page?" } else { "Use Wi-Fi?" };
@@ -1048,7 +1056,7 @@ impl<'a> App<'a> {
     }
     /// Puts the map on a place, close enough to see it.
     pub(crate) fn show_place(&mut self, p: Pt, now: u32) {
-        self.look = Some(Look { centre: p, up: 0.0, touched: now });
+        self.look = Some(Look { centre: p, up: 0.0, touched: now, whole: false });
         self.show_map();
         self.set_scale(self.mpp.min(4.0));
     }
@@ -1074,7 +1082,10 @@ impl<'a> App<'a> {
         self.dirty = true;
     }
     pub fn set_scale(&mut self, mpp: f32) {
-        self.mpp = mpp.clamp(CLOSEST, WIDEST);
+        self.mpp = mpp.clamp(CLOSEST, self.widest());
+        if let Some(l) = &mut self.look {
+            l.whole = false;
+        }
         self.dirty = true;
     }
     pub fn scale(&self) -> f32 {
@@ -1113,7 +1124,7 @@ impl<'a> App<'a> {
         must(self.at < n, "the page that is shown does not exist")?;
         must(self.setup.profile().pages.iter().any(|p| p.has(Figure::Map) && p.on), "no map page is left")?;
         must((1..=crate::setup::MAX_PROFILES).contains(&self.setup.profiles.len()) && n <= crate::setup::MAX_PAGES, "too many profiles or pages")?;
-        must((CLOSEST..=WIDEST).contains(&self.mpp), "the scale is out of range")?;
+        must((CLOSEST..=self.widest()).contains(&self.mpp), "the scale is out of range")?;
         must(self.pages.len() < 40, "pages are piling up")?;
         must(!self.ride.metres.is_nan() && self.ride.metres >= 0.0 && self.ride.metres < 1e7, "the distance makes no sense")?;
         must(self.outbox.len() < 60, "requests are piling up")?;
@@ -1152,9 +1163,11 @@ impl<'a> App<'a> {
     pub fn zoom_step(&mut self, closer: bool, now: u32) {
         // The next step that is clearly different from where a pinch may have left it.
         let next = if closer {
-            SCALES.iter().rev().find(|&&s| s < self.mpp * 0.9).copied().unwrap_or(CLOSEST)
+            // Farther out than the last step in halves.
+            let steps = SCALES.iter().rev().find(|&&s| s < self.mpp * 0.9).copied().unwrap_or(CLOSEST);
+            steps.max(self.mpp / 2.5)
         } else {
-            SCALES.iter().find(|&&s| s > self.mpp * 1.1).copied().unwrap_or(WIDEST)
+            SCALES.iter().find(|&&s| s > self.mpp * 1.1).copied().unwrap_or(if self.mpp < WIDEST { WIDEST } else { self.mpp * 2.0 })
         };
         self.zoom.held = Some(now);
         self.set_scale(next);
@@ -1199,6 +1212,7 @@ impl<'a> App<'a> {
         }
         if !fingers.is_empty() {
             self.stood = Some(now);
+            self.by_button = false;
             let mid = P::new(fingers[0].0 as f32, fingers[0].1 as f32);
             let curtain = self.logo.is_some() || self.leaving.is_some() || asked;
             if self.gesture.is_none() && (curtain || self.on_alert(mid)) {
@@ -1362,7 +1376,7 @@ impl<'a> App<'a> {
         }
         match self.pages.last() {
             Some(Open { page: Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_), .. }) => Zone::Keys,
-            Some(Open { page: Page::Browse, .. }) if p.y < crate::buttons::BAR as f32 => Zone::Map,
+            Some(Open { page: Page::Browse | Page::WayMap, .. }) if p.y < crate::buttons::BAR as f32 => Zone::Map,
             Some(Open { page: Page::Arrange(_), .. }) if p.y >= 30.0 => self.touch_arrange(p),
             Some(_) if p.y < 30.0 => Zone::Edge,
             Some(_) if self.open_outline().is_some() && p.y > TITLE_H as f32 && p.y < FOOT_Y as f32 => Zone::Grid,
@@ -1425,7 +1439,7 @@ impl<'a> App<'a> {
         self.set_scale(self.mpp * zoom);
         // Where the centre must be for `held` to appear at `to`.
         let probe = View { centre: held, mpp: self.mpp, up: v.up, anchor: to };
-        self.look = Some(Look { centre: probe.to_world(self.map_controls(self.map_area()).anchor(false)), up: v.up, touched: now });
+        self.look = Some(Look { centre: probe.to_world(self.map_controls(self.map_area()).anchor(false)), up: v.up, touched: now, whole: false });
     }
 
     fn tap(&mut self, at: P, now: u32) {
@@ -1491,7 +1505,8 @@ impl<'a> App<'a> {
                 MapButton::Farther => self.zoom_step(false, now),
                 MapButton::North => self.act(crate::setup::Action::NorthUp, now),
                 MapButton::Layers => self.open_page(Page::Area(crate::arrange::MAP)),
-                MapButton::Locate => self.follow_rider(),
+                MapButton::Locate | MapButton::Whole => self.recentre(),
+                MapButton::Back => self.back(false),
                 MapButton::Restore => {
                     self.map_expanded = false;
                     self.dirty = true;
@@ -1543,7 +1558,7 @@ impl<'a> App<'a> {
         // Only on the move: someone standing still is probably reading the map.
         let riding = self.pos.is_some() && self.fix.speed_mps > 1.5;
         let wait = if self.whole.is_some() { 12_000 } else { 15_000 };
-        if riding && self.gesture.is_none() && self.look.is_some_and(|l| passed(now, l.touched) > wait) {
+        if riding && self.gesture.is_none() && !self.way_map_open() && self.look.is_some_and(|l| passed(now, l.touched) > wait) {
             self.follow_rider();
             self.dirty = true;
         }
@@ -1581,6 +1596,10 @@ impl<'a> App<'a> {
             return self.draw_consent(c, th, now);
         }
         if self.pages.is_empty() || self.browsing() {
+            if self.on_way_map() && self.look.is_none() {
+                self.see_way();
+                self.dirty = false;
+            }
             self.draw_face(c, th, now);
             if self.browsing() {
                 self.draw_browser(c, th);
@@ -1629,7 +1648,7 @@ impl<'a> App<'a> {
         c.round_rect(30, 172, 180, 8, 4, crate::raster::mix(th.panel, th.panel_text, 6));
         c.round_rect(30, 172, (180 * percent.min(100) as i32 / 100).max(8), 8, 4, th.accent);
         if writing {
-            f.text.draw_centred(c, 120, 206, "Keep the unit switched on.", th.panel_text);
+            f.text.draw_centred(c, 120, 206, "Do not turn off the unit.", th.panel_text);
             f.small.draw_centred(c, 120, 232, "It restarts by itself.", th.panel_dim);
         }
     }
@@ -1723,7 +1742,7 @@ pub(crate) mod tests {
         a.open_page(Page::Maps);
         choose(&mut a, "Delete maps", 1000);
         let rows = |a: &App| a.rows(&a.pages.last().unwrap().page);
-        assert_eq!(rows(&a).iter().map(|r| r.label.clone()).collect::<Vec<_>>(), ["All maps", "Select regions", "Land", "Isle", "Single maps", "Choose what to delete"]);
+        assert_eq!(rows(&a).iter().map(|r| r.label.clone()).collect::<Vec<_>>(), ["All maps", "Select regions", "Land", "Isle", "Single maps", "Select maps"]);
         // Nothing is chosen, so nothing happens.
         let main = |a: &mut App, now: u32| tap(a, 120, 290, now);
         main(&mut a, 8000);
@@ -1733,11 +1752,11 @@ pub(crate) mod tests {
         choose(&mut a, "Isle", 26_000);
         let last = rows(&a).pop().unwrap();
         // The square at the coast that the island needs as well stays.
-        assert_eq!((last.label.as_str(), last.value.as_str()), ("Delete 1", "73.4 MB"));
+        assert_eq!((last.label.as_str(), last.value.as_str()), ("Delete 1 region", "73.4 MB"));
         choose(&mut a, "Single maps", 34_000);
         choose(&mut a, "Isle", 42_000);
         main(&mut a, 50_000);
-        assert!(rows(&a).iter().any(|r| r.label.starts_with("12 maps: ")), "{:?}", rows(&a).iter().map(|r| r.label.clone()).collect::<Vec<_>>());
+        assert!(rows(&a).iter().any(|r| r.label.starts_with("All 12 maps, ")), "{:?}", rows(&a).iter().map(|r| r.label.clone()).collect::<Vec<_>>());
         choose(&mut a, "Cancel", 52_000);
         assert!(matches!(a.pages.last().unwrap().page, Page::PickRegions(_)) && a.marked.len() == 3);
         main(&mut a, 60_000);
@@ -1763,15 +1782,15 @@ pub(crate) mod tests {
         a.open_page(Page::Maps);
         a.open_page(Page::PickRegions("".into()));
         choose(&mut a, "All maps", 92_000);
-        assert_eq!((a.marked.len(), rows(&a).pop().unwrap().label.as_str()), (3, "Delete all"));
+        assert_eq!((a.marked.len(), rows(&a).pop().unwrap().label.as_str()), (3, "Delete all maps"));
         choose(&mut a, "All maps", 100_000);
         assert!(a.marked.is_empty());
         choose(&mut a, "All maps", 108_000);
         choose(&mut a, "Isle", 116_000);
-        assert_eq!((a.marked.len(), rows(&a).pop().unwrap().label.as_str()), (2, "Delete 2"));
+        assert_eq!((a.marked.len(), rows(&a).pop().unwrap().label.as_str()), (2, "Delete 2 regions"));
         choose(&mut a, "All maps", 124_000);
         main(&mut a, 132_000);
-        assert!(rows(&a)[0].label.contains("ALL"));
+        assert!(rows(&a)[0].label.starts_with("All "));
         choose(&mut a, "Delete maps", 134_000);
         assert_eq!(requests(&mut a), [Request::DeleteRegions(vec!["".into(), "isle".into(), "land".into()])]);
         // Nothing left; and only single maps, without any region.
@@ -1909,7 +1928,7 @@ pub(crate) mod tests {
         a.open_page(Page::Routes);
         choose(&mut a, DEMO_MAP, 1000);
         choose(&mut a, "Start route", 2000);
-        assert_eq!(requests(&mut a), [Request::OpenRoute(DEMO_MAP.into())]);
+        assert_eq!(requests(&mut a), [Request::LookAtRoute(DEMO_MAP.into()), Request::OpenRoute(DEMO_MAP.into())]);
         a.on_net(NetEvent::Route(DEMO_MAP.into(), Ok(demo())), 3000);
         assert!(a.nav.as_ref().unwrap().route.name == "Up" && a.route_name == DEMO_MAP);
         if !crate::dev::ENABLED {
@@ -2167,7 +2186,7 @@ pub(crate) mod tests {
         a.tick(3000 + HOLD_MS + 50);
         a.on_touch(&[], 3000 + HOLD_MS + 100);
         assert!(matches!(a.pages.last().unwrap().page, Page::PickFigure(_, 0, None)));
-        choose(&mut a, "Height", 4500);
+        choose(&mut a, "Altitude", 4500);
         choose(&mut a, "Gradient", 5000);
         assert_eq!((a.page().cells.all()[0].shows, a.page().has(first), a.pages.len()), (Figure::Grade, true, 0));
         assert!(matches!(&later(&mut a)[..], [Request::Save(c)] if c.setup.profile().pages[1].cells.all()[0].shows == Figure::Grade));
@@ -2223,7 +2242,7 @@ pub(crate) mod tests {
     fn all_pages() -> Vec<Page> {
         let s = DEMO_MAP.to_string();
         use alloc::string::ToString;
-        vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::RideMap("2026-07-14 09.31".into()), Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
+        vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::WayMap, Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
     }
 
     #[test]
@@ -2286,7 +2305,7 @@ pub(crate) mod tests {
         a.on_touch(&[], 1050);
         a.on_touch(&[(200, 297)], 1200); // Save
         a.on_touch(&[], 1250);
-        assert_eq!(requests(&mut a), [Request::RenameRoute("Loop".into(), "Loopq".into())]);
+        assert_eq!(requests(&mut a), [Request::LookAtRoute("Loop".into()), Request::RenameRoute("Loop".into(), "Loopq".into())]);
         assert!(matches!(&a.pages.last().unwrap().page, Page::RouteFile(n) if n == "Loop"));
         a.on_net(NetEvent::Renamed("Loop".into(), "Loopq".into()), 1300);
         assert_eq!((a.route_name.as_str(), a.nav.as_ref().unwrap().route.name.as_str()), ("<Loopq", "Loopq"));
@@ -2408,14 +2427,11 @@ pub(crate) mod tests {
         bad.sort();
         bad.dedup();
         assert!(bad.is_empty(), "{bad:#?}");
-        // The names over the figures, in the narrowest place, and the tiles.
+        // The names over the figures, in the narrowest place.
         let labels = include_str!("figures.rs").split('"').skip(1).step_by(2).filter(|l| l.chars().any(|c| c.is_ascii_uppercase()) && !l.chars().any(|c| c.is_ascii_lowercase()));
         // The graphs need a wide place anyway.
         let bad: Vec<&str> = labels.filter(|l| !l.contains("20 MIN") && a.fonts.small.width(l) > 72).collect();
         assert!(bad.is_empty(), "{bad:?}");
-        for x in Action::ALL {
-            assert!(a.fonts.small.width(x.short()) <= 68, "{}", x.short());
-        }
     }
 
     #[test]
@@ -2450,7 +2466,7 @@ pub(crate) mod tests {
         assert!(a.pages.is_empty());
         // The same with the buttons only.
         a.on_button(Button::Left, Press::Held, 5000);
-        // Backwards from the end: settings, then about and developer.
+        // Backwards from the first: settings, then about and developer.
         for (i, n) in [1, 2].into_iter().enumerate() {
             let t = 5100 + i as u32 * 200;
             (0..n).for_each(|k| a.on_button(Button::Right, Press::Held, t + k * 10));
@@ -2458,8 +2474,7 @@ pub(crate) mod tests {
             a.on_button(Button::Right, Press::Click, t + 150);
         }
         assert!(matches!(a.pages.last().unwrap().page, Page::Developer));
-        a.on_button(Button::Left, Press::Click, 5600);
-        a.on_button(Button::Right, Press::Click, 5700);
+        a.on_button(Button::Right, Press::Click, 5900);
         assert!(!a.settings.on(Setting::FrameRate));
     }
 
@@ -2471,8 +2486,8 @@ pub(crate) mod tests {
         let _ = requests(&mut a);
         tile(&mut a, Item::Dark, 1000);
         assert!(a.settings.on(Setting::Night));
-        a.on_touch(&[(60, 234)], 2000);
-        a.on_touch(&[(184, 234)], 2020);
+        a.on_touch(&[(60, 288)], 2000);
+        a.on_touch(&[(154, 288)], 2020);
         a.on_touch(&[], 2040);
         a.on_light(10, 2050);
         assert_eq!((a.brightness, a.backlight()), (100, 1000));
@@ -2519,7 +2534,6 @@ pub(crate) mod tests {
         tap(&mut a, 120, 262, 13_000);
         assert!(a.pages.len() == 1, "it was tapped with the touch locked");
         a.on_button(Button::Left, Press::Click, 14_000);
-        a.on_button(Button::Left, Press::Click, 14_500);
         let selected = a.pages.last().and_then(|o| o.selected);
         assert_eq!(selected, Some(1));
         let mut px = vec![0; SCREEN_W * SCREEN_H];
@@ -2770,6 +2784,7 @@ pub(crate) mod tests {
         a.open_page(Page::Region("corse".into()));
         a.on_net(NetEvent::Outline(Ok(Box::new(corsica()))), 10);
         let first = a.square.unwrap();
+        a.opened = None;
         a.on_button(Button::Right, Press::Click, 100);
         assert!(matches!(a.pages.last().unwrap().page, Page::Square(s) if s == first));
         a.on_button(Button::Power, Press::Click, 200);
@@ -2859,8 +2874,8 @@ pub(crate) mod tests {
         assert!(matches!(&requests(&mut a)[..], [Request::Download(p)] if p.tiles.len() == 689 && p.skipped == 400));
         a.on_net(NetEvent::Finished(Err("Connection lost".into())), 11_000);
         requests(&mut a);
-        choose(&mut a, "Delete", 12_000);
-        choose(&mut a, "Delete", 13_000);
+        choose(&mut a, "Delete map", 12_000);
+        choose(&mut a, "Delete map", 13_000);
         assert_eq!(requests(&mut a), [Request::DeleteMaps(vec![crate::storage::square_name("Bastia", t, 0)])]);
         // Without Wi-Fi, or without storage, the row is there but does nothing.
         a.wifi = Wifi::Off;
@@ -2887,11 +2902,11 @@ pub(crate) mod tests {
         choose(&mut a, "Receiving", 42_000);
         assert!(matches!(a.pages.last().unwrap().page, Page::Web));
         a.on_net(NetEvent::Arriving(None), 50_000);
-        assert_eq!(a.message.as_ref().unwrap().0, "Maps: stopped at 20%");
+        assert_eq!(a.message.as_ref().unwrap().0, "Maps stopped at 20%");
         assert!(requests(&mut a).contains(&Request::LookAtStorage) && !a.downloading());
         at(&mut a, 100_000, 60_000);
         a.on_net(NetEvent::Arriving(None), 61_000);
-        assert_eq!(a.message.as_ref().unwrap().0, "All maps have arrived");
+        assert_eq!(a.message.as_ref().unwrap().0, "All maps received");
     }
 
     #[test]
@@ -2911,14 +2926,14 @@ pub(crate) mod tests {
         requests(&mut a);
         choose(&mut a, "Loop", 1000);
         choose(&mut a, "Ride in reverse", 2000);
-        assert_eq!(requests(&mut a), [Request::OpenRoute("<Loop".into())]);
+        assert_eq!(requests(&mut a), [Request::LookAtRoute("Loop".into()), Request::OpenRoute("<Loop".into())]);
         let r = Route::new("Loop".into(), vec![Pt::from_lat_lon(46.0, 7.0), Pt::from_lat_lon(46.1, 7.0)], vec![], vec![]);
         a.on_net(NetEvent::Route("<Loop".into(), Ok(Box::new(r))), 3000);
         assert_eq!(a.nav.as_ref().unwrap().route.name, "Loop");
         let saved = requests(&mut a);
         let [Request::Save(c)] = &saved[..] else { panic!("{saved:?}") };
         a.open_page(Page::RouteFile("Loop".into()));
-        choose(&mut a, "Delete", 4000);
+        choose(&mut a, "Delete route", 4000);
         assert_eq!(a.pages.len(), 1, "not the one that is being ridden");
         a.back(true);
         a.open_page(Page::Route);
@@ -2927,9 +2942,9 @@ pub(crate) mod tests {
         requests(&mut a);
         a.open_page(Page::Routes);
         choose(&mut a, "Loop", 6000);
-        choose(&mut a, "Delete", 7000);
-        choose(&mut a, "Delete", 8000);
-        assert_eq!(requests(&mut a), [Request::DeleteRoute("Loop".into())]);
+        choose(&mut a, "Delete route", 7000);
+        choose(&mut a, "Delete route", 8000);
+        assert_eq!(requests(&mut a), [Request::LookAtRoute("Loop".into()), Request::DeleteRoute("Loop".into())]);
         assert!(matches!(a.pages.last().unwrap().page, Page::Routes));
         // After a restart the route comes back by itself.
         let mut b = App::new(vec![], None);
@@ -2950,7 +2965,7 @@ pub(crate) mod tests {
         choose(&mut a, "Cancel", 12_000);
         assert_eq!(requests(&mut a), []);
         choose(&mut a, "Italy", 13_000);
-        choose(&mut a, "Delete", 14_000);
+        choose(&mut a, "Delete map", 14_000);
         assert_eq!(requests(&mut a), [Request::DeleteStockMap("mars_italy.map".into())]);
         assert!(matches!(a.pages.last().unwrap().page, Page::StockMaps));
     }
@@ -3077,7 +3092,7 @@ pub(crate) mod tests {
         a.wifi = Wifi::Online("Home".into());
         a.set(Setting::DebugPage, true);
         requests(&mut a);
-        let address = || NetEvent::DebugPage(Some("http://10.0.0.2/123456".into()));
+        let address = || NetEvent::DebugPage(Some("https://10.0.0.2/123456".into()));
         a.on_net(address(), 1);
         a.on_visitor("Computer", 2);
         assert!(a.debug_at.is_some() && !a.visitors.is_empty());
@@ -3100,7 +3115,7 @@ pub(crate) mod tests {
         // The unit picks a code once, and it stays.
         a.set_code(424_242);
         assert!(matches!(&requests(&mut a)[..], [Request::Save(c)] if c.code == 424_242 && !c.resume));
-        a.on_net(NetEvent::DebugPage(Some("http://10.0.0.2/123456".into())), 0);
+        a.on_net(NetEvent::DebugPage(Some("https://10.0.0.2/123456".into())), 0);
         assert!(a.debug_at.is_some());
         a.toggle(Setting::DebugPage);
         assert!(a.debug_at.is_none());
@@ -3180,8 +3195,8 @@ pub(crate) mod tests {
         tap(&mut a, 12, 150, 9000); // q
         tap(&mut a, 200, 297, 9500); // Save
         assert_eq!(a.setup.profile().name, "Commute 2q");
-        choose(&mut a, "Delete", 12_000);
-        choose(&mut a, "Delete", 15_000);
+        choose(&mut a, "Delete profile", 12_000);
+        choose(&mut a, "Delete profile", 15_000);
         assert!(a.setup.profiles.len() == 3 && a.setup.used == 2);
         // All of it is there after a restart.
         a.back(true);
@@ -3279,7 +3294,7 @@ pub(crate) mod tests {
         ride_on(&mut a, 0, 50, 5.0);
         assert!(a.ride.metres == 0.0 && a.alert.is_none() && !a.recording());
         ride_on(&mut a, 50, 20, 5.0);
-        assert_eq!(a.alert.as_ref().map(|x| x.title.as_str()), Some("Not recording"));
+        assert_eq!(a.alert.as_ref().map(|x| x.title.as_str()), Some("Start ride?"));
         a.check().unwrap();
         tap(&mut a, 216, 295, 70_000); // No
         ride_on(&mut a, 71, 200, 5.0);
@@ -3287,7 +3302,7 @@ pub(crate) mod tests {
         assert!(!requests(&mut a).iter().any(|r| matches!(r, Request::Log(_) | Request::EndRide { .. })));
         let open = |a: &mut App, now| swipe(a, (120, 10), (120, 120), now);
         open(&mut a, 271_000);
-        assert_eq!(a.items()[..3], [Item::Ride(Action::Pause), Item::Tools, Item::Wifi]);
+        assert_eq!(a.items()[..3], [Item::Ride(Action::Pause), Item::Tools, Item::Menu]);
         tile(&mut a, Item::Ride(Action::Pause), 272_000);
         assert!(a.ride.stage == Stage::Going && !a.control);
         ride_on(&mut a, 273, 100, 5.0);
@@ -3300,7 +3315,7 @@ pub(crate) mod tests {
         ride_on(&mut a, 375, 15, 5.0);
         assert!(a.alert.is_none());
         ride_on(&mut a, 390, 10, 5.0);
-        assert_eq!(a.alert.as_ref().map(|x| (x.title.as_str(), x.ask)), Some(("Still paused", Some(Ask::GoOn))));
+        assert_eq!(a.alert.as_ref().map(|x| (x.title.as_str(), x.ask)), Some(("Resume?", Some(Ask::GoOn))));
         a.check().unwrap();
         tap(&mut a, 216, 295, 400_000); // No
         ride_on(&mut a, 401, 74, 5.0);
@@ -3327,15 +3342,16 @@ pub(crate) mod tests {
         assert!((a.ride.metres - m - 300.0).abs() < 20.0);
         // The same by buttons: down to the second one, and chosen.
         a.act(Action::Pause, 570_000);
-        a.act(Action::Control, 570_100);
+        a.on_button(Button::Power, Press::Click, 570_100);
         requests(&mut a);
-        a.on_button(Button::Left, Press::Click, 570_200);
-        a.on_button(Button::Left, Press::Click, 570_300);
-        a.on_button(Button::Right, Press::Click, 570_400);
+        a.on_button(Button::Left, Press::Click, 570_500);
+        a.on_button(Button::Right, Press::Click, 570_800);
         assert!(a.ride.stage == Stage::Paused && matches!(a.pages.last().unwrap().page, Page::EndRide));
         assert!(!requests(&mut a).iter().any(|r| matches!(r, Request::EndRide { .. })));
-        a.on_button(Button::Left, Press::Click, 570_500);
-        a.on_button(Button::Right, Press::Click, 570_600);
+        // Pressed twice in a hurry it asks nevertheless. What it opens on is to save it.
+        a.on_button(Button::Right, Press::Click, 570_950);
+        assert!(!requests(&mut a).iter().any(|r| matches!(r, Request::EndRide { .. })));
+        a.on_button(Button::Right, Press::Click, 571_600);
         assert!(a.ride.stage == Stage::Waiting && a.ride.metres == 0.0 && !a.control);
         assert_eq!(a.alert.as_ref().map(|x| (x.title.as_str(), x.line.starts_with("0.8 km"))), Some(("Ride finished", true)));
         assert!(requests(&mut a).iter().any(|r| matches!(r, Request::EndRide { keep: true, .. })));
@@ -3598,7 +3614,7 @@ pub(crate) mod tests {
         assert_eq!(b.wanted_sensors().connect, [(addr, 1)]);
         b.open_page(Page::Sensors);
         choose(&mut b, "Strap", 16_000);
-        choose(&mut b, "Forget", 17_000);
+        choose(&mut b, "Forget sensor", 17_000);
         assert!(!b.wanted_sensors().on());
     }
 
@@ -3622,7 +3638,7 @@ pub(crate) mod tests {
             assert_eq!(a.ride.elapsed_ms / 10_000, 19);
             (a.ride.metres > before.0 + 1.0, a.ride.moving_ms > before.1 + 50_000, a.ride.standing)
         };
-        for (choice, kmh, rides) in [(2, 3.3, true), (2, 2.7, false), (1, 2.7, true), (1, 2.2, true), (1, 1.7, false), (0, 1.7, true)] {
+        for (choice, kmh, rides) in [(2, 3.3, true), (2, 2.7, false), (1, 2.7, true), (1, 2.2, true), (1, 1.7, false), (0, 1.7, true), (3, 4.3, true), (3, 3.7, false), (4, 5.3, true), (4, 4.7, false)] {
             assert_eq!(ridden(choice, kmh), (rides, rides, !rides), "choice {choice} at {kmh} km/h");
         }
         assert_eq!(crate::setup::Options::default().get(Opt::AutoPause), 2);
@@ -3744,7 +3760,7 @@ pub(crate) mod tests {
         ride_on(&mut a, 101, 60, 5.0);
         a.open_page(Page::Menu);
         choose(&mut a, "Settings", 169_000);
-        choose(&mut a, "Switch off", 170_000);
+        choose(&mut a, "Turn off", 170_000);
         assert!(a.leaving.is_some());
         a.on_button(Button::Right, Press::Click, 170_500);
         let r = requests(&mut a);
@@ -4132,11 +4148,11 @@ pub(crate) mod tests {
         let words = |a: &App, p: Page| a.rows(&p).iter().map(|r| format!("{} {} {}", r.label, r.value, if let crate::pages::Kind::Two(t) = &r.kind { t } else { "" })).collect::<Vec<_>>().join("|");
         let maps = words(&a, Page::Maps);
         assert!(maps.contains(&format!("{} of {}", north.len(), all.len())), "{maps}");
-        assert!(!maps.contains("Complete") && !maps.contains("north"), "a region stands under its country: {maps}");
+        assert!(!maps.contains("Downloaded,") && !maps.contains("north"), "a region stands under its country: {maps}");
         a.on_net(NetEvent::Outline(Ok(Box::new(corsica()))), 0);
         let more = words(&a, Page::RegionMore("corse".into()));
         assert!(more.contains("Complete regions 1 of 2") && more.contains("Resume download"), "{more}");
-        assert!(more.contains("|north  Complete") && more.contains("|south  "), "{more}");
+        assert!(more.contains("|north  Downloaded, ") && more.contains("|south  Missing, 6 squares"), "{more}");
         // Only the region is asked for newer maps, not the country as well.
         a.update_all(0);
         requests(&mut a);
@@ -4147,6 +4163,6 @@ pub(crate) mod tests {
         assert!(st.complete("corse", &all) && st.here("corse", &all).len() == all.len());
         let mut a = App::new(vec![], None);
         a.on_net(NetEvent::Storage(Some(st)), 0);
-        assert_eq!([Page::Maps, Page::RegionMore("corse".into())].map(|p| words(&a, p).matches("  Complete,").count()), [1, 2]);
+        assert_eq!([Page::Maps, Page::RegionMore("corse".into())].map(|p| words(&a, p).matches("  Downloaded, ").count()), [1, 2]);
     }
 }

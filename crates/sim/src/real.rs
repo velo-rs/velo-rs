@@ -194,7 +194,7 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
     u.stand(home, 10);
     u.sounds.clear();
     let mut route = Route::new(String::new(), vec![], vec![], vec![]);
-    u.repeat(name, |r| route = r.clone());
+    u.repeat(name, |r| route = crate::memory::aside(|| r.clone()));
     if route.pts.len() < 2 {
         return Err("no route".into());
     }

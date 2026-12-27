@@ -43,7 +43,7 @@ pub(crate) const CURSOR: [(&str, Cursor); 9] = [
     ("Move left", Cursor::Pan(-1, 0)),
     ("Choose point", Cursor::Place),
     ("Map download", Cursor::Square),
-    ("Recenter", Cursor::Centre),
+    ("Recentre", Cursor::Centre),
 ];
 
 impl App<'_> {
@@ -54,7 +54,7 @@ impl App<'_> {
             tool(if self.map_expanded { "Restore page" } else { "Full screen map" }, Tool::Expand),
             button(if self.settings.on(Setting::NorthUp) { "Heading up" } else { "North up" }, true, Act::Do(Action::NorthUp)),
             go("Map layers", String::new(), Page::Area(crate::arrange::MAP)),
-            tool("Recenter", Tool::Centre),
+            tool("Recentre map", Tool::Centre),
             button("Whole route", self.followed().is_some(), Act::Do(Action::WholeRoute)),
             go("Navigation", String::new(), self.card_page()),
             button("Dismiss cue", self.hint.is_some_and(|h| self.hushed != Some(h.0.0)), Act::Tool(Tool::Dismiss)),
@@ -100,7 +100,7 @@ impl App<'_> {
     }
 
     pub(crate) fn browsing(&self) -> bool {
-        self.pages.last().is_some_and(|o| matches!(o.page, Page::Browse))
+        self.pages.last().is_some_and(|o| matches!(o.page, Page::Browse | Page::WayMap))
     }
 
     pub(crate) fn cursor(&self) -> usize {
@@ -135,14 +135,24 @@ impl App<'_> {
             }
             Cursor::Place => self.open_page(Page::Place(v.centre)),
             Cursor::Square => self.open_square(square_at(v.centre)),
-            Cursor::Centre => self.follow_rider(),
+            Cursor::Centre => self.recentre(),
+        }
+    }
+
+    fn cursor_name(&self) -> &'static str {
+        match CURSOR[self.cursor()] {
+            (_, Cursor::Centre) if self.pages.iter().any(|o| matches!(o.page, Page::RideFile(_))) => "Whole ride",
+            (_, Cursor::Centre) if self.on_way_map() => "Whole route",
+            (name, _) => name,
         }
     }
 
     pub(crate) fn draw_browser(&self, c: &mut Canvas, th: &Theme) {
         let (bg, ink) = th.strong_tile();
         let p = self.view().anchor;
-        for (color, width) in [(0xffff, 5.0), (0, 2.5)] {
+        // The cross is where a point is chosen with the buttons. A finger does without it, and sees all of the way.
+        let cross = !self.on_way_map() || self.by_button;
+        for (color, width) in [(0xffff, 5.0), (0, 2.5)].into_iter().filter(|_| cross) {
             for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
                 let at = |r: f32| P::new(p.x + r * dx, p.y + r * dy);
                 c.line(at(5.0), at(14.0), width, color, 32);
@@ -150,10 +160,11 @@ impl App<'_> {
         }
         let f = &self.fonts.text;
         let y = BAR + (320 - BAR - f.height) / 2;
-        c.rect(0, BAR, 80, 320 - BAR, th.panel);
+        c.rect(0, BAR, 80, 320 - BAR, th.card);
+        c.rect(0, BAR, 80, 1, th.gap);
         c.rect(80, BAR, 160, 320 - BAR, bg);
-        f.draw_centred(c, 40, y, "Next", th.panel_text);
-        f.draw_centred(c, 160, y, CURSOR[self.cursor()].0, ink);
+        f.draw_centred(c, 40, y, "Next", th.card_text);
+        f.draw_centred(c, 160, y, self.cursor_name(), ink);
     }
 }
 
@@ -171,8 +182,10 @@ mod tests {
 
     fn clicks(a: &mut App, keys: &[Button]) {
         for &b in keys {
-            a.on_button(b, Press::Click, 500);
-            a.on_button(b, Press::Released, 510);
+            // One after the other, no faster than somebody reads.
+            let now = a.stood.unwrap_or(0) + 500;
+            a.on_button(b, Press::Click, now);
+            a.on_button(b, Press::Released, now + 10);
         }
     }
 
@@ -196,7 +209,7 @@ mod tests {
         a.on_button(Right, Press::Held, 100);
         a.on_button(Right, Press::Released, 150);
         assert!(a.locked);
-        clicks(&mut a, &[Power, Left, Left, Right]);
+        clicks(&mut a, &[Power, Left, Right]);
         assert!(matches!(a.pages.last().unwrap().page, Page::Tools));
         choose(&mut a, "Browse map");
         let (original, scale) = (a.view().centre, a.scale());
@@ -210,7 +223,7 @@ mod tests {
         clicks(&mut a, &[Power, Power]);
         choose(&mut a, "Full screen map");
         assert!(a.map_expanded && a.pages.is_empty());
-        clicks(&mut a, &[Power, Left, Left, Right]);
+        clicks(&mut a, &[Power, Left, Right]);
         choose(&mut a, "Restore page");
         assert!(a.pages.is_empty() && !a.map_expanded && a.locked);
     }
@@ -255,23 +268,26 @@ mod tests {
         a.locked = true;
         clicks(&mut a, &[Power]);
         for (i, item) in a.items().iter().enumerate() {
-            clicks(&mut a, &[Left]);
+            // It opens on the first one.
             assert_eq!(a.tile, Some(i));
             if *item == Item::Brightness {
                 let b = a.brightness;
                 clicks(&mut a, &[Right]);
                 assert!(!a.settings.on(Setting::AutoLight) && b != a.brightness);
             }
+            if i + 1 < a.items().len() {
+                clicks(&mut a, &[Left]);
+            }
         }
         clicks(&mut a, &[Right]);
         assert!(matches!(a.pages.last().unwrap().page, Page::Profiles));
         clicks(&mut a, &[Power, Power]);
         for item in a.items() {
-            clicks(&mut a, &[Left]);
             if item == Item::Quiet {
                 clicks(&mut a, &[Right]);
                 break;
             }
+            clicks(&mut a, &[Left]);
         }
         assert!(a.locked && !a.control && matches!(a.pages.last().unwrap().page, Page::Phone));
     }

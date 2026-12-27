@@ -142,13 +142,13 @@ impl App<'_> {
         if l.sure {
             c.clear(BACK);
             icons::draw(c, Icon::Power, Size::Large, 120, 132, th.panel_dim);
-            return f.text.draw_centred(c, 120, 172, "Switching off…", th.panel_text);
+            return f.text.draw_centred(c, 120, 172, "Turning off…", th.panel_text);
         }
         let y = CARD.1;
         let part = l.held.map_or(0.0, |t| (passed(now, t) as f32 / HOLD_MS as f32).min(1.0));
         self.draw_question(c, th, y, Icon::Power, part, ASK);
         f.small.draw(c, 20, y + 93, self.leaving_line(l.held.is_some()), th.card_dim);
-        self.draw_answers(c, th, "Stay on", "Switch off");
+        self.draw_answers(c, th, "Stay on", "Turn off");
     }
 
     /// The two answers line up with the hardware buttons. The ring shows the hold or timeout.
@@ -169,7 +169,7 @@ impl App<'_> {
 
     pub(crate) fn draw_answers(&self, c: &mut Canvas, th: &Theme, no: &str, yes: &str) {
         let f = &self.fonts.text;
-        for (b, name, fill, ink) in [(LEFT, no, mix(th.card, th.card_text, 4), th.card_text), (RIGHT, yes, th.card_accent, th.card)] {
+        for (b, name, fill, ink) in [(LEFT, no, th.tile(), th.card_text), (RIGHT, yes, th.card_accent, th.card)] {
             c.rect(b.0, b.1, b.2, b.3, fill);
             f.draw_centred(c, b.0 + b.2 / 2, b.1 + (b.3 - f.height) / 2, name, ink);
         }
@@ -193,10 +193,10 @@ impl App<'_> {
     }
 }
 
-const ASK: &str = "Switch off?";
-const HOLDING: &str = "Hold power to switch off";
+const ASK: &str = "Turn off?";
+const HOLDING: &str = "Hold power to turn off";
 const SAVED: &str = "Ride progress saved.";
-const PRESS: &str = "Left to cancel. Right to switch off.";
+const PRESS: &str = "Left to cancel. Right to turn off.";
 
 /// The same by day and by night: the light is still coming up.
 pub(crate) const BACK: Color = rgb(0x14181F);
@@ -424,6 +424,6 @@ mod tests {
             assert!(f.small.width(s) <= CARD.2 - 12, "{s}");
         }
         assert!(f.title.width(ASK) <= CARD.2 - 20);
-        assert!(["Stay on", "Switch off"].iter().all(|s| f.text.width(s) <= LEFT.2 - 8));
+        assert!(["Stay on", "Turn off"].iter().all(|s| f.text.width(s) <= LEFT.2 - 8));
     }
 }

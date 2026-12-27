@@ -12,6 +12,7 @@ workspace = true
 velo-core = { path = "../velo-core", default-features = false }
 library = { path = "../library" }
 serde_json = "1"
+visit = { path = "../visit" }
 
 [dev-dependencies]
 debug-page = { path = "../debug-page" }

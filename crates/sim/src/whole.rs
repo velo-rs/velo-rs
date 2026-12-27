@@ -77,8 +77,8 @@ pub fn fetch(library: &Arc<Library>, id: &str, update: bool, stop: &AtomicBool, 
             })?;
         }
         if stop.load(Relaxed) {
-            return Ok(format!("{here} of {all} squares are here"));
+            return Ok(format!("{here} of {all} squares downloaded"));
         }
     }
-    Ok("All of it is here".into())
+    Ok("Region downloaded".into())
 }

@@ -36,7 +36,7 @@ const KEEP: usize = 72;
 /// Farther out than this there is no relief: it would take too many blocks.
 pub const FAR_MPP: f32 = 45.0;
 
-pub const CREDIT: [&str; 2] = ["Heights: Terrain Tiles on AWS, with", "Copernicus EU-DEM, USGS SRTM and others"];
+pub const CREDIT: [&str; 2] = ["Elevation: Terrain Tiles on AWS,", "Copernicus EU-DEM, USGS SRTM and others"];
 
 /// Where a tile is. The four of a square: left and right above, left and right below.
 pub fn url((x, y): (u32, u32), n: usize) -> String {

@@ -3,7 +3,7 @@
 //!
 //! It shows what the unit shows, the rider's position too. So it runs only while it is switched on at the unit;
 //! every address contains a code shown on the unit's screen; a page opened elsewhere cannot guess it; and
-//! after a number of wrong guesses the page stops. The Wi-Fi password never comes near it. The log, the figures and the
+//! after a number of wrong guesses the page stops. On the unit all of it is encrypted (`link.rs`). The Wi-Fi password never comes near it. The log, the figures and the
 //! other tools for developers are there in the developer build only.
 //!
 //! It manages the maps and routes on the storage chip, by country and region too: everything it can write or delete there is in our own folder,
@@ -14,10 +14,11 @@
 //!
 //! Signed offers for firmware and web page uploads need permission on the unit. Installing a verified
 //! firmware image requires a second local confirmation.
+mod link;
+pub use link::{Cipher, Door, Link, Lock};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use library::{Kind, Library};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -55,7 +56,7 @@ const HEAD_MS: u64 = 6_000;
 const DECIDE_MS: u64 = velo_core::consent::ASK_MS as u64 + 30_000;
 /// Goes with every answer. The address holds the code: it must not travel on to other sites (no-referrer), no other site may
 /// show this page inside its own or read from it, and the page itself loads nothing from elsewhere.
-const GUARD: &str = "Connection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
+const GUARD: &str = "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
 /// A setup has some hundred bytes.
 const MAX_SETUP: usize = 16 << 10;
 
@@ -321,33 +322,62 @@ fn pack(px: &[u16], to: &mut Vec<u8>) -> Result<(), velo_core::memory::NoRoom> {
     Ok(())
 }
 
-/// Serves until `stop` is set or too many wrong codes were tried. One visitor at a time is plenty; `after` is called
-/// after each.
-pub fn serve(listener: TcpListener, code: &str, hub: Arc<Hub>, stop: Arc<AtomicBool>, after: impl Fn()) -> std::io::Result<()> {
+/// Serves until `stop` is set or too many wrong codes were tried. One question at a time is plenty; `after` is called
+/// after each. A browser keeps its connection for the next one: with a new agreement on the encryption for each picture,
+/// the screen would hardly move.
+pub fn serve(door: impl Into<Door>, code: &str, hub: Arc<Hub>, stop: Arc<AtomicBool>, after: impl Fn()) -> std::io::Result<()> {
+    let Door { listener, lock, old } = door.into();
     listener.set_nonblocking(true)?;
+    if let Some(o) = &old {
+        o.set_nonblocking(true)?;
+    }
+    let mut guests: Vec<Link> = Vec::with_capacity(link::GUESTS + 1);
     // The wrong codes so far. An old browser tab that asks again and again with last week's code is one
     // wrong code, not many; someone guessing has to try different ones.
     let (mut wrong, mut known): (Vec<String>, Vec<std::net::IpAddr>) = Default::default();
     while !stop.load(Relaxed) && wrong.len() < WRONG_LIMIT {
+        let mut quiet = true;
         match listener.accept() {
             Ok((s, _)) => {
-                // A visitor who hangs up is no reason to stop.
-                let _ = answer(s, code, &hub, &mut wrong, &mut known, &stop);
-                after();
+                quiet = false;
+                // Whoever has been silent for longest makes room.
+                let longest = (0..guests.len()).min_by_key(|i| guests[*i].since).filter(|_| guests.len() >= link::GUESTS);
+                longest.map(|i| guests.remove(i));
+                guests.extend(Link::new(s).ok());
             }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(15)),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
             Err(_) => std::thread::sleep(Duration::from_millis(200)),
+        }
+        if let Some(Ok((s, _))) = old.as_ref().map(|o| o.accept()) {
+            let _ = link::forward(s, |head| allowed(head, "http://"));
+        }
+        // Everyone in turn, and only who has said something. A visitor who hangs up is no reason to stop.
+        guests.retain_mut(|g| match g.ready() {
+            Ok(false) => true,
+            Ok(true) => {
+                quiet = false;
+                let stays = g.wait(true).and_then(|_| {
+                    // The question may come a moment after the agreement: until then it is the turn of others.
+                    if g.agree(lock.as_ref())? { return Ok(true); }
+                    g.keep = false;
+                    answer(g, code, &hub, &mut wrong, &mut known, &stop)?;
+                    Ok(g.keep)
+                });
+                g.since = Instant::now();
+                after();
+                stays.unwrap_or(false) && g.wait(false).is_ok()
+            }
+            Err(_) => false,
+        });
+        if quiet {
+            std::thread::sleep(Duration::from_millis(if guests.is_empty() { 15 } else { 5 }));
         }
     }
     *hub.page.lock().unwrap() = None;
     Ok(())
 }
 
-fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, known: &mut Vec<std::net::IpAddr>, stop: &AtomicBool) -> std::io::Result<()> {
-    s.set_nonblocking(false)?;
-    s.set_read_timeout(Some(Duration::from_secs(2)))?;
-    s.set_write_timeout(Some(Duration::from_secs(5)))?;
-    s.set_nodelay(true)?;
+fn answer(s: &mut Link, code: &str, hub: &Hub, wrong: &mut Vec<String>, known: &mut Vec<std::net::IpAddr>, stop: &AtomicBool) -> std::io::Result<()> {
     let mut buf = Vec::new();
     let mut part = [0u8; 512];
     let began = Instant::now();
@@ -366,8 +396,8 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
     let mut words = head.split(' ');
     let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
     let (given, rest) = path.trim_start_matches('/').split_once('/').unwrap_or((path.trim_start_matches('/'), "-"));
-    if !allowed(&head) {
-        return reply(&mut s, "403 Forbidden", "text/plain", b"");
+    if !allowed(&head, if s.secure() { "https://" } else { "http://" }) {
+        return reply(s, "403 Forbidden", "text/plain", b"");
     }
     if !same(given, code) {
         // Browsers ask for an icon by themselves; that is not a guess.
@@ -378,30 +408,33 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
             }
             std::thread::sleep(Duration::from_millis(300));
         }
-        return reply(&mut s, "404 Not Found", "text/plain", b"");
+        return reply(s, "404 Not Found", "text/plain", b"");
     }
     // The rider hears once of everyone who has the address, whatever they do with it.
     if let Some(a) = s.peer_addr().ok().map(|a| a.ip()).filter(|a| !known.contains(a) && known.len() < 16) {
         known.push(a);
         hub.tell(Input::Visitor(a.to_string()));
     }
+    // Whoever asks for it stays connected, unless there is more to read than the question.
+    s.keep = header(&head, "connection").is_some_and(|c| c.eq_ignore_ascii_case("keep-alive")) && early.is_empty()
+        && header(&head, "content-length").is_none_or(|n| n == "0") && header(&head, "transfer-encoding").is_none();
     let (what, query) = rest.split_once('?').unwrap_or((rest, ""));
     match (method, what) {
         ("GET", "-") => {
-            let to = format!("HTTP/1.1 302 Found\r\nLocation: /{code}/\r\nContent-Length: 0\r\n{GUARD}\r\n");
+            let to = format!("HTTP/1.1 302 Found\r\nLocation: /{code}/\r\nContent-Length: 0\r\n{}{GUARD}\r\n", after_this(s));
             s.write_all(to.as_bytes())
         }
         ("GET", "") => {
             const KIND: &str = "text/html; charset=utf-8\r\nContent-Encoding: gzip";
             if let Some(p) = PAGE {
-                return reply(&mut s, "200 OK", KIND, p);
+                return reply(s, "200 OK", KIND, p);
             }
             hub.load_page();
             match &*hub.page.lock().unwrap() {
-                Some(p) => reply(&mut s, "200 OK", KIND, p),
+                Some(p) => reply(s, "200 OK", KIND, p),
                 None => {
                     let t = [BARE, if velo_core::dev::ENABLED { LOG_LINK } else { "" }].concat();
-                    reply(&mut s, "200 OK", "text/html; charset=utf-8", t.as_bytes())
+                    reply(s, "200 OK", "text/html; charset=utf-8", t.as_bytes())
                 }
             }
         }
@@ -409,23 +442,23 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
         ("GET", "parts") => {
             let there = if PAGE.is_some() || hub.load_page() { "there" } else { "missing" };
             let t = format!("{PART} {} {there}\n", hub.program.lock().unwrap().0);
-            reply(&mut s, "200 OK", "text/plain; charset=utf-8", t.as_bytes())
+            reply(s, "200 OK", "text/plain; charset=utf-8", t.as_bytes())
         }
         ("POST", "part" | "update") => {
-            let (len, signature) = match authorize(&s, what, &head, &early, hub, stop) {
+            let (len, signature) = match authorize(s, what, &head, &early, hub, stop) {
                 Ok(offer) => offer,
-                Err(why) => return reply(&mut s, "422 Unprocessable Content", "text/plain", why.as_bytes()),
+                Err(why) => return reply(s, "422 Unprocessable Content", "text/plain", why.as_bytes()),
             };
             s.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
             let r = if what == "part" {
-                take(&mut s, &head, early, MAX_PART).and_then(|d| {
+                take(s, &head, early, MAX_PART).and_then(|d| {
                     if !d.ends_with(&signature) {
                         return Err("the page differs from the offer".into());
                     }
                     hub.take_part(&d)
                 })
             } else {
-                let result = receive(&mut s, len, signature, hub);
+                let result = receive(s, len, signature, hub);
                 hub.receiving.store(0, Relaxed);
                 result?
             };
@@ -433,7 +466,7 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
                 Ok(t) => ("200 OK", t),
                 Err(t) => ("422 Unprocessable Content", t),
             };
-            reply(&mut s, status, "text/plain; charset=utf-8", text.as_bytes())
+            reply(s, status, "text/plain; charset=utf-8", text.as_bytes())
         }
         ("GET", "screen") => {
             hub.wanted.store(true, Relaxed);
@@ -442,7 +475,7 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
             let (f, _) = hub.ready.wait_timeout_while(f, Duration::from_millis(1500), |f| f.1 == seen).unwrap();
             let bytes = f.0.clone();
             drop(f);
-            reply(&mut s, "200 OK", "application/octet-stream", &bytes)
+            reply(s, "200 OK", "application/octet-stream", &bytes)
         }
         ("GET", "text") if velo_core::dev::ENABLED => {
             // The log lines after the one the page already has, then the figures.
@@ -456,40 +489,42 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
             });
             drop(l);
             t.push_str(&hub.figures.lock().unwrap());
-            reply(&mut s, "200 OK", "text/plain; charset=utf-8", t.as_bytes())
+            reply(s, "200 OK", "text/plain; charset=utf-8", t.as_bytes())
         }
         // The log as a file, with what happened before the last restarts.
         ("GET", "log") if velo_core::dev::ENABLED => {
             let v = hub.library.get().map_or(vec![], |l| l.journal());
-            s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\n{GUARD}\r\n", v.iter().map(|f| f.1).sum::<u64>()).as_bytes())?;
+            s.keep = false;
+            s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n{GUARD}\r\n", v.iter().map(|f| f.1).sum::<u64>()).as_bytes())?;
             // It may grow while it is sent; only what was announced goes out.
-            v.into_iter().try_for_each(|(f, n)| std::io::copy(&mut f.take(n), &mut s).map(drop))
+            v.into_iter().try_for_each(|(f, n)| std::io::copy(&mut f.take(n), s).map(drop))
         }
         // What the battery has done: a table, for the page's picture of it and for others.
         ("GET", "battery") => match hub.library.get().and_then(|l| l.battery_file()) {
             Some(f) => {
                 let n = f.metadata()?.len();
-                s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Length: {n}\r\n{GUARD}\r\n").as_bytes())?;
-                std::io::copy(&mut f.take(n), &mut s).map(drop)
+                s.keep = false;
+                s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Length: {n}\r\nConnection: close\r\n{GUARD}\r\n").as_bytes())?;
+                std::io::copy(&mut f.take(n), s).map(drop)
             }
-            None => reply(&mut s, "404 Not Found", "text/plain", b"nothing yet"),
+            None => reply(s, "404 Not Found", "text/plain", b"nothing yet"),
         },
         ("POST", "delete-log") if velo_core::dev::ENABLED => {
             if let Some(l) = hub.library.get() {
                 l.delete_journal();
             }
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
         ("GET", "storage") => {
             let v = hub.library.get().map(|l| l.storage());
-            write_out(&mut s, "application/json", |o| match v {
+            write_out(s, "application/json", |o| match v {
                 Some(v) => describe(o, &v),
                 None => o.write_str("null"),
             })
         }
         ("GET", "state") => {
             let t = hub.state.lock().unwrap().clone();
-            reply(&mut s, "200 OK", "application/json", (if t.is_empty() { "null" } else { &t }).as_bytes())
+            reply(s, "200 OK", "application/json", (if t.is_empty() { "null" } else { &t }).as_bytes())
         }
         // Both answer "null" until the unit has fetched it.
         ("GET", "regions") => {
@@ -497,7 +532,7 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
             if v.is_none() {
                 hub.tell(Input::Regions);
             }
-            write_out(&mut s, "application/json", |o| match v {
+            write_out(s, "application/json", |o| match v {
                 Some(v) => regions_json(o, &v),
                 None => o.write_str("null"),
             })
@@ -514,7 +549,7 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
                     hub.tell(Input::Outline(id));
                 }
             }
-            write_out(&mut s, "application/json", |out| match o {
+            write_out(s, "application/json", |out| match o {
                 Some(o) => outline_json(out, &o),
                 None => out.write_str("null"),
             })
@@ -524,24 +559,24 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
             if let Some(q) = xy {
                 hub.tell(Input::GetSquare(q));
             }
-            reply(&mut s, if xy.is_some() { "200 OK" } else { "404 Not Found" }, "text/plain", b"")
+            reply(s, if xy.is_some() { "200 OK" } else { "404 Not Found" }, "text/plain", b"")
         }
         ("POST", "whole" | "update-whole" | "whole-size") => {
             let id = unescape(query);
             hub.tell(if what == "whole-size" { Input::WholeSize(id) } else { Input::Whole(id, what == "update-whole") });
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
         ("POST", "profile") if velo_core::dev::ENABLED => {
             let v = hub.profile.get().map_or(vec![], |f| f(query));
-            reply(&mut s, "200 OK", "application/octet-stream", &v)
+            reply(s, "200 OK", "application/octet-stream", &v)
         }
         ("POST", "lines") if velo_core::dev::ENABLED => {
             hub.lines.store(query.parse().unwrap_or(0), Relaxed);
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
         ("POST", "stop") => {
             hub.tell(Input::StopDownload);
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
         ("POST", "find") => {
             let t: String = unescape(query).chars().filter(|c| !c.is_control()).take(48).collect();
@@ -549,71 +584,71 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
             if ok {
                 hub.tell(Input::Find(t));
             }
-            let (code, said): (_, &[u8]) = if ok { ("200 OK", b"look at the unit's screen") } else { ("422 Unprocessable Content", b"type a name first") };
-            reply(&mut s, code, "text/plain", said)
+            let (code, said): (_, &[u8]) = if ok { ("200 OK", b"look at the screen of the unit") } else { ("422 Unprocessable Content", b"type a name first") };
+            reply(s, code, "text/plain", said)
         }
         ("POST", "forget-region") => {
             hub.tell(Input::ForgetRegion(unescape(query)));
-            reply(&mut s, "200 OK", "text/plain", b"Off the list.")
+            reply(s, "200 OK", "text/plain", b"Off the list.")
         }
         // One id in each line. An empty one stands for the maps that belong to no region.
         ("POST", "delete-regions") => {
-            let ids = take(&mut s, &head, early, 32 << 10).map(|b| String::from_utf8_lossy(&b).split('\n').map(|l| l.trim().to_string()).collect::<Vec<_>>());
+            let ids = take(s, &head, early, 32 << 10).map(|b| String::from_utf8_lossy(&b).split('\n').map(|l| l.trim().to_string()).collect::<Vec<_>>());
             if let Ok(ids) = &ids {
                 hub.tell(Input::DeleteRegions(ids.clone()));
             }
-            reply(&mut s, if ids.is_ok() { "200 OK" } else { "422 Unprocessable Content" }, "text/plain", if ids.is_ok() { "Deleting…".as_bytes() } else { b"it did not arrive" })
+            reply(s, if ids.is_ok() { "200 OK" } else { "422 Unprocessable Content" }, "text/plain", if ids.is_ok() { "Deleting…".as_bytes() } else { b"it did not arrive" })
         }
         ("POST", "copy-rides") => {
             hub.tell(Input::TakeRides);
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
         ("POST", "update-all" | "heights") => {
             hub.tell(if what == "heights" { Input::Heights } else { Input::UpdateAll });
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
         ("GET", "map") | ("POST", "maps") | (_, "route" | "ride" | "activity" | "story" | "show-ride" | "again" | "delete" | "delete-route" | "rename-route" | "delete-ride" | "delete-stock") => {
             let Some(l) = hub.library.get() else {
-                return reply(&mut s, "422 Unprocessable Content", "text/plain", b"the storage chip is not available");
+                return reply(s, "422 Unprocessable Content", "text/plain", b"the storage chip is not available");
             };
             let name = unescape(query);
             let r = match (method, what) {
-                ("GET", "map") => return send_file(&mut s, l, Kind::Map, &name),
-                ("GET", "activity") => return send_file(&mut s, l, Kind::Ride, &name),
+                ("GET", "map") => return send_file(s, l, Kind::Map, &name),
+                ("GET", "activity") => return send_file(s, l, Kind::Ride, &name),
                 ("GET", "story") => {
                     let story = l.story(&name, 1200);
                     return match story {
-                        Ok(t) => reply(&mut s, "200 OK", "application/json; charset=utf-8", story_json(&t).as_bytes()),
-                        Err(e) => reply(&mut s, "404 Not Found", "text/plain; charset=utf-8", e.as_bytes()),
+                        Ok(t) => reply(s, "200 OK", "application/json; charset=utf-8", story_json(&t).as_bytes()),
+                        Err(e) => reply(s, "404 Not Found", "text/plain; charset=utf-8", e.as_bytes()),
                     };
                 }
                 ("POST", "show-ride") if l.has(Kind::Ride, &name) => {
                     hub.tell(Input::ShowRide(name));
-                    Ok("it is on the screen of the unit".into())
+                    Ok("look at the screen of the unit".into())
                 }
-                ("POST", "activity") => take_ride(&mut s, &head, early, l),
-                ("POST", "again") => l.ride_as_route(&name).map(|n| format!("{n} is a route now")),
+                ("POST", "activity") => take_ride(s, &head, early, l),
+                ("POST", "again") => l.ride_as_route(&name).map(|n| format!("{n} is saved as a route")),
                 ("POST", "delete-ride") => l.delete(Kind::Ride, &name).map(|_| "deleted".into()),
                 ("POST", "maps") => {
-                    let r = take_maps(&mut s, &head, &early, hub, l);
+                    let r = take_maps(s, &head, &early, hub, l);
                     if r.is_err() {
                         // Let what is already on its way arrive, or the sender never gets to read the answer.
                         s.set_read_timeout(Some(Duration::from_millis(300)))?;
-                        let _ = std::io::copy(&mut (&mut s).take(512 * 1024), &mut std::io::sink());
+                        let _ = std::io::copy(&mut (&mut *s).take(512 * 1024), &mut std::io::sink());
                     }
                     r
                 }
-                ("GET", "route") => return send_route(&mut s, l, &name),
-                ("POST", "route") => take_route(&mut s, &head, early, l, &name),
+                ("GET", "route") => return send_route(s, l, &name),
+                ("POST", "route") => take_route(s, &head, early, l, &name),
                 ("POST", "ride") if l.has(Kind::Route, name.trim_start_matches('<')) => {
                     hub.tell(Input::Ride(name));
-                    Ok("chosen; if the demo is on, it waits until that is off".into())
+                    Ok("the route starts on the unit, or as soon as the demo is off".into())
                 }
                 ("POST", "delete") => l.delete(Kind::Map, &name).map(|_| "deleted".into()),
                 // The new name comes as the content.
-                ("POST", "rename-route") => take(&mut s, &head, early, 400).and_then(|b| String::from_utf8(b).map_err(|e| e.to_string())).and_then(|to| l.rename_route(&name, &to)).map(|to| {
+                ("POST", "rename-route") => take(s, &head, early, 400).and_then(|b| String::from_utf8(b).map_err(|e| e.to_string())).and_then(|to| l.rename_route(&name, &to)).map(|to| {
                     hub.tell(Input::Renamed(name.clone(), to.clone()));
-                    format!("it is called {to} now")
+                    format!("the route is now called {to}")
                 }),
                 ("POST", "delete-route") => l.delete(Kind::Route, &name).map(|_| "deleted".into()),
                 ("POST", "delete-stock") => l.delete_stock_map(&name).map(|_| "deleted".into()),
@@ -627,41 +662,41 @@ fn answer(mut s: TcpStream, code: &str, hub: &Hub, wrong: &mut Vec<String>, know
                 Ok(t) => ("200 OK", t),
                 Err(t) => ("422 Unprocessable Content", t),
             };
-            reply(&mut s, status, "text/plain; charset=utf-8", t.as_bytes())
+            reply(s, status, "text/plain; charset=utf-8", t.as_bytes())
         }
         // The names of everything that can be arranged, and how it is arranged now. Nothing secret is in either.
-        ("GET", "words") => reply(&mut s, "200 OK", "application/json", words_json().as_bytes()),
+        ("GET", "words") => reply(s, "200 OK", "application/json", words_json().as_bytes()),
         ("GET", "setup") => {
             let f = hub.setup.lock().unwrap().clone();
-            reply(&mut s, "200 OK", "application/octet-stream", &f)
+            reply(s, "200 OK", "application/octet-stream", &f)
         }
         ("POST", "setup") => {
-            let r = take(&mut s, &head, early, MAX_SETUP).and_then(|b| Setup::from_file(&b).ok_or("this is not a setup, or it is damaged".into()));
+            let r = take(s, &head, early, MAX_SETUP).and_then(|b| Setup::from_file(&b).ok_or("this is not a setup, or it is damaged".into()));
             match r {
                 Ok(n) => {
                     hub.tell(Input::Setup(Box::new(n)));
-                    reply(&mut s, "200 OK", "text/plain", b"")
+                    reply(s, "200 OK", "text/plain", b"")
                 }
-                Err(t) => reply(&mut s, "422 Unprocessable Content", "text/plain; charset=utf-8", t.as_bytes()),
+                Err(t) => reply(s, "422 Unprocessable Content", "text/plain; charset=utf-8", t.as_bytes()),
             }
         }
         ("GET", "version") => {
             let v = hub.version.lock().unwrap().clone();
-            reply(&mut s, "200 OK", "text/plain; charset=utf-8", v.as_bytes())
+            reply(s, "200 OK", "text/plain; charset=utf-8", v.as_bytes())
         }
         // Changing something takes a POST, so no link or picture elsewhere can do it.
         ("POST", "input") => {
             let Some(i) = input(query) else {
-                return reply(&mut s, "422 Unprocessable Content", "text/plain", b"Unsupported input");
+                return reply(s, "422 Unprocessable Content", "text/plain", b"Unsupported input");
             };
             let mut q = hub.input.lock().unwrap();
             if q.len() < 64 {
                 q.push_back(i);
             }
             drop(q);
-            reply(&mut s, "200 OK", "text/plain", b"")
+            reply(s, "200 OK", "text/plain", b"")
         }
-        _ => reply(&mut s, "404 Not Found", "text/plain", b""),
+        _ => reply(s, "404 Not Found", "text/plain", b""),
     }
 }
 
@@ -676,11 +711,11 @@ fn same(a: &str, b: &str) -> bool {
 
 /// A browser says which address it was told to open, and which page asks. This unit has no name, only a number: with a name
 /// there, some other site has made its own name point here. And only this page may change anything here.
-fn allowed(head: &str) -> bool {
+fn allowed(head: &str, scheme: &str) -> bool {
     let Some(host) = header(head, "host") else { return header(head, "origin").is_none() };
     let name = host.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(host, |(n, _)| n);
     let number = name == "localhost" || name.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
-    number && header(head, "origin").is_none_or(|o| o.strip_prefix("http://") == Some(host))
+    number && header(head, "origin").is_none_or(|o| o.strip_prefix(scheme) == Some(host))
 }
 
 /// Undoes the %XX of an address.
@@ -710,7 +745,7 @@ fn quoted(t: &str) -> String {
 
 /// A long answer goes out as it is written, a few kilobytes at a time: with hundreds of maps it would need more memory in one
 /// piece than there may be. Its length is not known before, so it ends where the connection does.
-struct Sheet<'a>(&'a mut TcpStream, Vec<u8>, std::io::Result<()>);
+struct Sheet<'a>(&'a mut Link, Vec<u8>, std::io::Result<()>);
 impl std::fmt::Write for Sheet<'_> {
     fn write_str(&mut self, t: &str) -> std::fmt::Result {
         for t in t.as_bytes().chunks(4 << 10) {
@@ -730,8 +765,9 @@ impl Sheet<'_> {
     }
 }
 type Out<'a> = &'a mut dyn std::fmt::Write;
-fn write_out(s: &mut TcpStream, kind: &str, f: impl FnOnce(Out) -> std::fmt::Result) -> std::io::Result<()> {
-    s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n{GUARD}\r\n").as_bytes())?;
+fn write_out(s: &mut Link, kind: &str, f: impl FnOnce(Out) -> std::fmt::Result) -> std::io::Result<()> {
+    s.keep = false;
+    s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nConnection: close\r\n{GUARD}\r\n").as_bytes())?;
     let mut o = Sheet(s, Vec::with_capacity(4 << 10), Ok(()));
     let _ = f(&mut o).and_then(|_| o.send());
     o.2
@@ -854,7 +890,7 @@ fn escape_xml(t: &str) -> String {
     t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 /// A route as a GPX file, so that it can be used anywhere.
-fn send_route(s: &mut TcpStream, l: &Library, name: &str) -> std::io::Result<()> {
+fn send_route(s: &mut Link, l: &Library, name: &str) -> std::io::Result<()> {
     let r = match l.route(name) {
         Ok(r) => r,
         Err(e) => return reply(s, "404 Not Found", "text/plain; charset=utf-8", e.as_bytes()),
@@ -874,7 +910,7 @@ fn send_route(s: &mut TcpStream, l: &Library, name: &str) -> std::io::Result<()>
 }
 
 /// The whole of what is being sent, if it is not more than `most`.
-fn take(s: &mut TcpStream, head: &str, early: Vec<u8>, most: usize) -> Result<Vec<u8>, String> {
+fn take(s: &mut Link, head: &str, early: Vec<u8>, most: usize) -> Result<Vec<u8>, String> {
     let len: usize = header(head, "content-length").and_then(|v| v.parse().ok()).ok_or("the size is missing")?;
     if len > most {
         return Err("this file is too large".into());
@@ -892,7 +928,7 @@ fn take(s: &mut TcpStream, head: &str, early: Vec<u8>, most: usize) -> Result<Ve
 }
 
 /// Stores an uploaded FIT file as a ride.
-fn take_ride(s: &mut TcpStream, head: &str, early: Vec<u8>, l: &Library) -> Result<String, String> {
+fn take_ride(s: &mut Link, head: &str, early: Vec<u8>, l: &Library) -> Result<String, String> {
     let len: u64 = header(head, "content-length").and_then(|v| v.parse().ok()).ok_or("the size is missing")?;
     s.set_read_timeout(Some(Duration::from_secs(20))).map_err(|e| e.to_string())?;
     let r = l.add_ride(&mut early.as_slice().chain(&mut *s).take(len), len);
@@ -907,29 +943,32 @@ fn take_ride(s: &mut TcpStream, head: &str, early: Vec<u8>, l: &Library) -> Resu
 /// All about a ride. Its way is drawn as a line on nothing: no map comes from anywhere, and no place goes there.
 fn story_json(t: &fit::Story) -> String {
     let u = velo_core::units::Units::default();
-    let pairs = |v: Vec<(String, String)>| v.iter().map(|(n, t)| format!("[{},{}]", quoted(n), quoted(t))).collect::<Vec<_>>().join(",");
-    let [a, b, c] = velo_core::story::figures(t, &u);
-    let all: Vec<(String, String)> = a.into_iter().chain(b).chain(c).map(|(n, t)| (n.into(), t)).collect();
+    let list = |v: &[String]| format!("[{}]", v.iter().map(|t| quoted(t)).collect::<Vec<_>>().join(","));
+    let all: Vec<String> = velo_core::story::figures(t, &u).into_iter().flatten().map(|(n, t)| list(&[n.into(), t])).collect();
+    // What the columns are, then a line for each.
+    let [far, time, fast, up] = velo_core::story::lap_heads(&u);
+    let laps: Vec<String> = core::iter::once(["Lap".into(), far, time, fast, up]).chain(velo_core::story::laps(t, &u)).map(|l| list(&l)).collect();
     let p = &t.ridden.pts;
     let (x0, y0) = (p.iter().map(|p| p.x).min().unwrap_or(0), p.iter().map(|p| p.y).min().unwrap_or(0));
     let k = p.first().map_or(1.0, |p| p.metres_per_unit());
     let way: Vec<String> = p.iter().map(|p| format!("{:.0},{:.0}", (p.x - x0) as f32 * k, (p.y - y0) as f32 * k)).collect();
     let heights: Vec<String> = t.ridden.ele.iter().map(|e| format!("{}", e / 10)).collect();
-    format!("{{\"figures\":[{}],\"laps\":[{}],\"way\":[{}],\"heights\":[{}]}}", pairs(all), pairs(velo_core::story::laps(t, &u)), way.join(","), heights.join(","))
+    format!("{{\"figures\":[{}],\"laps\":[{}],\"way\":[{}],\"heights\":[{}]}}", all.join(","), laps.join(","), way.join(","), heights.join(","))
 }
 
 /// Stores an uploaded GPX file as a route. Its turns are worked out when it is first ridden.
-fn take_route(s: &mut TcpStream, head: &str, early: Vec<u8>, l: &Library, name: &str) -> Result<String, String> {
+fn take_route(s: &mut Link, head: &str, early: Vec<u8>, l: &Library, name: &str) -> Result<String, String> {
     let b = take(s, head, early, library::MAX_GPX)?;
     l.route_of(name, b)
 }
 
-fn send_file(s: &mut TcpStream, l: &Library, kind: Kind, name: &str) -> std::io::Result<()> {
+fn send_file(s: &mut Link, l: &Library, kind: Kind, name: &str) -> std::io::Result<()> {
+    s.keep = false;
     let (mut f, len) = match l.read(kind, name) {
         Ok(f) => f,
         Err(e) => return reply(s, "404 Not Found", "text/plain; charset=utf-8", e.as_bytes()),
     };
-    s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\n{GUARD}\r\n").as_bytes())?;
+    s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {len}\r\nConnection: close\r\n{GUARD}\r\n").as_bytes())?;
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         match f.read(&mut buf)? {
@@ -942,7 +981,7 @@ fn send_file(s: &mut TcpStream, l: &Library, kind: Kind, name: &str) -> std::io:
 /// What a visitor sends: first what has come along with the question. Counts how long nothing was there.
 struct Body<'a> {
     early: &'a [u8],
-    s: &'a mut TcpStream,
+    s: &'a mut Link,
     waited: Duration,
 }
 impl Read for Body<'_> {
@@ -959,7 +998,7 @@ impl Read for Body<'_> {
 
 /// Stores all files of a parcel. A sender with several parcels says how much went before this
 /// one and how much it is altogether, so that the rider sees one progress and not many.
-fn take_maps(s: &mut TcpStream, head: &str, early: &[u8], hub: &Hub, l: &Library) -> Result<String, String> {
+fn take_maps(s: &mut Link, head: &str, early: &[u8], hub: &Hub, l: &Library) -> Result<String, String> {
     let number = |k: &str| header(head, k).and_then(|v| v.parse::<u64>().ok());
     let len = number("content-length").ok_or("the size is missing")?;
     if len > l.room() {
@@ -988,14 +1027,14 @@ fn take_maps(s: &mut TcpStream, head: &str, early: &[u8], hub: &Hub, l: &Library
 }
 
 /// Lets what is on its way arrive, or the sender never gets to read why it was refused.
-fn drain(s: &mut TcpStream, len: usize) -> std::io::Result<()> {
+fn drain(s: &mut Link, len: usize) -> std::io::Result<()> {
     s.set_read_timeout(Some(Duration::from_millis(500)))?;
     let _ = std::io::copy(&mut s.take(len as u64), &mut std::io::sink());
     Ok(())
 }
 
 /// Read only a signed offer. No allocation for the file, storage writes or body reads before a local yes.
-fn authorize(s: &TcpStream, path: &str, head: &str, early: &[u8], hub: &Hub, stop: &AtomicBool) -> Result<(usize, Vec<u8>), &'static str> {
+fn authorize(s: &Link, path: &str, head: &str, early: &[u8], hub: &Hub, stop: &AtomicBool) -> Result<(usize, Vec<u8>), &'static str> {
     use library::post::{sync_channel, RecvTimeoutError};
     if hub.installing.load(Relaxed) {
         return Err("another update is being installed");
@@ -1037,7 +1076,7 @@ fn authorize(s: &TcpStream, path: &str, head: &str, early: &[u8], hub: &Hub, sto
 }
 
 /// Takes in an approved update and waits for a separate installation decision.
-fn receive(s: &mut TcpStream, len: usize, signature: Vec<u8>, hub: &Hub) -> std::io::Result<Result<String, String>> {
+fn receive(s: &mut Link, len: usize, signature: Vec<u8>, hub: &Hub) -> std::io::Result<Result<String, String>> {
     // The unit lets go of its map as soon as it hears of an update, which takes a moment.
     hub.receiving.store(1, Relaxed);
     let mut file = hub.library.get().and_then(|l| l.new_update(len as u64));
@@ -1138,10 +1177,15 @@ fn input(q: &str) -> Option<Input> {
     Some(Input::Touch(out))
 }
 
-fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
+/// What becomes of the connection after this answer.
+fn after_this(s: &Link) -> &'static str {
+    if s.keep { "Connection: keep-alive\r\n" } else { "Connection: close\r\n" }
+}
+fn reply(s: &mut Link, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{GUARD}\r\n",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{}{GUARD}\r\n",
+        body.len(),
+        after_this(s)
     );
     s.write_all(head.as_bytes())?;
     s.write_all(body)
@@ -1150,6 +1194,7 @@ fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::{TcpListener, TcpStream};
     use std::thread;
 
     fn start(code: &'static str) -> (Arc<Hub>, String, Arc<AtomicBool>, thread::JoinHandle<()>) {
@@ -1445,7 +1490,7 @@ mod tests {
         assert!(std::iter::from_fn(|| hub.next_input()).any(|i| i == Input::Find("Col de la Forclâz".into())));
         assert!(post("ride?nothing", b"").contains("422") && post("ride?%3CSunday%20loop", b"").contains("200"));
         assert!(std::iter::from_fn(|| hub.next_input()).any(|i| i == Input::Ride("<Sunday loop".into())));
-        assert!(post("rename-route?Sunday%20loop", "Zum Übungsberg".as_bytes()).ends_with("it is called Zum Übungsberg now"));
+        assert!(post("rename-route?Sunday%20loop", "Zum Übungsberg".as_bytes()).ends_with("the route is now called Zum Übungsberg"));
         assert!(std::iter::from_fn(|| hub.next_input()).any(|i| i == Input::Renamed("Sunday loop".into(), "Zum Übungsberg".into())));
         assert!(post("rename-route?Sunday%20loop", b"x").contains("422") && post("rename-route?Zum%20%C3%9Cbungsberg", b"sunday loop (2)").contains("422"));
         assert!(post("rename-route?Zum%20%C3%9Cbungsberg", b"\xff\xfe").contains("422") && post("rename-route?Zum%20%C3%9Cbungsberg", &[b'a'; 500]).contains("422"));
@@ -1522,7 +1567,7 @@ mod tests {
             }
             assert!(depth >= 0);
         }
-        assert!(depth == 0 && !text && !w.contains("Alarm") && w.contains("\"Zoom in\"") && w.contains("Distance to the top"));
+        assert!(depth == 0 && !text && !w.contains("Alarm") && w.contains("\"Zoom in\"") && w.contains("Distance to top"));
         assert_eq!(w.matches("\"help\"").count(), Opt::ALL.len() + setup::KEY_SETS.len() + setup::PROFILE_IDEAS.len());
         // Whatever arrives, the page goes on answering.
         let mut x = 0x2545_f491u32;
@@ -1588,6 +1633,75 @@ mod tests {
         assert!(ask(&at, "GET /123456/version").starts_with(b"HTTP/1.1 200"));
         assert!(began.elapsed() < Duration::from_millis(HEAD_MS + 2_000), "{:?}", began.elapsed());
         assert!(drip.join().unwrap() < 25);
+        stop.store(true, Relaxed);
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn a_browser_asks_many_things_over_one_connection() {
+        let (hub, at, stop, t) = start("123456");
+        hub.version("test".into());
+        let mut kept: Vec<TcpStream> = (0..link::GUESTS).map(|_| TcpStream::connect(&at).unwrap()).collect();
+        let one = |s: &mut TcpStream, ask: &str| -> String {
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            s.write_all(format!("{ask} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n").as_bytes()).unwrap();
+            let (mut b, mut c) = (Vec::new(), [0]);
+            while !b.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut c).unwrap();
+                b.push(c[0]);
+            }
+            let head = String::from_utf8(b).unwrap();
+            let mut body = vec![0; header(&head, "content-length").unwrap().parse().unwrap()];
+            s.read_exact(&mut body).unwrap();
+            head + &String::from_utf8_lossy(&body)
+        };
+        // In turn and all of them connected: nobody waits until another has left.
+        let began = Instant::now();
+        for _ in 0..20 {
+            for s in &mut kept {
+                let r = one(s, "GET /123456/version");
+                assert!(r.contains("Connection: keep-alive") && r.ends_with("test"), "{r}");
+            }
+        }
+        assert!(began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+        assert!(one(&mut kept[1], "POST /123456/input?left").starts_with("HTTP/1.1 200"));
+        // One more: the first has been silent for longest and makes room. A wrong code ends its connection.
+        let mut more = TcpStream::connect(&at).unwrap();
+        assert!(one(&mut more, "GET /123456/version").ends_with("test"));
+        assert_eq!(kept[0].read(&mut [0]).unwrap(), 0);
+        assert!(one(&mut more, "GET /000000/version").contains("Connection: close"));
+        assert_eq!(more.read(&mut [0]).unwrap(), 0);
+        // Whoever does not ask to stay is let go, as programs expect that read until the end.
+        assert!(String::from_utf8_lossy(&ask(&at, "GET /123456/version")).contains("Connection: close"));
+        stop.store(true, Relaxed);
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn the_old_address_leads_to_the_encrypted_one() {
+        let (l, old) = (TcpListener::bind("127.0.0.1:0").unwrap(), TcpListener::bind("127.0.0.1:0").unwrap());
+        let at = old.local_addr().unwrap().to_string();
+        let (hub, stop) = (Arc::new(Hub::default()), Arc::new(AtomicBool::new(false)));
+        let t = thread::spawn({
+            let (hub, stop) = (hub.clone(), stop.clone());
+            move || serve(Door { listener: l, lock: None, old: Some(old) }, "123456", hub, stop, || {}).unwrap()
+        });
+        let says = |ask: &str| {
+            let mut s = TcpStream::connect(&at).unwrap();
+            s.write_all(ask.as_bytes()).unwrap();
+            let mut b = String::new();
+            s.read_to_string(&mut b).unwrap();
+            b
+        };
+        let r = says("GET /123456/#maps HTTP/1.1\r\nHost: 192.168.1.50\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 307") && r.contains("\r\nLocation: https://192.168.1.50/123456/#maps\r\n"), "{r}");
+        assert!(says("POST /123456/input?left HTTP/1.1\r\nHost: 192.168.1.50:80\r\n\r\n").contains("Location: https://192.168.1.50/123456/input?left\r\n"));
+        assert!(says("GET / HTTP/1.1\r\nHost: [fe80::1]\r\n\r\n").contains("Location: https://[fe80::1]/\r\n"));
+        // It leads nobody anywhere else, does nothing itself, and says nothing about the code.
+        for bad in ["GET /1/ HTTP/1.1\r\nHost: evil.example\r\n\r\n", "GET //evil.example/ HTTP/1.1\r\nHost: 192.168.1.50\r\n\r\n", "GET /1/ HTTP/1.1\r\n\r\n", "GET http://evil.example/ HTTP/1.1\r\nHost: 192.168.1.50\r\n\r\n"] {
+            assert!(says(bad).starts_with("HTTP/1.1 403"), "{bad}");
+        }
+        assert_eq!(hub.next_input(), None);
         stop.store(true, Relaxed);
         t.join().unwrap();
     }

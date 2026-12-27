@@ -54,7 +54,7 @@ if INSIDE not in sys.argv:
     bad = [n for n, r in results.items() if r.result().returncode]
     sys.exit(f"something is wrong: {', '.join(bad)}" if bad else print("all well"))
 
-import asyncio, contextlib, logging, re, secrets, shutil, struct, time, urllib.request, zlib
+import asyncio, contextlib, logging, re, secrets, shutil, ssl, struct, time, urllib.request, zlib
 from bumble import hci, smp
 from bumble.att import ATT_Error, Attribute
 from bumble.controller import Controller, LegacyAdvertiser
@@ -226,7 +226,7 @@ class Unit:
             shutil.copyfile("/start/flash.bin", EMU / "flash.bin")
             shutil.copyfile("/start/chip.img", EMU / "chip.img")
         self.emulator = await asyncio.create_subprocess_exec("/opt/qemu/bin/qemu-system-xtensa", "-nographic", "-serial", "mon:stdio", "-serial", "tcp:127.0.0.1:7000,server=on,wait=off",
-            "-machine", "esp32s3", "-m", "8M", "-global", "driver=ssi_psram,property=is_octal,value=true", "-nic", "user,model=open_eth,hostfwd=tcp:127.0.0.1:8080-:80",
+            "-machine", "esp32s3", "-m", "8M", "-global", "driver=ssi_psram,property=is_octal,value=true", "-nic", "user,model=open_eth,hostfwd=tcp:127.0.0.1:8080-:443",
             "-drive", "file=/emu/chip.img,if=sd,format=raw", "-drive", "file=/emu/flash.bin,if=mtd,format=raw", "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         asyncio.create_task(self.read(self.emulator.stdout))
@@ -293,7 +293,7 @@ class Unit:
     async def ask(self, path, post=False):
         def go():
             with contextlib.suppress(OSError):
-                with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8080/100001/" + path, method="POST" if post else "GET"), timeout=5) as r:
+                with urllib.request.urlopen(urllib.request.Request("https://127.0.0.1:8080/100001/" + path, method="POST" if post else "GET"), timeout=5, context=ssl._create_unverified_context()) as r:
                     return r.read()
             return b""
 
@@ -334,12 +334,12 @@ class Unit:
         # The control centre only opens when the logo is gone.
         await asyncio.sleep(max(0, self.began + 5 - time.time()))
         await self.touch((120, 1), (120, 40), (120, 100), (120, 180), (120, 260))
-        await self.touch((148, 183))
+        await self.touch((205, 242))
 
     async def open_sensors(self):
         await asyncio.sleep(max(0, self.began + 5 - time.time()))
         await self.touch((120, 1), (120, 40), (120, 100), (120, 180), (120, 260))
-        await self.touch((178, 127))
+        await self.touch((178, 194))
 
     async def pair(self):
         """The button is lower down when the page has something to say."""
@@ -943,13 +943,13 @@ async def old(unit, air):
     phone = await Iphone(air).on()
     if not check("it is paired", await paired(unit, phone)):
         return
-    # Down to the end of the page, "Forget iPhone", and "Forget".
+    # Down to the end of the page, "Forget iPhone", and once more after the question.
     for _ in range(3):
         await unit.touch((120, 290), (120, 200), (120, 100), (120, 60))
     await unit.picture("end")
     await unit.touch((120, 290))
     await unit.picture("forget")
-    await unit.touch((120, 153))
+    await unit.touch((120, 220))
     check("it is forgotten", (await phone.gone(5))[0] is not None)
     await unit.picture("forgotten")
     # The unit has another secret now, so it does not look like the one that the iPhone still knows.

@@ -116,9 +116,9 @@ pub const DAY: Theme = Theme {
     trail: rgb(0xA58BD6),
     turn: rgb(0xFFD21F),
     rider: rgb(0x0A5BD8),
-    panel: rgb(0x14181F),
+    panel: rgb(0x101010),
     panel_text: rgb(0xFFFFFF),
-    panel_dim: rgb(0x9AA5B5),
+    panel_dim: rgb(0xA5A5A5),
     accent: rgb(0x4DB2F0),
     alert: rgb(0xAA1810),
     card: rgb(0xFFFFFF),
@@ -131,7 +131,7 @@ pub const DAY: Theme = Theme {
     bar_text: rgb(0x090909),
     bar_dim: rgb(0x424242),
     knob: rgb(0xFFFFFF),
-    knob_text: rgb(0x14181F),
+    knob_text: rgb(0x090909),
     banner: rgb(0x121212),
 };
 
@@ -173,9 +173,9 @@ pub const NIGHT: Theme = Theme {
     trail: rgb(0x7A66A8),
     turn: rgb(0xFFD21F),
     rider: rgb(0x4C9BFF),
-    panel: rgb(0x05070A),
+    panel: rgb(0x080808),
     panel_text: rgb(0xF2F4F7),
-    panel_dim: rgb(0xAEB7C1),
+    panel_dim: rgb(0xB5B5B5),
     accent: rgb(0x4DB2F0),
     alert: rgb(0x99180F),
     card: rgb(0x101010),
@@ -184,10 +184,10 @@ pub const NIGHT: Theme = Theme {
     card_accent: rgb(0xFF806D),
     gap: rgb(0x62676B),
     page: rgb(0x101010),
-    bar: rgb(0x0B0D11),
+    bar: rgb(0x080808),
     bar_text: rgb(0xF2F4F7),
-    bar_dim: rgb(0xAEB7C1),
-    knob: rgb(0x1D222A),
+    bar_dim: rgb(0xB5B5B5),
+    knob: rgb(0x202020),
     knob_text: rgb(0xF2F4F7),
     banner: rgb(0x161616),
 };
@@ -201,9 +201,13 @@ impl Theme {
     pub fn primary_ink(&self) -> Color {
         if self.night { self.turn } else { rgb(0x8C5100) }
     }
+    /// A tile or key on a page. At night a neutral grey of its own: mixed, it would turn green on a screen of 16 bits.
+    pub fn tile(&self) -> Color {
+        if self.night { rgb(0x202020) } else { mix(self.card, self.card_text, 3) }
+    }
     /// Emphasise a tile without putting a large white rectangle on a dark screen.
     pub fn strong_tile(&self) -> (Color, Color) {
-        if self.night { (rgb(0x37414B), self.card_text) } else { (self.card_text, self.card) }
+        if self.night { (rgb(0x424242), self.card_text) } else { (self.card_text, self.card) }
     }
 
     /// Route segment and its direction marks. The same pair labels numbered climbs.

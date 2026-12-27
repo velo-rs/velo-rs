@@ -52,7 +52,7 @@ impl App<'_> {
             if self.queue.len() < MOST_WAITING {
                 self.queue.push_back(s);
             } else {
-                self.say("Enough squares are waiting", now);
+                self.say("Too many map squares waiting", now);
             }
         } else {
             let plan = Plan::square(s);
@@ -74,7 +74,7 @@ impl App<'_> {
     /// Fetches all of a region. It is one download that the user asked for, of one file made for that.
     pub fn get_whole(&mut self, id: String, update: bool, now: u32) {
         if self.progress.is_some() {
-            return self.say("One download after the other", now);
+            return self.say("Another download is running", now);
         }
         self.progress = Some((0, 0, 0));
         self.getting = Some(Getting { w: Whole { id: id.clone(), ..Whole::default() }, began: now, from: 0, minutes: None });
@@ -84,7 +84,7 @@ impl App<'_> {
     /// Looks for newer maps, region by region.
     pub fn update_all(&mut self, now: u32) {
         if self.progress.is_some() {
-            return self.say("One download after the other", now);
+            return self.say("Another download is running", now);
         }
         let Some(s) = &self.storage else { return };
         // A country whose regions are on the list themselves need not be asked for as well.
@@ -99,7 +99,7 @@ impl App<'_> {
     /// The heights for all maps that are here without them.
     pub fn get_heights(&mut self, now: u32) {
         if self.progress.is_some() {
-            return self.say("One download after the other", now);
+            return self.say("Another download is running", now);
         }
         (self.progress, self.auxiliary) = (Some((0, 0, 0)), Some(Auxiliary::Heights));
         self.send(Request::Heights);
@@ -115,7 +115,7 @@ impl App<'_> {
         let job = self.storage.as_ref().and_then(|s| s.job.clone());
         if let Some(j) = job.filter(|j| j.tries < MOST_TRIES) {
             self.get_whole(j.id, j.update, now);
-            self.say("The map download goes on", now);
+            self.say("Map download resumed", now);
         }
     }
     pub(crate) fn on_whole(&mut self, w: Whole, now: u32) {
@@ -131,7 +131,7 @@ impl App<'_> {
     pub(crate) fn on_arriving(&mut self, kb: Option<(u32, u32)>, now: u32) {
         let Some(kb) = kb else {
             if let Some(a) = self.arriving.take() {
-                self.say(&if a.kb.0 >= a.kb.1 { "All maps have arrived".into() } else { format!("Maps: stopped at {}%", a.percent()) }, now);
+                self.say(&if a.kb.0 >= a.kb.1 { "All maps received".into() } else { format!("Maps stopped at {}%", a.percent()) }, now);
                 // What has arrived is there, also if there is no more of it.
                 self.request_storage();
             }

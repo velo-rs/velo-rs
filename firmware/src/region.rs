@@ -142,15 +142,15 @@ impl Worker {
             low = self.ground(&bare, stop, &mut |n| drop(events.send(crate::Event::Net(NetEvent::Whole(Whole { relief: (n as u32, bare.len() as u32), ..w.clone() }))))).is_err();
         }
         Ok(if stop.load(Relaxed) {
-            format!("{here} of {all} squares are here")
+            format!("{here} of {all} squares downloaded")
         } else if low {
-            "All here, but not all heights".into()
+            "Downloaded, some elevation missing".into()
         } else if new == 0 && bare.is_empty() {
-            if update { "There is nothing newer" } else { "It was all here already" }.into()
+            if update { "The maps are up to date" } else { "Already downloaded" }.into()
         } else if self.no_tops {
-            "All here, but no names of peaks".into()
+            "Downloaded, without names of peaks".into()
         } else {
-            "All of it is here".into()
+            "Region downloaded".into()
         })
     }
 
@@ -266,7 +266,7 @@ impl Worker {
         if whole.load(Relaxed) && !stop.load(Relaxed) && result.is_ok() {
             return Ok((all, all, done));
         }
-        result.map_err(|e| if done > 0 { format!("{e}: {} of {all} squares are here", had + done) } else { e })?;
+        result.map_err(|e| if done > 0 { format!("{e}: {} of {all} squares downloaded", had + done) } else { e })?;
         Ok((had + done, all, done))
     }
 }

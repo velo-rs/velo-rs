@@ -98,6 +98,10 @@ impl Settings {
     pub fn new(library: Option<&library::Library>) -> Self {
         Self { keys: library.and_then(crate::credentials::Credentials::start), locked: Default::default() }
     }
+    /// Without the storage chip there is none.
+    pub fn secret(&self) -> Option<[u8; 32]> {
+        self.keys.as_ref().map(|k| k.secret())
+    }
 
     pub fn load(&mut self) -> Option<Config> {
         Self::read(|mut c, sealed| {

@@ -457,7 +457,7 @@ impl Monkey {
                 (w.kb.0, w.part.0) = (self.dice.roll(99), w.part.0 + 1);
             }
             if w.part.0 > w.part.1 {
-                let r = if self.dice.roll(2) == 0 { Ok("All of it is here".into()) } else { Err("The storage is full: 3 of 10 squares are here".into()) };
+                let r = if self.dice.roll(2) == 0 { Ok("Region downloaded".into()) } else { Err("The storage is full: 3 of 10 squares downloaded".into()) };
                 self.app.on_net(NetEvent::Finished(r), self.now);
             } else {
                 self.app.on_net(NetEvent::Whole(w.clone()), self.now);
@@ -612,7 +612,7 @@ impl Monkey {
                     self.app.on_net(NetEvent::Finished(r), self.now);
                 }
                 Request::Heights => {
-                    let r = if self.dice.roll(3) == 0 { Err("The server does not answer".into()) } else { Ok("3 squares have heights now".into()) };
+                    let r = if self.dice.roll(3) == 0 { Err("The server does not answer".into()) } else { Ok("Elevation added: 3 squares".into()) };
                     self.app.on_net(NetEvent::Progress { done: 1, total: 3, bytes: 560_000 }, self.now);
                     self.app.on_net(NetEvent::Finished(r), self.now);
                 }
@@ -622,7 +622,7 @@ impl Monkey {
                 }
                 Request::StopDownload => {
                     if self.whole.take().is_some() {
-                        self.app.on_net(NetEvent::Finished(Ok("3 of 10 squares are here".into())), self.now);
+                        self.app.on_net(NetEvent::Finished(Ok("3 of 10 squares downloaded".into())), self.now);
                     }
                     if self.download.take().is_some() {
                         self.app.on_net(NetEvent::Finished(Ok("Somewhere 9-264-181".into())), self.now);

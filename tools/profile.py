@@ -4,12 +4,13 @@
 usage: tools/profile.py ADDRESS SECONDS out/velo-fw-X.elf     takes a profile over the web page and prints it
        tools/profile.py FILE out/velo-fw-X.elf                prints one that was kept
 
-ADDRESS is the web page's, such as http://192.168.1.50/123456. Needs the developer build on the unit, and the Docker image
+ADDRESS is the web page's, such as https://192.168.1.50/123456. Needs the developer build on the unit, and the Docker image
 the firmware is built with."""
-import bisect, collections, os, struct, subprocess, sys, time, urllib.request
+import bisect, collections, os, ssl, struct, subprocess, sys, time, urllib.request
 
 def post(url):
-    return urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=60).read()
+    # The unit has signed its certificate itself.
+    return urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=60, context=ssl._create_unverified_context()).read()
 
 def names(elf, places):
     """The function of each place, by the program's own table of symbols."""

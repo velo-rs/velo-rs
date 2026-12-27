@@ -15,7 +15,7 @@ use crate::raster::P;
 use crate::ride::{Lap, Stage, MOVING_MPS, RIDING_MPS};
 use crate::sound::Sound;
 use crate::setup::{cut, Action, Opt, Setup, MAX_PROFILES};
-use crate::ui::{Ask, App, Look};
+use crate::ui::{Ask, App};
 use crate::units::span;
 use alloc::{format, string::String, vec::Vec};
 
@@ -37,6 +37,8 @@ pub(crate) struct Watch {
     radio: bool,
 }
 
+/// So soon after a page has opened, nobody has read it.
+const HASTY_MS: u32 = 300;
 /// What someone needs to know who touches the locked glass.
 pub(crate) const UNLOCK: &str = "Hold lower right to unlock";
 
@@ -96,7 +98,7 @@ impl<'a> App<'a> {
     /// A setup from the browser. What is open on the screen may be about something that is gone now.
     pub fn take_setup(&mut self, s: Setup) {
         let (used, at) = (self.setup.used, self.at);
-        self.pages.clear();
+        self.back(true);
         self.control = false;
         self.set_setup(s);
         // Whoever arranges a page wants to go on looking at it.
@@ -133,6 +135,8 @@ impl<'a> App<'a> {
     pub fn on_button(&mut self, b: Button, p: Press, now: u32) {
         self.dirty = true;
         self.stood = Some(now);
+        self.by_button = true;
+        let opened = self.opened.take();
         // The unit reports a held button again and again; most things count it once.
         let again = self.held.is_some_and(|(h, t)| h == b && passed(now, t) < 1000);
         self.held = (p == Press::Held).then_some((b, now));
@@ -170,6 +174,8 @@ impl<'a> App<'a> {
         if !self.pages.is_empty() {
             return match b {
                 Button::Left => self.select_next(1),
+                // The first thing on a new page is marked already. Pressed twice in a hurry, a button does not choose it.
+                Button::Right if opened.is_some_and(|t| passed(now, t) < HASTY_MS) => {}
                 Button::Right => self.choose_selected(now),
                 Button::Power if self.pages.last_mut().and_then(|o| o.page.keyboard()).is_some_and(|k| k.leave_row()) => {}
                 Button::Power => self.back(false),
@@ -252,7 +258,7 @@ impl<'a> App<'a> {
             Action::Closer | Action::Farther => self.zoom_round(a == Action::Closer, now),
             Action::Menu => {
                 self.control = false;
-                self.pages.clear();
+                self.back(true);
                 self.open_page(Page::Menu);
             }
             Action::Control => self.open_control(now),
@@ -298,7 +304,7 @@ impl<'a> App<'a> {
                 Some(start) => {
                     self.follow_rider();
                     self.show_map();
-                    self.say("Routing to start…", now);
+                    self.say("Finding the way back…", now);
                     self.seek(Aim::Place(start, "Start".into()), now);
                 }
                 None => self.say("Already at start", now),
@@ -330,21 +336,17 @@ impl<'a> App<'a> {
             self.set_scale(m);
         }
     }
+    /// What the button on the map does that brings it back: to the rider, or to all of the way it is about.
+    pub(crate) fn recentre(&mut self) {
+        if self.on_way_map() { self.see_way() } else { self.follow_rider() }
+    }
     /// All of the route on the map.
     pub(crate) fn overview(&mut self, now: u32) {
-        let Some(n) = self.followed() else { return };
-        let mut r = crate::geo::Rect::EMPTY;
-        n.route.pts.iter().for_each(|p| r.add(*p));
-        let centre = crate::geo::Pt::new(((r.x0 as i64 + r.x1 as i64) / 2) as i32, ((r.y0 as i64 + r.y1 as i64) / 2) as i32);
-        let k = centre.metres_per_unit();
-        self.show_map();
-        let (_, _, w, h) = self.map_area();
-        let (w, h) = ((w - 30).max(40) as f32, (h - 40).max(40) as f32);
-        // Seen from above already: the scale to go back to is the one before that.
-        let before = self.whole.unwrap_or(self.mpp);
-        self.set_scale(((r.x1 as f32 - r.x0 as f32) * k / w).max((r.y1 as f32 - r.y0 as f32) * k / h));
-        self.whole = Some(before);
-        self.look = Some(Look { centre, up: 0.0, touched: now });
+        if self.followed().is_some() {
+            self.now = now;
+            self.show_map();
+            self.see_way();
+        }
     }
 
     // ---- what it does by itself ----
@@ -363,7 +365,7 @@ impl<'a> App<'a> {
     }
     /// The speed below which it does not count as riding.
     pub(crate) fn slowest(&self) -> f32 {
-        [0.0, 2.0 / 3.6, MOVING_MPS][self.opt(Opt::AutoPause) as usize % 3]
+        [0.0, 2.0 / 3.6, MOVING_MPS, 4.0 / 3.6, 5.0 / 3.6][self.opt(Opt::AutoPause) as usize % 5]
     }
 
     /// On the road nobody needs a network that is not there, and searching for it costs a lot. As only one
@@ -425,7 +427,7 @@ impl<'a> App<'a> {
             self.watch.moving = None;
         } else if passed(now, *self.watch.moving.get_or_insert(now)) > if paused { FORGOTTEN_MS / 3 } else { FORGOTTEN_MS } && !self.watch.asked && self.alert.is_none() {
             self.watch.asked = true;
-            let (title, line, ask) = if paused { ("Still paused", "Resume now?", Ask::GoOn) } else { ("Not recording", "Record this ride?", Ask::StartRide) };
+            let (title, line, ask) = if paused { ("Resume?", "Still paused", Ask::GoOn) } else { ("Start ride?", "Not recording", Ask::StartRide) };
             self.tell(Icon::Play, title, line.into(), Sound::Note, now);
             if let Some(a) = self.alert.as_mut() {
                 a.ask = Some(ask);
@@ -561,7 +563,7 @@ impl<'a> App<'a> {
             self.stood = None;
             self.switch_off(now);
         } else if after > 0 && stood > after - 20_000 && self.message.is_none() {
-            self.say("Tap to keep device on", now);
+            self.say("Tap to keep the unit on", now);
         }
     }
 

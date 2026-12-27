@@ -4,13 +4,13 @@
 //! ota page ADDRESS [FILE]         asks to send the web page only; the unit keeps it on its storage chip
 //! ota sign FOLDER                 signs velo-fw.bin and velo-page.bin there, so that people without the key can send them
 //!
-//! ADDRESS is the one shown on the unit under Settings, Web page, such as http://192.168.1.50/123456
+//! ADDRESS is the one shown on the unit under Settings, Web page, such as https://192.168.1.50/123456
 use ed25519_compact::{KeyPair, SecretKey, Seed};
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use velo_core::update::{check, describe, part, part_head};
+use visit::Address;
 
 const KEY: &str = "keys/ota.key";
 const PUB: &str = "firmware/ota.pub";
@@ -36,7 +36,7 @@ fn main() {
         ["push", to, file] if !file.starts_with('-') => push(to, Path::new(file)),
         ["page", to] => address(to).and_then(|unit| page(&unit, &Path::new("out").join(PAGE))),
         ["page", to, file] if !file.starts_with('-') => address(to).and_then(|unit| page(&unit, Path::new(file))),
-        _ => Err("ota keygen [release] | ota push http://ADDRESS/CODE [IMAGE] | ota page http://ADDRESS/CODE [FILE] | ota sign FOLDER     (run it from the velo-rs folder)".into()),
+        _ => Err("ota keygen [release] | ota push https://ADDRESS/CODE [IMAGE] | ota page https://ADDRESS/CODE [FILE] | ota sign FOLDER     (run it from the velo-rs folder)".into()),
     };
     if let Err(e) = r {
         eprintln!("{e}");
@@ -168,10 +168,7 @@ fn sign(folder: &Path) -> Result<(), String> {
     Ok(())
 }
 
-struct Unit {
-    host: String,
-    code: String,
-}
+struct Unit(Address);
 
 fn response(mut r: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
     let status = std::str::from_utf8(r.get(9..12).unwrap_or(b"")).ok().and_then(|s| s.parse().ok()).ok_or("not the unit's answer")?;
@@ -181,13 +178,10 @@ fn response(mut r: Vec<u8>) -> Result<(u16, Vec<u8>), String> {
 
 impl Unit {
     fn ask(&self, method: &str, path: &str, extra: &str, body: &[u8], wait: Duration, then: Option<&str>) -> Result<(u16, Vec<u8>), String> {
-        let at = if self.host.contains(':') { self.host.clone() } else { format!("{}:80", self.host) };
-        let at = at.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("unknown address")?;
         let e = |e: std::io::Error| e.to_string();
-        let mut s = TcpStream::connect_timeout(&at, Duration::from_secs(4)).map_err(e)?;
-        s.set_read_timeout(Some(wait)).map_err(e)?;
-        s.set_write_timeout(Some(Duration::from_secs(20))).map_err(e)?;
-        write!(s, "{method} /{}/{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n{extra}\r\n", self.code, self.host, body.len()).map_err(e)?;
+        let mut s = self.0.connect(Duration::from_secs(4)).map_err(e)?;
+        s.timeouts(wait, Duration::from_secs(20)).map_err(e)?;
+        write!(s, "{method} /{}/{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {}\r\n{extra}\r\n", self.0.code, self.0.host(), body.len()).map_err(e)?;
         if extra.starts_with("Expect:") {
             let kind = if path == "part" { "web page" } else { "firmware" };
             println!("Waiting for permission to upload the {kind}. Tap Allow on the unit.");
@@ -225,8 +219,7 @@ impl Unit {
 }
 
 fn address(to: &str) -> Result<Unit, String> {
-    let (host, code) = to.trim_start_matches("http://").trim_end_matches('/').split_once('/').ok_or("the address needs the code: http://ADDRESS/CODE")?;
-    Ok(Unit { host: host.into(), code: code.into() })
+    Address::new(to).map(Unit).ok_or("the address needs the code: https://ADDRESS/CODE".into())
 }
 
 /// Offers a file until the unit takes it or says no. The unit changes nothing before it has accepted a whole file, so trying
@@ -324,7 +317,7 @@ mod tests {
         for path in ["part", "update"] {
             for allow in [false, true] {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-                let unit = Unit { host: listener.local_addr().unwrap().to_string(), code: "123456".into() };
+                let unit = address(&format!("http://{}/123456", listener.local_addr().unwrap())).unwrap();
                 let server = std::thread::spawn(move || {
                     let (mut socket, _) = listener.accept().unwrap();
                     socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();

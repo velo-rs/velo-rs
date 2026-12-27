@@ -15,7 +15,7 @@ use crate::map_controls::{self, Controls, GUTTER};
 use crate::pages::Page;
 use crate::raster::{mix, Canvas, Color, P};
 use crate::ride::Lap;
-use crate::render::{draw_pin, draw_rider, draw_route, keep_clear, draw_trail, Extras, Line};
+use crate::render::{draw_pin, draw_rider, draw_route, draw_story, keep_clear, draw_trail, Extras, Line};
 use crate::ride::Stage;
 use crate::route::Turn;
 use crate::setup::{DataPage, Opt};
@@ -78,7 +78,7 @@ impl<'a> App<'a> {
     }
     /// Why a page about climbs has nothing to show.
     fn no_heights(&self) -> &'static str {
-        if self.followed().is_some() { "No heights for this route" } else { "Choose a route or a place" }
+        if self.followed().is_some() { "No elevation for this route" } else { "Choose a route or a place" }
     }
     /// The pages there are now: those that are on, and climbs and heights only for a route that has them.
     pub(crate) fn shown_pages(&self) -> Vec<usize> {
@@ -201,7 +201,8 @@ impl<'a> App<'a> {
         }
     }
     pub(crate) fn map_controls(&self, b: Box4) -> Controls {
-        Controls::new(b, self.look.is_some(), self.map_expanded && !self.browsing(), self.strip().map(|s| s.1))
+        let away = self.look.is_some_and(|l| !l.whole || !self.on_way_map());
+        Controls::new(b, away, self.map_expanded && !self.browsing(), self.strip().map(|s| s.1)).on_page(self.browsing(), self.on_way_map())
     }
 
     // ---- how it looks ----
@@ -347,7 +348,8 @@ impl<'a> App<'a> {
         let notice = self.notice();
         let map = self.big_map();
         let (key, since) = self.hint?;
-        if self.hushed == Some(key.0) {
+        // The next turn has nothing to do with a ride of last week.
+        if self.hushed == Some(key.0) || self.other_way() {
             return None;
         }
         let fresh = passed(now, since) < CARD_MS;
@@ -518,9 +520,12 @@ impl<'a> App<'a> {
         }
         let moving = self.gesture_moved();
         let extras = Extras { labels: !moving, on: self.settings };
-        let (nav, way, pos, course) = (&self.nav, &self.finder.way, self.pos, self.course);
-        let trail = (!self.in_demo() && !self.previewing()).then_some(&self.ride.trail[..]);
-        let pin = if self.in_demo() { None } else { self.pin };
+        let (pos, course) = (self.pos, self.course);
+        // Another ride or route is shown by itself, without the one that is being followed.
+        let about = crate::story::subject(&self.pages, &self.story, &self.goals);
+        let (nav, way) = if about.is_some() { (&None, &None) } else { (&self.nav, &self.finder.way) };
+        let trail = (!self.in_demo() && !self.previewing() && about.is_none()).then_some(&self.ride.trail[..]);
+        let pin = if self.in_demo() || about.is_some() { None } else { self.pin };
         // The route and the way to somewhere, as they are drawn. While on another way, the route begins where that comes back to it.
         let route = nav.as_ref().map(|n| {
             let on = n.status().filter(|s| matches!(s.state, State::On | State::Finished));
@@ -539,12 +544,18 @@ impl<'a> App<'a> {
         if let Some(l) = other.as_ref().or(route.as_ref()) {
             keep_clear(&v, l, &mut avoid);
         }
+        if let Some(pts) = about {
+            crate::story::clear_of(&v, pts, &mut avoid);
+        }
         let overlay = |c: &mut Canvas| {
             if let Some(t) = trail {
                 draw_trail(c, &v, th, t, pos);
             }
             for l in [&route, &other].into_iter().flatten() {
                 draw_route(c, &v, th, l);
+            }
+            if let Some(pts) = about {
+                draw_story(c, &v, th, pts);
             }
             if let Some(p) = pin {
                 draw_pin(c, &v, th, p);
@@ -558,7 +569,12 @@ impl<'a> App<'a> {
         // A line between it and what is beside or below it.
         let gap = |v: i32| (v > 0) as i32;
         c.window(x0, y0, w, h, |c| {
-            map.draw(c, &v, th, fonts, &avoid, extras, overlay);
+            if v.mpp < crate::story::WIDEST {
+                map.draw(c, &v, th, fonts, &avoid, extras, overlay);
+            } else {
+                c.clear(th.land);
+                overlay(c);
+            }
             if tiles {
                 map.draw_grid(c, &v, th);
             }
@@ -599,6 +615,8 @@ impl<'a> App<'a> {
         let mut v = Vec::new();
         if let Some((m, _)) = &self.message {
             v.push((m.clone(), Ink::Panel, Ink::Text));
+        } else if self.other_way() {
+            // Where the rider is does not matter for it.
         } else if self.pos.is_none() {
             v.push((format!("Searching for GPS  {} satellites", self.fix.sats), Ink::Panel, Ink::Text));
         } else if self.reckon.active() {
@@ -610,6 +628,10 @@ impl<'a> App<'a> {
             v.push(("No map here: tap to get it".into(), Ink::Panel, Ink::Accent));
         }
         v
+    }
+    /// Whether the open map shows something other than what is being ridden.
+    pub(crate) fn other_way(&self) -> bool {
+        crate::story::subject(&self.pages, &self.story, &self.goals).is_some()
     }
     pub(crate) fn offers_map(&self) -> bool {
         self.progress.is_none() && (self.pos.is_some() || self.look.is_some()) && !self.map.maps.covers(self.view().centre)
@@ -1071,7 +1093,7 @@ pub(crate) const STRIP_LINES: usize = 3;
 const STRIP_END: i32 = 45;
 /// How long the words in it may be.
 pub(crate) const STRIP_ROOM: i32 = STRIP.2 - STRIP_END - 17;
-pub(crate) const ASK_YES: Box4 = (131, STRIP.1, 68, STRIP.3);
+pub(crate) const ASK_YES: Box4 = (127, STRIP.1, 72, STRIP.3);
 /// What can be done about a call, each right above its button.
 pub(crate) const DECLINE: Box4 = (STRIP.0, STRIP.1, 114, STRIP.3);
 pub(crate) const ANSWER: Box4 = (STRIP.0 + 118, STRIP.1, 114, STRIP.3);

@@ -15,7 +15,7 @@ use crate::letters::{signs, Drawn, Mixed, Signs, FACES};
 use crate::music::Music;
 use crate::net::{Request, Wifi};
 use crate::nrf::{Button, Press};
-use crate::pages::{button, go, head, info, main, row, switch, text, Act, Kind, Mark, Page, Row};
+use crate::pages::{answers, button, go, head, info, main, row, switch, text, Act, Kind, Mark, Page, Row};
 use crate::raster::{Canvas, P};
 use crate::sensors::{Address, Wanted};
 use crate::sound::Sound;
@@ -765,8 +765,8 @@ impl<'a> App<'a> {
             Phone { known: None, .. } => "",
             _ if self.settings.on(Setting::Quiet) => "Do not disturb",
             Phone { up: true, .. } => "Connected",
-            _ if self.sensors_wait() => "Waits",
-            _ => "Not here",
+            _ if self.sensors_wait() => "Waiting",
+            _ => "Not connected",
         }
         .into()
     }
@@ -793,9 +793,9 @@ impl<'a> App<'a> {
         match (p, &p1.known) {
             (Page::PairPhone, _) => {
                 v.push(head("On the iPhone"));
-                v.push(text("1. Settings, Bluetooth"));
+                v.push(text("1. Open Settings > Bluetooth"));
                 v.push(text("2. Tap velo-rs"));
-                v.push(text("3. Compare the number"));
+                v.push(text("3. Compare the number on both"));
                 let near = p1.pairing.as_ref().is_some_and(|p| p.near);
                 v.push(info("Status", if near { "iPhone found" } else { "Looking…" }.into()));
                 v.push(button("Cancel", true, Act::Back));
@@ -804,10 +804,9 @@ impl<'a> App<'a> {
                 }
             }
             (Page::ForgetPhone, _) => {
-                self.paragraph(&mut v, "No more calls and messages here.");
-                self.paragraph(&mut v, "Remove velo-rs on the iPhone as well: Settings, Bluetooth, (i), Forget This Device.");
-                v.push(button("Forget", p1.known.is_some(), Act::ForgetPhone));
-                v.push(button("Cancel", true, Act::Back));
+                self.paragraph(&mut v, "Calls and messages no longer appear here.");
+                self.paragraph(&mut v, "Remove velo-rs on the iPhone as well: Settings > Bluetooth, (i), Forget This Device.");
+                answers(&mut v, "Cancel", "Forget iPhone", p1.known.is_some(), Act::ForgetPhone);
             }
             (_, None) => {
                 self.paragraph(&mut v, "See who calls and writes while you ride. Nothing is stored.");
@@ -816,7 +815,7 @@ impl<'a> App<'a> {
                         Why::Declined => "Not paired: the answer was no.",
                         Why::Nobody if self.sensors.failed => "Bluetooth unavailable.",
                         Why::Nobody => "Not paired: no answer in time.",
-                        Why::OldKeys => "The iPhone still has an old pairing. Remove it there: Settings, Bluetooth, (i) beside velo-rs, Forget This Device. Then pair again.",
+                        Why::OldKeys => "The iPhone still has an old pairing. Remove it there: Settings > Bluetooth, (i) beside velo-rs, Forget This Device. Then pair again.",
                         Why::Weak => "Not paired: the connection was not secure.",
                     });
                 }
@@ -826,17 +825,17 @@ impl<'a> App<'a> {
                 v.push(main("Pair iPhone", !self.sensors_busy(), Act::PairPhone));
             }
             (_, Some(k)) => {
-                let state = if p1.up { "Connected" } else if self.sensors_wait() { "Waits" } else { "Not here" };
+                let state = if p1.up { "Connected" } else if self.sensors_wait() { "Waiting" } else { "Not connected" };
                 v.push(info("iPhone", state.into()));
                 if self.sensors_busy() {
                     v.push(text("Bluetooth paused for download."));
                 } else if self.sensors_wait() {
                     v.push(text("Wi-Fi pauses Bluetooth."));
-                    v.push(button("Turn Wi-Fi off", true, Act::SensorsNow));
+                    v.push(button("Turn off Wi-Fi", true, Act::SensorsNow));
                 } else if p1.forgotten && !p1.up {
                     self.paragraph(&mut v, "The iPhone does not know this unit any more. Forget it here, too, and pair again.");
                 } else if p1.up && p1.access == Some(false) {
-                    self.paragraph(&mut v, "On the iPhone, switch on Share System Notifications: Settings, Bluetooth, (i) beside velo-rs.");
+                    self.paragraph(&mut v, "On the iPhone, turn on Share System Notifications: Settings > Bluetooth, (i) beside velo-rs.");
                 }
                 let set = |name, s, i| switch(name, on(s), Act::Toggle(s)).with(Mark::Icon(i));
                 v.push(set("Do not disturb", Setting::Quiet, Icon::Quiet));
@@ -845,7 +844,7 @@ impl<'a> App<'a> {
                 v.push(set("Calls", Setting::Calls, Icon::Call));
                 v.push(set("Messages", Setting::Messages, Icon::Message));
                 v.extend(k.apps.iter().map(|a| switch(&a.name, a.on, Act::PhoneApp(a.app)).with(Mark::Icon(app_icon(a.app)))));
-                self.paragraph(&mut v, if k.apps.is_empty() { "Other apps appear here with their first notification." } else { "New apps start switched on." });
+                self.paragraph(&mut v, if k.apps.is_empty() { "Other apps appear here with their first notification." } else { "New apps start turned on." });
                 v.push(head("More"));
                 v.push(set("Sound", Setting::PhoneSound, Icon::Sound));
                 v.push(go("More letters", self.letters_text(), Page::Letters).with(Mark::Icon(Icon::Globe)));
@@ -858,7 +857,7 @@ impl<'a> App<'a> {
     fn letters_text(&self) -> String {
         match self.letters_here() {
             _ if self.auxiliary == Some(Auxiliary::Letters) => format!("{}%", self.coming().unwrap_or(0)),
-            [true, true] => "Here".into(),
+            [true, true] => "Downloaded".into(),
             here => crate::pages::size(missing_bytes(here)),
         }
     }
@@ -868,7 +867,7 @@ impl<'a> App<'a> {
         let here = self.letters_here();
         self.paragraph(&mut v, "Names, messages and titles in Chinese, Japanese and Korean, and emoji.");
         for (f, here) in FACES.iter().zip(here) {
-            v.push(text(format!("{}: {}", f.name, if here { "here".into() } else { crate::pages::size(f.bytes as u64) })));
+            v.push(text(format!("{}: {}", f.name, if here { "Downloaded".into() } else { crate::pages::size(f.bytes as u64) })));
         }
         if self.auxiliary == Some(Auxiliary::Letters) {
             let (done, all, _) = self.progress.unwrap_or_default();
@@ -880,14 +879,14 @@ impl<'a> App<'a> {
             v.push(Row { value: crate::pages::size(missing_bytes(here)), ..main("Download", ready, Act::GetLetters) });
         }
         if here != [false; 2] && self.auxiliary != Some(Auxiliary::Letters) {
-            v.push(button("Delete", true, Act::DeleteLetters));
+            v.push(button("Delete letters", true, Act::DeleteLetters));
         }
         self.paragraph(&mut v, "Noto Sans CJK and Noto Color Emoji, SIL Open Font License. They come from jsDelivr.");
         v
     }
     pub(crate) fn get_letters(&mut self, now: u32) {
         if self.progress.is_some() {
-            return self.say("One download after the other", now);
+            return self.say("Another download is running", now);
         }
         (self.progress, self.auxiliary, self.dirty) = (Some((0, (missing_bytes(self.letters_here()) / 1000) as usize, 0)), Some(Auxiliary::Letters), true);
         self.send(Request::GetLetters);
@@ -1478,7 +1477,7 @@ mod tests {
         b.a.open_page(Page::Phone);
         let now = b.now();
         choose(&mut b.a, "Forget iPhone", now);
-        choose(&mut b.a, "Forget", now + 9000);
+        choose(&mut b.a, "Forget iPhone", now + 9000);
         b.serve();
         assert!(!b.a.has_phone() && !b.a.settings.on(Setting::Quiet) && b.a.wanted_phone() == Want::Nothing);
         assert!(b.saved.as_ref().is_some_and(|c| c.phone.is_none()));
@@ -1782,8 +1781,8 @@ mod tests {
         s.letters = [true; 2];
         a.on_net(NetEvent::Storage(Some(s)), 6100);
         requests(&mut a);
-        assert!(labels(&a).contains("Emoji: here") && !labels(&a).contains("Download") && a.letters_text() == "Here");
-        choose(&mut a, "Delete", 7000);
+        assert!(labels(&a).contains("Emoji: Downloaded") && !a.rows(&Page::Letters).iter().any(|r| r.label == "Download") && a.letters_text() == "Downloaded");
+        choose(&mut a, "Delete letters", 7000);
         assert_eq!(requests(&mut a), [Request::DeleteLetters]);
     }
 
@@ -1879,6 +1878,6 @@ mod tests {
         let now = b.now();
         b.a.on_phone(PhoneEvent::News(News::Message { uid: 9, app: 0, from: "Anna".into(), text: "OK".into(), quiet: false }), now);
         assert!(b.a.alert.is_none() && b.a.phone.waiting.is_empty());
-        assert!(b.labels().contains("Wi-Fi pauses Bluetooth.") && b.a.phone_text() == "Waits");
+        assert!(b.labels().contains("Wi-Fi pauses Bluetooth.") && b.a.phone_text() == "Waiting");
     }
 }

@@ -58,6 +58,8 @@ CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=12
 CONFIG_LWIP_TCP_SACK_OUT=y
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=48
 CONFIG_LWIP_LOCAL_HOSTNAME="velo-rs"
+# The web page has two ports and three visitors who stay connected, and downloads have four connections of their own.
+CONFIG_LWIP_MAX_SOCKETS=16
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 # Every map server offers it, and takes it when it is offered first. With AES-GCM this chip spends more than a tenth of its

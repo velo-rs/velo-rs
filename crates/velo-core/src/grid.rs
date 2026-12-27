@@ -144,6 +144,10 @@ impl<'a> App<'a> {
     pub(crate) fn region_complete(&self, id: &str, squares: &[(u32, u32)]) -> bool {
         self.storage.as_ref().is_some_and(|s| s.complete(id, squares))
     }
+    /// Something of it is here, if only a part of a square: the rest of it is a download to go on with.
+    pub(crate) fn region_begun(&self, id: &str, squares: &[(u32, u32)]) -> bool {
+        self.storage.as_ref().is_some_and(|s| squares.iter().any(|q| s.square_state_in(id, *q) != SquareState::Missing))
+    }
     /// For a country that comes region by region: how many of them are here.
     pub(crate) fn region_parts(&self, id: &str) -> Option<(u32, u32)> {
         self.storage.as_ref()?.regions.iter().find(|r| r.id == id).map(|r| r.parts).filter(|p| p.1 > 0)
@@ -174,10 +178,10 @@ impl<'a> App<'a> {
                 let part = g.w.kb.0 as f32 / g.w.kb.1.max(1) as f32;
                 // Keep the progress fill below the lettering.
                 c.rect(x, y + h - 4, ((w as f32 * part) as i32).clamp(0, w), 4, th.accent);
-                format!("All of it: {}%", (part * 100.0) as u32)
+                format!("Whole region: {}%", (part * 100.0) as u32)
             }
-            None if done => "All of it is here".into(),
-            None => "Download all of it".into(),
+            None if done => "Region downloaded".into(),
+            None => "Download region".into(),
         };
         let ink = if done || running.is_some() { th.panel_text } else { th.panel };
         f.text.draw_centred(c, 120, y + 8, &label, ink);
@@ -186,7 +190,7 @@ impl<'a> App<'a> {
     #[inline(never)]
     pub(crate) fn draw_grid_page(&self, c: &mut Canvas, f: &Fonts, th: &Theme, o: &Outline) {
         if o.squares.len() > MOST || o.squares.is_empty() {
-            for (i, t) in ["This is too large to show in squares.", "Get all of it, or choose a part."].iter().enumerate() {
+            for (i, t) in ["This region is too large to show.", "Download it, or choose a part of it."].iter().enumerate() {
                 f.small.draw_centred(c, 120, 120 + i as i32 * 18, t, th.panel_dim);
             }
             self.draw_all(c, f, th, o);
@@ -236,15 +240,15 @@ impl<'a> App<'a> {
             let (d, t, _) = self.progress.unwrap_or((0, 1, 0));
             format!("Downloading, {}%", d * 100 / t.max(1))
         } else if self.queue.contains(&s) {
-            "Waiting for its turn".into()
+            "Waiting".into()
         } else {
             match self.state_in(o, s) {
-                SquareState::Here => "On unit · Options".into(),
+                SquareState::Here => "Downloaded · Options".into(),
                 SquareState::Part(_) => "Partial · Resume".into(),
-                SquareState::Missing => "Available to download".into(),
+                SquareState::Missing => "Missing · Download".into(),
             }
         };
-        f.small.draw(c, 12, FOOT_Y + 25, &what, th.accent);
+        f.small.draw(c, 12, FOOT_Y + 25, &what, th.panel_dim);
     }
 }
 

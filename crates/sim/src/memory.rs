@@ -51,6 +51,13 @@ static SEEN: Mutex<BTreeMap<String, (usize, usize)>> = Mutex::new(BTreeMap::new(
 pub fn watch(above: usize) {
     WATCH.store(above, Relaxed);
 }
+/// Something that only the simulator does, and is not looked at.
+pub fn aside<T>(f: impl FnOnce() -> T) -> T {
+    let above = WATCH.swap(0, Relaxed);
+    let t = f();
+    WATCH.store(above, Relaxed);
+    t
+}
 /// What has been seen since `watch`. The program of the unit has no part in what the simulator itself takes.
 pub fn seen() -> Result<(), String> {
     let above = WATCH.swap(0, Relaxed);

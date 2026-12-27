@@ -115,6 +115,8 @@ pub enum Request {
     Zone(Pt),
     /// All about a ride: its way, its heights, its figures.
     Story(String),
+    /// The same for a route, without riding it. Answers with `NetEvent::Story` as well.
+    LookAtRoute(String),
     /// The demo begins: its route is shown instead of the rider's own.
     Demo,
     /// Start anew as a USB drive; and whether the computer may change files.

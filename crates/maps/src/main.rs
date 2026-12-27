@@ -295,16 +295,11 @@ fn drive(folder: &str) -> Result<Drive, String> {
     }
     Ok(Drive(Library::new(p, space)))
 }
-/// Whether this is the address of a unit, and not the name of a region.
-fn is_address(w: &str) -> bool {
-    let host = w.trim_start_matches("http://").split(['/', ':']).next().unwrap_or("");
-    w.starts_with("http://") || host == "localhost" || host.parse::<std::net::IpAddr>().is_ok()
-}
 fn send(o: &Options, words: &[String]) -> Result<(), String> {
     let known = o.folder.join("unit.txt");
-    let (address, words) = match words.split_first().filter(|w| is_address(w.0)) {
+    let (address, words) = match words.split_first().filter(|w| visit::Address::looks_like_one(w.0)) {
         Some((a, rest)) => (a.clone(), rest),
-        None => (std::fs::read_to_string(&known).map_err(|_| "Where is the unit? Its address is on its screen under Maps, Add maps, By Wi-Fi: tools/maps.sh send http://ADDRESS/CODE REGION...")?, words),
+        None => (std::fs::read_to_string(&known).map_err(|_| "Where is the unit? Its address is on its screen under Maps, Add maps, By Wi-Fi: tools/maps.sh send https://ADDRESS/CODE REGION...")?, words),
     };
     let mut to = Web::new(address.trim())?;
     println!("The unit at {}", to.address());

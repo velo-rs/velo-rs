@@ -3,7 +3,7 @@ use crate::faces::Box4;
 use crate::font::Fonts;
 use crate::icons::{self, Icon, Size};
 use crate::pages::{button, go, Act, Mark, Page, Row};
-use crate::raster::{mix, Canvas, P};
+use crate::raster::{Canvas, P};
 use crate::ride::Stage;
 use crate::setup::Action;
 use crate::theme::Theme;
@@ -98,14 +98,14 @@ impl<'a> App<'a> {
                 c.rect(x - 3, y - 3, w + 6, h + 6, th.panel_text);
                 c.rect(x - 1, y - 1, w + 2, h + 2, th.panel);
             }
-            let tile = mix(th.panel, th.panel_text, 3);
-            let (bg, ink) = match i { 0 => (th.accent, th.panel), 1 => th.strong_tile(), _ => (tile, th.panel_text) };
+            let tile = th.tile();
+            let (bg, ink) = if i == 0 { (th.accent, th.panel) } else { (tile, th.panel_text) };
             c.rect(x, y, w, h, bg);
             match i {
                 0 => {
                     let icon = if self.ride.stage == Stage::Going { Icon::Pause } else { Icon::Play };
                     icons::draw(c, icon, Size::Normal, x + 21, y + 19, ink);
-                    let t = if f.title.width(&r.label) <= w - 12 { &f.title } else { &f.text };
+                    let t = if f.title.width(&r.label) <= w - 6 { &f.title } else { &f.text };
                     t.draw(c, x + 10.min((w - t.width(&r.label)) / 2), y + 48 - t.height / 2, &r.label, ink);
                 }
                 1 => {
@@ -123,7 +123,7 @@ impl<'a> App<'a> {
                 2 => {
                     let (name, more) = if let Some(name) = self.destination() {
                         let more = match (r.value.is_empty(), self.arrival()) {
-                            (false, Some(t)) => format!("{} left   ETA {t}", r.value),
+                            (false, Some(t)) => format!("{}, arrival {t}", r.value),
                             (false, None) => format!("{} left", r.value),
                             (true, _) => "Route details".into(),
                         };

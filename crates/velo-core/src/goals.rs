@@ -232,7 +232,7 @@ impl<'a> App<'a> {
         if !self.in_demo() {
             self.remember(at, &name);
         }
-        self.pages.clear();
+        self.back(true);
         self.overview(now);
         self.say(&name, now);
         self.save_settings();
@@ -253,6 +253,10 @@ impl<'a> App<'a> {
 
     // ---- what is on the pages ----
 
+    /// Where this ride began, if one can be led back there.
+    pub(crate) fn set_off_from(&self) -> Option<Pt> {
+        self.ride.trail.first().copied().filter(|_| self.ride.trail.len() > 3 && self.pos.is_some())
+    }
     fn no_gps(&self, v: &mut Vec<Row>) {
         if self.pos.is_none() && self.here().is_some() {
             self.paragraph(v, "No GPS. Using the map centre.");
@@ -276,6 +280,9 @@ impl<'a> App<'a> {
                     v.push(go("Maps", String::new(), Page::Maps).with(Mark::Icon(Icon::Map)));
                     return v;
                 }
+                if let Some(p) = self.set_off_from() {
+                    v.push(row("Back to start", away(p), Kind::Go, Act::Seek(Aim::Place(p, "Start".into()))).with(Mark::Icon(Icon::Navigate)));
+                }
                 if !self.in_demo() {
                     if let Some(p) = self.pin {
                         v.push(row("Marked place", away(p), Kind::Go, Act::WayTo(p, "Marked place".into(), String::new())).with(Mark::Icon(Icon::Pin)));
@@ -291,7 +298,7 @@ impl<'a> App<'a> {
             }
             Page::Nearby => STOPS.iter().map(|(c, n)| row(n, "", Kind::Go, Act::Look(What::Stop(*c), (*n).into())).with(Mark::Icon((*c).into()))).collect(),
             Page::Found => {
-                let Some(h) = &self.goals.hunt else { return vec![text("Nothing was looked for.")] };
+                let Some(h) = &self.goals.hunt else { return vec![text("No search yet.")] };
                 let mut v: Vec<Row> = vec![];
                 if h.list.is_empty() {
                     if h.done {
@@ -302,7 +309,7 @@ impl<'a> App<'a> {
                         }
                         self.paragraph(&mut v, &format!("\"{}\" is not on the maps here. Only maps on the unit are searched.", h.label));
                         v.push(row("Search again", "", Kind::Go, Act::Open(Page::Find(Box::new(Keyboard::search())))));
-                        v.push(go("Get more maps", String::new(), Page::AddMaps));
+                        v.push(go("Add maps", String::new(), Page::AddMaps));
                     } else {
                         v.push(text("Searching…"));
                     }
@@ -317,7 +324,7 @@ impl<'a> App<'a> {
                 v
             }
             Page::Plan => {
-                let Some(c) = &self.goals.choice else { return vec![text("No place is chosen.")] };
+                let Some(c) = &self.goals.choice else { return vec![text("No place selected.")] };
                 let mut v = vec![];
                 if !c.about.is_empty() {
                     v.push(text(c.about.clone()));
@@ -327,8 +334,8 @@ impl<'a> App<'a> {
                     let on = c.chosen == i;
                     let (value, mix) = match &c.ways[i] {
                         Some(Ok(r)) => (format!("{}, {}", u.distance(r.length()), about(self.pace.flat(r.length()))), r.mix),
-                        Some(Err(_)) => ("none".into(), Default::default()),
-                        None if c.asked.as_ref().is_some_and(|a| a.index == i) => ("looking…".into(), Default::default()),
+                        Some(Err(_)) => ("None".into(), Default::default()),
+                        None if c.asked.as_ref().is_some_and(|a| a.index == i) => ("Searching…".into(), Default::default()),
                         None => ("…".into(), Default::default()),
                     };
                     v.push(row(l.name(), value, Kind::Way(on, mix), Act::PickWay(i)));
@@ -349,7 +356,7 @@ impl<'a> App<'a> {
                         }
                         v.push(main("Go", true, Act::StartWay));
                         if c.picture.is_some() {
-                            v.push(row("", "", Kind::Picture(crate::pages::PICTURE_H), Act::None));
+                            v.push(row("Map", "", Kind::Picture(crate::pages::PICTURE_H), Act::Open(Page::WayMap)));
                         }
                         let all = r.mix.iter().sum::<f32>().max(1.0);
                         for (i, m) in r.mix.iter().enumerate().filter(|(i, m)| **m / all > 0.02 || c.paved && *i == 4 && **m > 0.0) {
@@ -476,7 +483,7 @@ pub(crate) mod tests {
         assert!(a.climb_shown().is_some(), "they are on the climb");
         let rows = a.rows(&Page::Route);
         let has = |l: &str| rows.iter().any(|r| r.label == l);
-        assert!(has("Col de Test") && has("Left to climb") && has("Turns") && has("Stop navigation"), "{:?}", rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>());
+        assert!(has("Col de Test") && has("Climbing left") && has("Turns") && has("Stop navigation"), "{:?}", rows.iter().map(|r| r.label.clone()).collect::<Vec<_>>());
         a.open_page(Page::Route);
         tap(&mut a, "Stop navigation", 400_000);
         assert!(a.destination().is_none() && a.followed().is_none());
@@ -662,14 +669,14 @@ pub(crate) mod tests {
         let now = round(&mut a, 1500.0, 1200.0, 0);
         assert!((a.to_go().unwrap() - 2800.0).abs() < 60.0, "{:?}", a.to_go());
         a.open_page(Page::Route);
-        assert!(a.rows(&Page::Route).iter().any(|r| r.label == "A loop" && r.value == "ends where you began"));
+        assert!(a.rows(&Page::Route).iter().any(|r| r.label == "Loop ends" && r.value == "Where you began"));
         asked(&mut a);
-        tap(&mut a, "End it at its own start", now);
+        tap(&mut a, "End at route start", now);
         assert_eq!(asked(&mut a), [R::OpenRoute("Square".into())]);
         a.on_net(NetEvent::Route("Square".into(), Ok(square())), now);
         let now = round(&mut a, 2700.0, 300.0, now);
         assert!((a.to_go().unwrap() - 1000.0).abs() < 60.0, "{:?}", a.to_go());
-        assert!(!a.rows(&Page::Route).iter().any(|r| r.label == "End it at its own start"));
+        assert!(!a.rows(&Page::Route).iter().any(|r| r.label == "End at route start"));
         // On past the end is the next round.
         round(&mut a, 3000.0, 1300.0, now);
         assert!((a.to_go().unwrap() - 3700.0).abs() < 60.0 && a.nav.as_ref().unwrap().rounds == 1, "{:?}", a.to_go());

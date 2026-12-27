@@ -7,7 +7,7 @@ use crate::faces::{inside, place_in, Box4};
 use crate::figures::{Figure, Group};
 use crate::icons::{self, Icon, Size};
 use crate::keyboard::Keyboard;
-use crate::pages::{button, go, head, info, radio, row, switch, text, Act, Kind, Mark, Page, Row};
+use crate::pages::{answers, button, go, head, info, radio, row, switch, text, Act, Kind, Mark, Page, Row};
 use crate::raster::{mix, Canvas, Color, P};
 use crate::setup::{key_set, page_idea, profile_idea, Action, DataPage, Opt, KEY_SETS, MAX_PAGES, MAX_PROFILES, PAGE_IDEAS, PROFILE_IDEAS, SLOTS};
 use crate::theme::Theme;
@@ -69,31 +69,31 @@ pub const AREAS: [Area; 3] = {
                 S("Auto-zoom", AutoZoom, Icon::Fit),
                 H("Places"),
                 S("Water and toilets", Water, Icon::Water),
-                S("Food & drink", Food, Icon::Food),
-                S("Shops & trains", BikeShops, Icon::Repair),
+                S("Food and drink", Food, Icon::Food),
+                S("Shops and trains", BikeShops, Icon::Repair),
                 H("Roads"),
                 S("Cycleways", Cycleways, Icon::Bicycle),
                 S("Road names", Names, Icon::Signpost),
                 S("Paths and tracks", Paths, Icon::Trail),
                 H("Terrain"),
                 S("Passes and peaks", Passes, Icon::Peaks),
-                S("Relief & contours", Relief, Icon::Relief),
-                S("Woods & fields", Woods, Icon::Tree),
+                S("Relief, contours", Relief, Icon::Relief),
+                S("Woods and fields", Woods, Icon::Tree),
             ],
         },
         Area {
             name: "Preferences",
             icon: Icon::Tune,
             items: &[
-                H("Screen & sound"),
+                H("Screen and sound"),
                 O(Opt::Colours, Icon::Theme),
                 S("Auto-brightness", AutoLight, Icon::Sun),
                 S("Sound", Sound, Icon::Sound),
-                H("Units & time"),
+                H("Units and time"),
                 O(Opt::Units, Icon::Ruler),
                 O(Opt::Hours, Icon::Clock),
                 Item::Zone,
-                H("Recording & power"),
+                H("Recording and power"),
                 O(Opt::Record, Icon::Play),
                 O(Opt::Sleep, Icon::Power),
             ],
@@ -153,7 +153,7 @@ impl<'a> App<'a> {
                 v.push(area(MAP, self.settings.layer_set().map_or("Custom", |i| LAYER_SETS[i].0).into()));
                 v.push(go("Pages", format!("{}", mine.pages.iter().filter(|p| p.on).count()), Page::DataPages).with(Mark::Icon(Icon::Pages)));
                 v.push(go("Buttons", self.button_preset().into(), Page::Buttons).with(Mark::Icon(Icon::Buttons)));
-                v.push(head("Device"));
+                v.push(head("General"));
                 v.push(area(MINE, if self.settings.on(Setting::Night) { "Dark" } else { "Light" }.into()));
                 v.push(row("Control centre", "", Kind::Go, Act::Do(Action::Control)).with(Mark::Icon(Icon::Controls)));
                 v.push(go("Battery", self.battery.map_or(String::new(), |b| format!("{}%", b.0)), Page::Battery).with(Mark::Icon(Icon::Battery)));
@@ -163,9 +163,9 @@ impl<'a> App<'a> {
                 v.push(go("Web page", if self.debugging() { "On".into() } else { "Off".into() }, Page::Web).with(Mark::Icon(Icon::Web)));
                 v.push(go("USB", String::new(), Page::Cable).with(Mark::Icon(Icon::Usb)));
                 v.push(head("System"));
-                v.push(button("Switch off", true, Act::SwitchOff).with(Mark::Icon(Icon::Power)));
+                v.push(button("Turn off", true, Act::SwitchOff).with(Mark::Icon(Icon::Power)));
                 if crate::dev::ENABLED {
-                    v.push(go("Developer", if self.in_demo() { "demo".into() } else { String::new() }, Page::Developer).with(Mark::Icon(Icon::Code)));
+                    v.push(go("Developer", if self.in_demo() { "Demo".into() } else { String::new() }, Page::Developer).with(Mark::Icon(Icon::Code)));
                 }
                 v.push(go("About", String::new(), Page::About).with(Mark::Icon(Icon::Info)));
             }
@@ -210,7 +210,7 @@ impl<'a> App<'a> {
                 v.push(head(&mine.name));
                 v.push(go("Name", mine.name.clone(), Page::Name(Box::new(Keyboard::name(&mine.name)))));
                 if self.setup.profiles.len() > 1 {
-                    v.push(go("Delete", String::new(), Page::DeleteProfile));
+                    v.push(go("Delete profile", String::new(), Page::DeleteProfile));
                 }
             }
             Page::NewProfile => {
@@ -221,14 +221,13 @@ impl<'a> App<'a> {
                 }
             }
             Page::DeleteProfile => {
-                v.push(text(format!("Delete the profile {}?", mine.name)));
-                v.push(text("Also removes its pages and settings."));
-                v.push(button("Delete", self.setup.profiles.len() > 1, Act::DeleteProfile));
-                v.push(button("Cancel", true, Act::Back));
+                v.push(text(mine.name.clone()));
+                v.push(text("With its pages and settings."));
+                answers(&mut v, "Cancel", "Delete profile", self.setup.profiles.len() > 1, Act::DeleteProfile);
             }
             Page::DataPages => {
                 for (i, p) in mine.pages.iter().enumerate() {
-                    v.push(go(&p.title(), if p.on { String::new() } else { "off".into() }, Page::DataPage(i)).with(Mark::Thumb(Box::new(p.clone()))));
+                    v.push(go(&p.title(), if p.on { String::new() } else { "Off".into() }, Page::DataPage(i)).with(Mark::Thumb(Box::new(p.clone()))));
                 }
                 v.push(button("Add page", mine.pages.len() < MAX_PAGES, Act::Open(Page::AddPage)));
                 self.paragraph(&mut v, "The first page opens at startup. Hold a field to change it.");
@@ -236,8 +235,8 @@ impl<'a> App<'a> {
             Page::DataPage(i) => {
                 let Some(p) = mine.pages.get(*i) else { return v };
                 v.push(go("Edit fields", format!("{}", p.cells.len()), Page::Arrange(*i)));
-                v.push(Row { kind: if mine.spare(*i) || !p.on { Kind::Switch(p.on) } else { Kind::Info }, ..row("Show this page", if mine.spare(*i) || !p.on { "" } else { "always" }, Kind::Info, Act::ShowPage(*i)) });
-                v.push(button("Preview", self.shown_pages().contains(i), Act::GoToPage(*i)));
+                v.push(Row { kind: if mine.spare(*i) || !p.on { Kind::Switch(p.on) } else { Kind::Info }, ..row("Show this page", if mine.spare(*i) || !p.on { "" } else { "Always" }, Kind::Info, Act::ShowPage(*i)) });
+                v.push(button("Preview page", self.shown_pages().contains(i), Act::GoToPage(*i)));
                 v.push(button("Move up", *i > 0, Act::MovePage(*i, -1)));
                 v.push(button("Move down", *i + 1 < mine.pages.len(), Act::MovePage(*i, 1)));
                 v.push(button("Remove page", mine.spare(*i), Act::DropPage(*i)));
@@ -270,13 +269,13 @@ impl<'a> App<'a> {
                         v.push(head("Choose a field"));
                         for g in Group::ALL {
                             let n = Figure::ALL.iter().filter(|f| f.group() == g).count();
-                            v.push(go(g.name(), if now.group() == g { "now".into() } else { format!("{n}") }, Page::PickFigure(*page, *i, Some(g))));
+                            v.push(go(g.name(), if now.group() == g { "In use".into() } else { format!("{n}") }, Page::PickFigure(*page, *i, Some(g))));
                         }
                     }
                     Some(g) => {
                         let shown = p.cells.figures();
                         for f in Figure::ALL.iter().filter(|f| f.group() == *g) {
-                            let mark = if shown.contains(f) && *f != now { "shown" } else { "" };
+                            let mark = if shown.contains(f) && *f != now { "Shown" } else { "" };
                             let value = if mark.is_empty() { self.now_reads(*f) } else { mark.into() };
                             v.push(Row { value, ..radio(f.name(), *f == now, Act::Put(*page, *i, *f)) });
                         }
@@ -286,7 +285,7 @@ impl<'a> App<'a> {
             Page::Buttons => {
                 v.push(go("Button preset", self.button_preset().into(), Page::ButtonSets));
                 for (slot, (name, a)) in SLOTS.iter().zip(self.setup.keys).enumerate() {
-                    v.push(go(name, if a == Action::Nothing { "none".into() } else { a.short().into() }, Page::PickAction(slot)));
+                    v.push(go(name, if a == Action::Nothing { "None" } else { a.name() }.into(), Page::PickAction(slot)));
                 }
                 v.push(head("In menus"));
                 for (key, action) in [("Left", "Next"), ("Right", "Select"), ("Power", "Back"), ("Hold left", "Return to ride"), ("Hold right", "Previous or unlock")] {
@@ -316,10 +315,9 @@ impl<'a> App<'a> {
                 }
             }
             Page::StartOver => {
-                self.paragraph(&mut v, "Reset profiles, pages, buttons and preferences? Your maps, routes, rides and Wi-Fi password stay on the device.");
-                v.push(button("Start over", true, Act::StartOver));
-                v.push(button("Cancel", true, Act::Back));
-                self.paragraph(&mut v, "Back up settings on the web page first.");
+                self.paragraph(&mut v, "Reset profiles, pages, buttons and preferences? Your maps, routes, rides and Wi-Fi password stay on the unit.");
+                self.paragraph(&mut v, "To keep a copy, back up your settings on the web page first.");
+                answers(&mut v, "Cancel", "Start over", true, Act::StartOver);
             }
             _ => {}
         }
@@ -442,7 +440,7 @@ impl<'a> App<'a> {
                 self.set_setup(Default::default());
                 self.sensors.unplaced = self.sensors.measures();
                 self.back(true);
-                self.say("Everything as it was at first", now);
+                self.say("Settings are reset", now);
             }
             _ => {}
         }

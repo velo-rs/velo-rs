@@ -42,6 +42,7 @@ mod radio;
 mod rom;
 mod serial;
 mod tiles;
+mod tls;
 mod touch;
 
 use debug_page::{Hub, Input, Upload};
@@ -428,7 +429,7 @@ impl Unit {
             }
             Err(e) => {
                 // This copy still runs from memory, so there is another chance as long as it stays on.
-                log!("update failed: {e}. Do not switch off; send it again.");
+                log!("update failed: {e}. Do not turn off the unit; send it again.");
                 self.app.on_net(NetEvent::Update(None), now_ms());
                 self.app.say("Update failed: send it again", now_ms());
                 HUB.not_installed();
@@ -509,7 +510,7 @@ fn main() {
         let _ = HUB.fast.set(|| Box::new(clocks::Hurry::now()));
         journal::start(l.clone());
     }
-    let net = Net::start(tx, sysloop, library.clone());
+    let net = Net::start(tx, sysloop, library.clone(), settings.secret());
     let history = library.as_ref().map_or(vec![], |l| l.battery(30 << 10));
     let mut u = Unit { app: new_app(Atlas::default(), None), settings, library, net, ask, power: Power::Asking, power_at: 0, light: None, battery: (None, false), sensors: Default::default(), drive: None, off: None, offered: None };
     u.app.set_version(&version);

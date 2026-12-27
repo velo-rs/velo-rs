@@ -258,7 +258,7 @@ fn run(a: Vec<String>) -> Result<(), String> {
             println!("{n} of {of}");
             true
         })?;
-        println!("{n} squares have heights now");
+        println!("Elevation added: {n} squares");
         return Ok(());
     }
     let get = |k: &str| a.iter().position(|v| v == k).and_then(|i| a.get(i + 1)).map(|s| s.as_str());
@@ -484,7 +484,7 @@ fn run(a: Vec<String>) -> Result<(), String> {
                 Some("sensor") => Some(Page::Sensor(velo_core::sensors::Pretend::ALL[0].0)),
                 // The first of its kind on the storage chip.
                 Some("ridefile") => get("--storage").and_then(|f| library::Library::new(f, |_| None).rides().first().map(|r| Page::RideFile(r.name.clone()))),
-                Some("ridemap") => get("--storage").and_then(|f| library::Library::new(f, |_| None).rides().first().map(|r| Page::RideMap(r.name.clone()))),
+                Some("ridemap" | "routemap") => Some(Page::WayMap),
                 Some("routefile") => get("--storage").and_then(|f| library::Library::new(f, |_| None).routes().iter().max_by_key(|r| r.name != velo_core::fake::DEMO_MAP).map(|r| Page::RouteFile(r.name.clone()))),
                 Some("renameroute") => Some(Page::RenameRoute("Sunday loop".into(), Box::new(velo_core::keyboard::Keyboard::route("Sunday loop")))),
                 Some("cell") => Some(Page::PickFigure(1, 0, None)),
@@ -579,14 +579,30 @@ fn run(a: Vec<String>) -> Result<(), String> {
                 }
                 answers.into_iter().for_each(|e| app.on_net(e, now));
             }
+            // Opened by touch: nothing is marked before a button is pressed.
+            app.by_button = false;
             if let Some(p) = page {
-                if let (Page::RideMap(n), true) = (&p, has("--storage")) {
-                    app.open_page(Page::RideFile(n.clone()));
+                // The map of a ride or a route is opened from its page.
+                let first = |ride: bool| {
+                    let l = library::Library::new(get("--storage")?, |_| None);
+                    if ride { l.rides().first().map(|r| Page::RideFile(r.name.clone())) } else { l.routes().first().map(|r| Page::RouteFile(r.name.clone())) }
+                };
+                let below = if let Page::WayMap = p { first(get("--page") == Some("ridemap")) } else { None };
+                let from = below.clone().unwrap_or_else(|| p.clone());
+                app.open_page(from.clone());
+                let ask = match from {
+                    Page::RideFile(n) => Some(velo_core::net::Request::Story(n)),
+                    Page::RouteFile(n) => Some(velo_core::net::Request::LookAtRoute(n)),
+                    _ => None,
+                };
+                if let (Some(r), Some(f)) = (ask, get("--storage")) {
+                    let mut desk = library::desk::Desk::new(Some(std::sync::Arc::new(library::Library::new(f, |_| None))));
+                    let mut answers = Vec::new();
+                    desk.answer(r, &mut |_| Err(String::new()), |e| answers.push(e));
+                    answers.into_iter().for_each(|e| app.on_net(e, now));
                 }
-                app.open_page(p.clone());
-                if let (Page::RideFile(n) | Page::RideMap(n), Some(f)) = (p, get("--storage")) {
-                    let story = library::Library::new(f, |_| None).story(&n, 1500);
-                    app.on_net(velo_core::net::NetEvent::Story(n, story.map(Box::new)), now);
+                if below.is_some() {
+                    app.open_page(Page::WayMap);
                 }
                 app.scroll_to(num("--scroll").unwrap_or(0.0));
             }
@@ -755,7 +771,7 @@ fn run(a: Vec<String>) -> Result<(), String> {
         }
         // A made-up ride along the route, saved on the storage chip like any other.
         "rode" => {
-            use velo_core::log::{body, point, totals, Point};
+            use velo_core::log::{body, lap, point, totals, Point};
             let (l, r) = (library::Library::new(a.get(2).ok_or(usage)?, |_| Some((4 << 30, 3 << 30))), route.as_ref().ok_or("this file has no route")?);
             let (start, mut t, mut o) = (1_784_010_900, 0u32, velo_core::ride::Ride::default());
             let up = |a: f32| r.height_at(a.min(r.length() - 1.0)).unwrap_or(0.0);
@@ -769,7 +785,10 @@ fn run(a: Vec<String>) -> Result<(), String> {
                     v.extend(body(start + t, &velo_core::sensors::Body { heart: Some((128.0 + 260.0 * hill + 4.0 * wave) as u8), cadence: Some((86.0 - 90.0 * hill + 3.0 * wave) as u8), watts: Some((205.0 + 25.0 * wave) as u16) }).into_iter().flatten());
                     v.extend(point(&Point { at: start + t, pos: at(r, m.min(r.length() - 1.0)).0, mps, height: Some(up(m)), celsius: Some(19), metres: o.metres, ..Default::default() }));
                 }
-                (o.moving_ms, o.elapsed_ms) = (t * 1000, t * 1000);
+                (o.moving_ms, o.elapsed_ms) = (t * 1000, t * 1000 + 412_000);
+                if o.metres >= 5000.0 * (o.laps.len() + 1) as f32 {
+                    v.extend(o.end_lap().map(|l| lap(start + t, l)).into_iter().flatten());
+                }
                 v.extend(totals(start + t, &o));
                 l.append_log([&v])?;
             }

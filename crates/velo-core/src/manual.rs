@@ -287,11 +287,11 @@ fn the_presses_in_it_do_what_it_says() {
 fn the_brightness_and_the_heights_ahead_go_round_as_it_says() {
     // On the sun of the control centre, with the buttons.
     let text = chapter("Using the three buttons");
-    assert!(text.contains("move to the sun. Every press of the right button makes the screen brighter. After 100 % it starts again at 5 %."));
+    assert!(text.contains("move to the bar with the sun. Every press of the right button makes the screen brighter. After 100 % it starts again at 5 %."));
     let mut a = ready(true);
     a.on_button(Button::Power, Press::Click, NOW);
     let sun = a.items().iter().position(|i| *i == Item::Brightness).unwrap();
-    (0..=sun as u32).for_each(|i| a.on_button(Button::Left, Press::Click, NOW + 500 * (i + 1)));
+    (0..sun as u32).for_each(|i| a.on_button(Button::Left, Press::Click, NOW + 500 * (i + 1)));
     let levels: Vec<u8> = (0..14).map(|i| {
         a.on_button(Button::Right, Press::Click, NOW + 8000 + 500 * i);
         a.brightness
@@ -590,12 +590,12 @@ fn the_times_in_it_are_those_of_the_unit() {
     says("After each lap, its time, distance and average speed appear for six seconds", 6.0, 1.0, r.until(6.0, |r| r.a.alert.is_none()));
 
     let mut r = waiting();
-    says("If you forget to start, the unit asks you once, after about a minute of riding: **Record this ride?**", 60.0, 5.0, r.until(6.0, |r| r.asks(Ask::StartRide)));
+    says("If you forget to start, the unit asks you once, after about a minute of riding: **Start ride?**", 60.0, 5.0, r.until(6.0, |r| r.asks(Ask::StartRide)));
     r.a.alert = None;
     assert!(r.until(6.0, |r| r.asks(Ask::StartRide) || r.now > NOW + 400_000) > 300.0, "once");
     let mut r = Rider::new(ready(false));
     r.a.act(Action::Pause, NOW);
-    says("If you ride on without it, the unit asks once after 20 seconds: **Resume now?**", 20.0, 3.0, r.until(6.0, |r| r.asks(Ask::GoOn)));
+    says("If you ride on without it, the unit asks once after 20 seconds: **Resume?**", 20.0, 3.0, r.until(6.0, |r| r.asks(Ask::GoOn)));
     r.a.alert = None;
     assert!(r.until(6.0, |r| r.asks(Ask::GoOn) || r.now > NOW + 400_000) > 300.0, "once");
 

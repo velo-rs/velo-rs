@@ -50,7 +50,7 @@ impl App<'_> {
         (self.dirty, self.charge_drawn) = (false, now);
         let f = &self.fonts;
         c.clear(BACK);
-        f.small.draw_centred(c, 120, 292, "Hold power to switch on", DIM);
+        f.small.draw_centred(c, 120, 292, "Hold power to turn on", DIM);
         let Some((percent, charging)) = self.battery else { return };
         // Ten bars, and the one that is being filled.
         let (x, y, w, h) = (30, 40, 172, 72);

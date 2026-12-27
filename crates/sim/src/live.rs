@@ -244,7 +244,7 @@ pub fn run(file: Option<&str>, online: bool, port: u16, folder: &str, gps: impl 
                             let _ = tx.send(NetEvent::Progress { done, total, bytes: done * 560_000 });
                             !stop.load(Relaxed)
                         });
-                        let _ = tx.send(NetEvent::Finished(r.map(|n| format!("{n} squares have heights now"))));
+                        let _ = tx.send(NetEvent::Finished(r.map(|n| format!("Elevation added: {n} squares"))));
                     });
                 }
                 Request::GetLetters => {

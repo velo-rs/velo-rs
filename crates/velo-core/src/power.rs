@@ -260,7 +260,7 @@ impl App<'_> {
         v.push(info("Charge", if mv > 0 { format!("{p}%, {}.{:02} V", mv / 1000, mv / 10 % 100) } else { format!("{p}%") }));
         let now = self.power.now(self.wifi != Wifi::Off);
         if charging {
-            v.push(info("Charging", "yes".into()));
+            v.push(info("Charging", "Yes".into()));
         } else if let Some((r, fresh)) = now {
             v.push(info(if fresh { "Uses now" } else { "Usually uses" }, an_hour(r)));
             if let Some(m) = self.battery_left() {

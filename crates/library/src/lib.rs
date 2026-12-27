@@ -1103,7 +1103,7 @@ impl Library {
     /// Takes the file with the heights of a square, made on a computer.
     pub fn take_heights(&self, from: &mut dyn Read, len: u64) -> Result<(), String> {
         if !(heights::LEAST as u64..=2 << 20).contains(&len) {
-            return Err("this is not a file with heights".into());
+            return Err("this is not an elevation file".into());
         }
         if len > self.room() {
             return Err("the storage is full".into());
@@ -1117,7 +1117,7 @@ impl Library {
             f.sync_all().and_then(|_| f.seek(SeekFrom::Start(0))).map_err(text)?;
             let mut head = vec![0; heights::LEAST];
             f.read_exact(&mut head).map_err(text)?;
-            heights::square_of(&head, len as u32).ok_or("this is not a file with heights".to_string())
+            heights::square_of(&head, len as u32).ok_or("this is not an elevation file".to_string())
         };
         let read = fill();
         drop(f);

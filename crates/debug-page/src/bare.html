@@ -1,9 +1,9 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>vélo-rs</title>
-<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:34em;margin:3em auto;padding:0 1em}code{background:#8883;border-radius:6px;padding:.4em .6em;display:block;overflow-wrap:anywhere}</style>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>vélo-rs</title>
+<style>:root{color-scheme:light dark}body{font:16px/1.5 Inter,"Helvetica Neue",Helvetica,Arial,sans-serif;max-width:40em;margin:3em auto;padding:0 1em}h1{border-bottom:2px solid;padding-bottom:.3em}code{background:#8882;padding:.6em;display:block;overflow-wrap:anywhere}</style>
 <h1>vélo-rs</h1>
-<p>This page is a file of its own, and the unit doesn't have it yet. Send it from a computer, in the folder of the release that is on the unit:</p>
-<code>curl -H "@velo-page.sig" --expect100-timeout 120 --data-binary "@velo-page.bin" <b></b>part</code>
-<p>If you built the firmware yourself, use this in the velo-rs folder:</p>
+<p>The web page is a file of its own, and the unit does not have it yet. Send it from a computer, in the folder of the release that is on the unit:</p>
+<code>curl -k -H "@velo-page.sig" --expect100-timeout 120 --data-binary "@velo-page.bin" <b></b>part</code>
+<p>If you built vélo-rs yourself, use this in its folder:</p>
 <code>target/release/ota page <b></b></code>
-<p>Tap Allow on the unit to accept the web page, then reload here. The unit itself works without it, and so do updates.</p>
+<p>Select <strong>Allow</strong> on the unit, then reload this page. Everything else works without it, also updates.</p>
 <script>document.querySelectorAll('b').forEach(b=>b.replaceWith(location.href))</script>

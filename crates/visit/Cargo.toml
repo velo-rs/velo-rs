@@ -1,0 +1,15 @@
+[package]
+name = "visit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Connects the tools for maps and updates to the unit's web page"
+
+[lints]
+workspace = true
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[dev-dependencies]
+debug-page = { path = "../debug-page" }

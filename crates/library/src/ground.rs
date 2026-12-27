@@ -20,7 +20,7 @@ pub fn add(library: &Library, squares: &[(u32, u32)], date: u32, get: Get, each:
                 if t.is_some() {
                     break;
                 } else if last {
-                    return Err("The heights were not understood".into());
+                    return Err("The elevation data cannot be read".into());
                 }
             }
         }
@@ -70,7 +70,7 @@ mod tests {
         assert_eq!(l.height_squares(), squares[..1]);
         // Damaged twice, and no answer at all.
         let e = add(&l, &squares[1..], 9, &mut |_| Ok(Some(vec![1, 2, 3])), &mut |_| true);
-        assert_eq!(e, Err("The heights were not understood".into()));
+        assert_eq!(e, Err("The elevation data cannot be read".into()));
         assert_eq!(add(&l, &squares[1..], 9, &mut |_| Err("no answer".into()), &mut |_| true), Err("no answer".into()));
         // No room.
         let full = Library::new(&dir, |_| Some((4 << 30, velo_core::storage::KEEP_FREE)));

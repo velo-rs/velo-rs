@@ -6,7 +6,7 @@ usage: tools/test_emulator.py MAP.vpak WORK_DIR [PORT]
 
 Needs out/velo-emu.bin (tools/build-emulator.sh), the programs sim, maps and ota (cargo build --release), Docker, mkfs.fat and
 mtools. It builds its web page from the current source and needs no files from a unit."""
-import contextlib, gzip, json, os, re, shutil, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import contextlib, gzip, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 if len(sys.argv) < 3:
@@ -40,6 +40,8 @@ run("mmd", "-i", chip, "::VELO", "::VELO/MAPS")
 run("mcopy", "-i", chip, MAP, "::VELO/MAPS/Test.vpak")
 
 began, bad = time.time(), []
+# The unit has signed its certificate itself.
+ANY = ssl._create_unverified_context()
 
 
 def check(what, right, seen=""):
@@ -68,7 +70,7 @@ def ask(path, data=None, headers={}, seconds=60):
     """The status and the answer."""
     q = urllib.request.Request(page + path, data=data, headers=headers, method="GET" if data is None else "POST")
     try:
-        with urllib.request.urlopen(q, timeout=seconds) as r:
+        with urllib.request.urlopen(q, timeout=seconds, context=ANY) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -128,7 +130,7 @@ def push(keys, command="push"):
 
 def follow(line):
     """Runs a command of the manual where the release lies, and says yes to whatever the unit asks. What the command prints."""
-    r = subprocess.Popen(line.replace("http://192.168.1.50/123456/", page), shell=True, cwd=UPDATE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    r = subprocess.Popen(line.replace("https://192.168.1.50/123456/", page), shell=True, cwd=UPDATE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     for _ in range(60):
         with contextlib.suppress(subprocess.TimeoutExpired):
             return r.communicate(timeout=3)[0]
@@ -178,7 +180,7 @@ def crash():
 
 
 emulator = subprocess.Popen([ROOT / "tools/emulate.sh", WORK / "blank.bin", WORK / "otadata-ota1.bin", IMAGE, WORK, "900"],
-                            env=dict(os.environ, PORT=PORT, REBOOT=" ", NRF=str(int(PORT) + 1000), MON=str(int(PORT) + 2000), GDB=str(int(PORT) + 3000)), stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
+                            env=dict(os.environ, PORT=PORT, REBOOT=" ", NRF=str(int(PORT) + 1000), MON=str(int(PORT) + 2000), GDB=str(int(PORT) + 3000), PLAIN=str(int(PORT) + 4000)), stdout=open(LOG, "wb"), stderr=subprocess.STDOUT)
 try:
     check("it starts from its own slot", wait(r"running from 0x7f0000", 90))
     trial = wait(r"no memory: went (well|wrong): (.*)", 30)
@@ -195,13 +197,26 @@ try:
     check("every screen is drawn as on the computer", want and want == have, f"{len(want)} screens" if want == have else f"{len(have)} of {len(want)}, not the same: {other[:4]}")
     check("a ride is recorded and read again", wait(r"ride: Some\(.*\) in \d+ ms", 60) and not re.search(r"ride: failed", log()))
     code = wait(r"debug page code (\d+)", 90)
-    page = f"http://127.0.0.1:{PORT}/{code[1] if code else 0}/"
+    page = f"https://127.0.0.1:{PORT}/{code[1] if code else 0}/"
     first = version()
     check("the web page answers", first, first)
     wrong = page
-    page = f"http://127.0.0.1:{PORT}/000000/"
+    page = f"https://127.0.0.1:{PORT}/000000/"
     check("but not with a wrong code", ask("state")[0] not in (0, 200), ask("state")[0])
     page = wrong
+    certificate = ssl.get_server_certificate(("127.0.0.1", int(PORT)))
+    c = http.client.HTTPConnection("127.0.0.1", int(PORT) + 4000, timeout=20)
+    c.request("GET", page[page.index("/", 9):] + "version")
+    r = c.getresponse()
+    check("the address without https leads to the one with it", (r.status, r.headers["Location"]) == (307, f"https://127.0.0.1{page[page.index('/', 9):]}version"), r.headers["Location"])
+    c, times = http.client.HTTPSConnection("127.0.0.1", int(PORT), timeout=20, context=ANY), []
+    for _ in range(20):
+        t = time.time()
+        c.request("GET", page[page.index("/", 9):] + "version", headers={"Connection": "keep-alive"})
+        right = c.getresponse().read().decode().startswith(first[:12])
+        times.append(time.time() - t if right and c.sock else 99)
+    check("a browser agrees on the encryption once and then asks quickly", max(times[1:]) < 1, f"{times[0] * 1000:.0f} ms, then {sum(times[1:]) / 19 * 1000:.0f} ms")
+    c.close()
     for path, there in (("state", "battery"), ("storage", "maps")):
         status, a = ask(path)
         check(f"it tells its {path}", status == 200 and there in json.loads(a), status)
@@ -246,6 +261,7 @@ try:
         check("it starts anew after that", wait(r"running from 0x7f0000", 120, n))
         code = wait(r"debug page code (\d+)", 240, n)
         check("and has the same address again", code and code[1] in page)
+        check("and the same certificate, so that a browser does not ask again", version() and ssl.get_server_certificate(("127.0.0.1", int(PORT))) == certificate)
         # Behind the version stands a number that is another one after each start.
         again = version(90)
         check("with the version that was sent", again.split(" ")[0] == first.split(" ")[0] and again != before, again)

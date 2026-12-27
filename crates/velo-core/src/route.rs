@@ -172,6 +172,7 @@ impl Route {
     /// The same where memory is scarce.
     pub fn try_encode(&self) -> Result<Vec<u8>, NoRoom> {
         let mut o = Vec::from(*b"VRTE");
+        room(&mut o, self.name.len() + 32)?;
         o.push(1);
         put_string(&mut o, &self.name);
         let heights = self.has_heights();
@@ -194,9 +195,12 @@ impl Route {
                 e0 = e;
             }
         }
+        room(&mut o, 5)?;
         put_var(&mut o, self.cues.len() as u32);
         let mut at = 0;
         for c in &self.cues {
+            // With what may come after the last one.
+            room(&mut o, c.road.len() + 16)?;
             put_var(&mut o, c.point - at);
             at = c.point;
             o.push(c.turn as u8);
@@ -272,6 +276,19 @@ mod tests {
     use super::*;
     use alloc::vec;
 
+    /// Whatever the names of the roads are like, room is made for them a quarter at a time: doubling what is there would ask
+    /// for more in one piece than the unit may have.
+    #[test]
+    fn long_road_names_ask_for_no_large_piece() {
+        let pts: Vec<Pt> = (0..3000).map(|i| Pt::from_lat_lon(45.0 + i as f64 * 1e-3, 6.0)).collect();
+        for letters in [0, 3, 9, 14, 30, 47, 80, 200] {
+            let cues = (0..2900).map(|i| Cue { point: i, turn: Turn::Right, exit: 0, road: "é".repeat(letters) }).collect();
+            let r = Route::new("n".repeat(100), pts.clone(), vec![], cues);
+            let d = r.try_encode().unwrap();
+            assert!(d.capacity() - d.len() <= (32 << 10).max(d.len() / 4), "{letters}: {} for {}", d.capacity(), d.len());
+            assert_eq!(Route::decode(&d).unwrap().cues.len(), 2900);
+        }
+    }
     #[test]
     fn round_trip_and_truncation() {
         let pts = vec![Pt::from_lat_lon(45.0, 6.0), Pt::from_lat_lon(45.01, 6.0), Pt::from_lat_lon(45.01, 6.02)];

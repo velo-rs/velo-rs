@@ -102,8 +102,8 @@ if [ $# = 0 ]; then
   numbered riding "above 13 -1" "above 46 -1" "above 102 -1" "above 191 -1" "above 226 -1" "right 236 45" "right 236 116" \
     "right 238 207" "right 238 251" "left 118 224" "left 4 251" "left 34 317"
   screen controls --at 3 --ridden 2 --control --online --phone --body
-  numbered controls "left 10 64" "above 148 40" "right 230 64" "left 10 127" "right 230 127" "left 10 182" "right 230 182" \
-    "left 10 234" "right 231 246" "right 230 284"
+  numbered controls "right 230 51" "left 10 95" "right 230 95" "left 10 148" "right 230 148" "left 10 194" "right 230 194" \
+    "left 10 242" "left 10 288" "right 230 288"
   screen map --at 3 --ridden 2 --idea 1 --tap "120,180,128,150"
   numbered map "right 234 109" "left 6 204" "left 6 248" "right 234 204" "right 234 248"
   screen climb --at 6 --ridden 3 --idea 3
@@ -116,9 +116,9 @@ if [ $# = 0 ]; then
 
   screen finish1 --at 3 --ridden 2 --control
   screen finish2 --at 3 --ridden 2 --page finish
-  row start-finish shown+ "home 123,46,232,116" riding "finish1 167,32,232,98" "finish2 8,79,232,123"
+  row start-finish shown+ "home 123,46,232,116" riding "finish1 123,68,232,122" "finish2 8,79,232,123"
   screen home2 --waiting --pos 45.09,6.065 --route /dev/null --page menu --press left
-  row buttons-start unit+ "home left" "home2 right" riding
+  row buttons-start unit+ "home2 right" riding
   screen typing1 --at 3 --page name --press left
   screen typing2 --at 3 --page name --press left,right,left,left
   row buttons-typing unit+ "typing1 right" "typing2 right"
@@ -145,7 +145,7 @@ if [ $# = 0 ]; then
   row sensors shown+ "sensors1 8,51,232,95" "sensors2 8,75,232,118" "sensors3 8,47,232,90" sensors4
   screen phone1 --at 3 --page phone
   screen phone2 --at 3 --pair 123456
-  row iphone-pair shown+ "phone1 8,89,232,133" "phone2 124,254,227,304"
+  row iphone-pair shown+ "phone1 8,94,232,137" "phone2 124,254,227,304"
   screen phone3 --at 3 --ridden 2 --idea 1 --phone --message 'Sam|See you at the café'
   screen phone4 --at 3 --ridden 2 --idea 1 --phone --call Sam
   row calls shown phone3 phone4
@@ -153,6 +153,12 @@ if [ $# = 0 ]; then
   screen music1 "${music[@]}" --page music
   screen music2 "${music[@]}" --idea 8
   row music shown music1 music2
+
+  # A ride and its map, zoomed in as with the buttons. The ride is made up, along the route of the demo.
+  "$SIM" rode "$MAP" "$T/rides" > /dev/null
+  "$SIM" shot "$MAP" "$T/ride1.png" --storage "$T/rides" --at 3 --page ridefile
+  "$SIM" shot "$MAP" "$T/ride2.png" --storage "$T/rides" --at 3 --page ridemap --tap "217,206;217,206"
+  row ride shown+ "ride1 6,74,234,220" ride2
 
   # The page in a browser, with nothing on the storage chip but the demo, below a drawn line for the address.
   BROWSER=${BROWSER:-chromium} PORT=8197
@@ -164,8 +170,8 @@ if [ $# = 0 ]; then
     sleep 9
     "$BROWSER" --headless=new --disable-gpu --hide-scrollbars --no-first-run --disable-background-networking --disable-sync \
       --user-data-dir="$T/browser" --window-size=1120,720 --timeout=5000 --screenshot="$T/web.png" "http://127.0.0.1:$PORT/sim/#pages" 2> /dev/null
-    magick -size 1120x54 xc:'#dfe3e8' -fill '#aab1ba' -draw 'circle 26,27 26,20' -draw 'circle 50,27 50,20' -draw 'circle 74,27 74,20' \
-      -fill white -draw 'roundrectangle 110,11 1096,43 16,16' -fill '#2b2f36' -font "$FONT" -pointsize 17 -annotate +128+33 '192.168.1.50/123456' \
+    magick -size 1120x54 xc:'#ececec' -fill '#b4b6b8' -draw 'circle 26,27 26,20' -draw 'circle 50,27 50,20' -draw 'circle 74,27 74,20' \
+      -fill white -draw 'rectangle 110,11 1096,43' -fill '#090909' -font "$FONT" -pointsize 17 -annotate +128+33 'https://192.168.1.50/123456' \
       "$T/web.png" -append -bordercolor "$LINE" -border 2 -strip -depth 8 "$OUT/web.png"
   else
     echo "$BROWSER is missing: $OUT/web.png stays as it was"
@@ -187,7 +193,7 @@ if [ -z "$ALL" ]; then
   annecy maps2 --page addmaps --online
   annecy maps3 --page region --region rhone-alpes --online
   annecy maps4 --online --progress
-  row maps shown+ "maps1 8,217,232,261" "maps2 8,121,232,164" "maps3 10,280,230,314" maps4
+  row maps shown+ "maps1 8,170,232,214" "maps2 8,121,232,164" "maps3 10,280,230,314" maps4
   "$SIM" shot "$MAP" "$T/turn.png" --storage "$T/empty" --at 0.62 --ridden 0.4
   "$SIM" shot "$MAP" "$T/climb.png" --storage "$T/empty" --at 6 --ridden 3 --idea 3
   "$SIM" shot "$MAP" "$T/figures.png" --storage "$T/empty" --at 3 --ridden 2 --body --idea 0 --night
@@ -273,6 +279,7 @@ one "The route: ride it, look at it, find a way back" --at 3 --page route
 one "All turns" --at 3 --page turns
 one "Routes on the unit" --at 3 --page routes
 one "One route" --at 3 --page routefile
+there "All of a saved route, to move and zoom" --page routemap
 one "Another name for it" --at 3 --page renameroute
 one "Hold a finger on the map: go there" --at 3 --page place
 section "Where to? Places, found on the unit's own maps, without a network"
@@ -293,7 +300,7 @@ loop "Ridden the other way round: it asks once" --at 0.18 --ridden 0.18 --agains
 section "Maps"
 one "Maps, by region" --at 3 --page maps
 one "Add maps: three ways, on one page" --at 3 --page addmaps --online
-one "By Wi-Fi: the address to send them to" --at 3 --page web --online --web http://192.168.1.50/123456
+one "By Wi-Fi: the address to send them to" --at 3 --page web --online --web https://192.168.1.50/123456
 one "By USB cable" --at 3 --page usb
 one "Maps arriving from a computer" --at 3 --page maps --online --arriving 860000,2000000
 one "Countries and regions" --at 3 --page continents
@@ -312,7 +319,9 @@ section "Rides and sensors"
 ride "Rides, and those of the stock firmware to copy" --page rides
 ride "One ride: its way, its figures" --page ridefile
 ride "Farther down: the heights, heart, cadence, power" --page ridefile --scroll 290
+ride "Its laps" --page ridefile --scroll 640
 ride "Its map, larger" --page ridemap
+ride "Moved and zoomed" --page ridemap --tap "217,206;217,206"
 one "Looking for sensors: ANT+ and Bluetooth" --at 3 --page sensors --tap 120,65 --search
 one "Your sensors" $R --page sensors
 one "A new sensor gets its place on the pages" --at 1.2 --ridden 1 --body

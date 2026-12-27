@@ -16,3 +16,4 @@ developer = []
 libm = "0.2"
 miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 ed25519-compact = { version = "2", default-features = false, features = ["opt_size"] }
+qrcodegen-no-heap = "1.8"

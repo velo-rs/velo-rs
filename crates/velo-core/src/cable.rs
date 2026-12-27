@@ -98,7 +98,7 @@ impl Cable {
         } else if self.over.is_some() {
             ("Finished", ["You can pull the cable now.", "Back to riding…"])
         } else if self.writing(now) {
-            ("Being written", ["Do not pull the cable", "or switch off."])
+            ("Writing files", ["Do not pull the cable", "or turn off the unit."])
         } else if warn {
             ("Eject it first", ["Eject the drive on the computer.", "Press again to stop anyway."])
         } else if !self.t.mounted {

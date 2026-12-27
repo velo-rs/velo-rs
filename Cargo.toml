@@ -2,11 +2,11 @@
 # The firmware is separate (firmware/), because it builds for the ESP32-S3 with Espressif's toolchain.
 [workspace]
 resolver = "2"
-members = ["crates/velo-core", "crates/mapc", "crates/sim", "crates/debug-page", "crates/ota", "crates/library", "crates/maps"]
+members = ["crates/velo-core", "crates/mapc", "crates/sim", "crates/debug-page", "crates/ota", "crates/library", "crates/maps", "crates/visit"]
 exclude = ["firmware"]
 
 [workspace.package]
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 license = "CC0-1.0"
 

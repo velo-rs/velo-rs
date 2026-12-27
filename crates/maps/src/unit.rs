@@ -4,9 +4,9 @@ use library::{Kind, Library};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 use velo_core::storage::MapFile;
+use visit::Address;
 
 /// Where the maps go.
 pub trait Place {
@@ -64,8 +64,7 @@ impl Place for Drive {
 
 /// The unit's web page.
 pub struct Web {
-    host: String,
-    code: String,
+    at: Address,
     state: Option<Value>,
     /// The connection broke, after the unit had answered before.
     broken: bool,
@@ -74,23 +73,18 @@ pub struct Web {
 const PARCEL: u64 = 16 << 20;
 impl Web {
     pub fn new(address: &str) -> Result<Self, String> {
-        let a = address.trim_start_matches("http://").trim_end_matches('/');
-        let (host, code) = a.split_once('/').ok_or("The address is the whole one from the unit's screen: http://ADDRESS/CODE")?;
-        let host = if host.contains(':') { host.to_string() } else { format!("{host}:80") };
-        Ok(Self { host, code: code.into(), state: None, broken: false })
+        let at = Address::new(address).ok_or("The address is the whole one from the unit's screen: https://ADDRESS/CODE")?;
+        Ok(Self { at, state: None, broken: false })
     }
     /// The address, as one types it.
     pub fn address(&self) -> String {
-        format!("http://{}/{}", self.host.trim_end_matches(":80"), self.code)
+        self.at.to_string()
     }
     fn once(&self, method: &str, path: &str, extra: &str, body: &mut dyn Read, len: u64, each: &mut dyn FnMut(u64)) -> Result<(u16, Vec<u8>), String> {
         let e = |e: std::io::Error| format!("no connection to the unit ({e})");
-        let to = self.host.to_socket_addrs().map_err(e)?.next().ok_or("this address does not exist")?;
-        let mut s = TcpStream::connect_timeout(&to, Duration::from_secs(8)).map_err(e)?;
-        s.set_read_timeout(Some(Duration::from_secs(60))).map_err(e)?;
-        s.set_write_timeout(Some(Duration::from_secs(30))).map_err(e)?;
-        s.set_nodelay(true).map_err(e)?;
-        write!(s, "{method} /{}/{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {len}\r\n{extra}\r\n", self.code, self.host).map_err(e)?;
+        let mut s = self.at.connect(Duration::from_secs(8)).map_err(e)?;
+        s.timeouts(Duration::from_secs(60), Duration::from_secs(30)).map_err(e)?;
+        write!(s, "{method} /{}/{path} HTTP/1.1\r\nHost: {}\r\nContent-Length: {len}\r\n{extra}\r\n", self.at.code, self.at.host()).map_err(e)?;
         let (mut buf, mut done) = (vec![0; 32 << 10], 0);
         while done < len {
             let n = body.read(&mut buf).map_err(|e| e.to_string())?;
@@ -354,12 +348,9 @@ mod tests {
     }
     #[test]
     fn the_address_as_it_stands_on_the_screen() {
-        for a in ["http://192.0.2.7/123456", "http://192.0.2.7/123456/", "192.0.2.7/123456"] {
-            let w = Web::new(a).unwrap();
-            assert_eq!((w.host.as_str(), w.code.as_str()), ("192.0.2.7:80", "123456"));
-        }
-        assert!(Web::new("http://192.0.2.7").is_err());
-        assert_eq!(Web::new("192.0.2.7/123456/").unwrap().address(), "http://192.0.2.7/123456");
+        // It is kept for the next time, in `unit.txt`.
+        assert_eq!(Web::new("https://192.0.2.7/123456/").unwrap().address(), "https://192.0.2.7/123456");
+        assert!(Web::new("https://192.0.2.7").is_err());
     }
     /// A place for files that goes away with the test.
     struct Folder(std::path::PathBuf);

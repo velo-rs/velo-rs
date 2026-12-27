@@ -69,7 +69,7 @@ impl Rider {
         answers
     }
     fn finish_and_save(&mut self) {
-        self.buttons(&[Power, Left, Left, Right, Left, Right]);
+        self.buttons(&[Power, Left, Right, Right]);
     }
 }
 
@@ -426,8 +426,11 @@ fn home_again_with_a_browser_on_the_same_network() {
     r.boot();
     r.path(&["Settings", "Web page", "Web page"]);
     r.wait(1000);
-    let address = r.web.as_ref().map(|w| format!("{}/{}", w.at, w.code)).expect("the page is on");
-    assert!(r.app.place_of(&address).is_some(), "the unit says where it is");
+    let (number, code) = r.web.as_ref().map(|w| (format!("http://{}", w.at), format!("/{}", w.code))).expect("the page is on");
+    // The unit says where it is: in a code for a phone, and to read below it.
+    assert!(r.app.rows(&Page::Web).iter().any(|row| matches!(&row.kind, velo_core::pages::Kind::Code(c) if *c == format!("{number}{code}"))));
+    r.look_for(&number);
+    r.look_for(&code);
 
     // The ride as a file, which is the one on the chip and can be read elsewhere.
     assert!(String::from_utf8(r.get("storage")).unwrap().contains(&ride));
