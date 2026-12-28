@@ -14,13 +14,13 @@ For the GEOID CC700 Pro with vélo-rs. The [README](../README.md#install) explai
 - **[Getting started](#getting-started)**: [Your first ride](#your-first-ride)
 - **[Introduction](#introduction)**: [Buttons](#buttons) · [Home screen](#home-screen) · [Riding pages](#riding-pages) · [Control centre](#control-centre) · [Using the touchscreen](#using-the-touchscreen) · [Locking the touchscreen](#locking-the-touchscreen) · [Using the three buttons](#using-the-three-buttons) · [Typing](#typing) · [Acquiring satellite signals](#acquiring-satellite-signals)
 - **[Riding](#riding)**: [Going for a ride](#going-for-a-ride) · [Pausing a ride](#pausing-a-ride) · [Using auto-pause](#using-auto-pause) · [Marking laps](#marking-laps) · [Getting reminders to eat and drink](#getting-reminders-to-eat-and-drink) · [Viewing the ride so far](#viewing-the-ride-so-far) · [Reading the map](#reading-the-map) · [Moving and zooming the map](#moving-and-zooming-the-map) · [Riding in the dark](#riding-in-the-dark)
-- **[Navigation](#navigation)**: [Navigating to a place](#navigating-to-a-place) · [Choosing a way](#choosing-a-way) · [Finding something nearby](#finding-something-nearby) · [Choosing a point on the map](#choosing-a-point-on-the-map) · [Following a saved route](#following-a-saved-route) · [Adding routes](#adding-routes) · [Reading turn prompts](#reading-turn-prompts) · [Going off course](#going-off-course) · [Avoiding a closed road](#avoiding-a-closed-road) · [Riding a loop](#riding-a-loop) · [Riding back](#riding-back) · [Previewing a route](#previewing-a-route) · [Stopping navigation](#stopping-navigation) · [Riding climbs](#riding-climbs) · [Slowing down for sharp bends](#slowing-down-for-sharp-bends) · [Riding without satellites](#riding-without-satellites) · [Planning a long ride](#planning-a-long-ride)
+- **[Navigation](#navigation)**: [Navigating to a place](#navigating-to-a-place) · [Choosing a way](#choosing-a-way) · [Saving a place](#saving-a-place) · [Finding something nearby](#finding-something-nearby) · [Choosing a point on the map](#choosing-a-point-on-the-map) · [Following a saved route](#following-a-saved-route) · [Adding routes](#adding-routes) · [Reading turn prompts](#reading-turn-prompts) · [Going off course](#going-off-course) · [Avoiding a closed road](#avoiding-a-closed-road) · [Riding a loop](#riding-a-loop) · [Riding back](#riding-back) · [Previewing a route](#previewing-a-route) · [Stopping navigation](#stopping-navigation) · [Riding climbs](#riding-climbs) · [Slowing down for sharp bends](#slowing-down-for-sharp-bends) · [Riding without satellites](#riding-without-satellites) · [Planning a long ride](#planning-a-long-ride)
 - **[Maps](#maps)**: [Three ways to get maps](#three-ways-to-get-maps) · [Downloading maps over Wi-Fi](#downloading-maps-over-wi-fi) · [Sending maps from a computer](#sending-maps-from-a-computer) · [Copying maps by USB cable](#copying-maps-by-usb-cable) · [Updating maps](#updating-maps) · [Deleting maps](#deleting-maps) · [Choosing what the map shows](#choosing-what-the-map-shows)
 - **[Connected features](#connected-features)**: [Connecting to Wi-Fi](#connecting-to-wi-fi) · [Using the web page](#using-the-web-page) · [Pairing your iPhone](#pairing-your-iphone) · [Calls and messages](#calls-and-messages) · [Do not disturb](#do-not-disturb) · [Chinese, Japanese, Korean and emoji](#chinese-japanese-korean-and-emoji) · [Music](#music)
 - **[Sensors](#sensors)**: [Pairing a sensor](#pairing-a-sensor) · [Choosing ANT+ or Bluetooth](#choosing-ant-or-bluetooth) · [Setting the wheel size](#setting-the-wheel-size) · [Using a radar](#using-a-radar) · [Removing a sensor](#removing-a-sensor)
 - **[History](#history)**: [Viewing a ride](#viewing-a-ride) · [Riding a ride again](#riding-a-ride-again) · [Saving rides on a computer](#saving-rides-on-a-computer) · [Deleting a ride](#deleting-a-ride) · [Copying the rides of the stock firmware](#copying-the-rides-of-the-stock-firmware)
 - **[Customizing](#customizing)**: [Profiles](#profiles) · [Changing the pages](#changing-the-pages) · [Arranging the fields of a page](#arranging-the-fields-of-a-page) · [Changing the buttons](#changing-the-buttons) · [Ride settings](#ride-settings) · [Preferences](#preferences) · [Saving your setup](#saving-your-setup) · [Starting over](#starting-over)
-- **[About the unit](#about-the-unit)**: [Turning the unit on and off](#turning-the-unit-on-and-off) · [Charging the unit](#charging-the-unit) · [Making the battery last longer](#making-the-battery-last-longer) · [Updating vélo-rs](#updating-vélo-rs) · [Connecting the unit as a USB drive](#connecting-the-unit-as-a-usb-drive) · [What vélo-rs changes on the unit](#what-vélo-rs-changes-on-the-unit) · [Network and privacy](#network-and-privacy) · [Specifications](#specifications)
+- **[About the unit](#about-the-unit)**: [Turning the unit on and off](#turning-the-unit-on-and-off) · [Charging the unit](#charging-the-unit) · [Making the battery last longer](#making-the-battery-last-longer) · [Using the battery saver](#using-the-battery-saver) · [Updating vélo-rs](#updating-vélo-rs) · [Connecting the unit as a USB drive](#connecting-the-unit-as-a-usb-drive) · [What vélo-rs changes on the unit](#what-vélo-rs-changes-on-the-unit) · [Network and privacy](#network-and-privacy) · [Specifications](#specifications)
 - **[Troubleshooting](#troubleshooting)**: [The unit does not respond](#the-unit-does-not-respond) · [The unit starts with the stock firmware](#the-unit-starts-with-the-stock-firmware) · ["Safe start after crashes" appears](#safe-start-after-crashes-appears) · [There is no position](#there-is-no-position) · [The map is grey](#the-map-is-grey) · [A place is not found](#a-place-is-not-found) · [No way is found](#no-way-is-found) · [A sensor does not connect](#a-sensor-does-not-connect) · [The iPhone does not connect](#the-iphone-does-not-connect) · [The web page does not open](#the-web-page-does-not-open) · [An upload is refused](#an-upload-is-refused) · [The clock is wrong](#the-clock-is-wrong) · [Going back to the stock firmware](#going-back-to-the-stock-firmware)
 - **[Appendix](#appendix)**: [Data fields](#data-fields) · [Climb categories](#climb-categories) · [Tones](#tones) · [Symbols in the status bar](#symbols-in-the-status-bar) · [Button functions](#button-functions) · [Developer build](#developer-build)
 
@@ -39,12 +39,13 @@ Complete these tasks when you use the unit with vélo-rs for the first time.
 
 ### Your first ride
 
-![1: Start on the home screen. 2: a riding page. 3: Finish in the control centre. 4: Save ride](images/start-finish.png)
+![1: Start on the home screen. 2: a riding page. 3: Pause in the control centre. 4: Finish beside it. 5: Save ride](images/start-finish.png)
 
 1. On the home screen, select **Start**.
 2. Ride. To see the next page, swipe sideways or press the right button.
-3. At the end, press the power button and select **Finish**. The ride is paused while you decide.
-4. Select **Save ride**.
+3. At the end, swipe up from the bottom of the screen and tap **Pause**.
+4. Tap **Finish** beside it.
+5. Select **Save ride**.
 
 To be guided somewhere, select **Where to?** on the home screen, before or after you start ([Navigating to a place](#navigating-to-a-place)).
 
@@ -63,7 +64,8 @@ The power button (1) is on the far edge, at the left. The left button (3) and th
 | | Left button | Right button | Power button |
 | --- | --- | --- | --- |
 | **On a riding page** | Press: zoom in. After the closest view comes the widest. On a page of figures: change how many there are.<br>Hold: open the home screen. | Press: next page.<br>Hold: lock or unlock the touchscreen. | Press: open the control centre.<br>Hold: turn off. |
-| **In a menu** | Press: next item.<br>Hold: return to the ride. | Press: select the item.<br>Hold: previous item. | Press: go back.<br>Hold: turn off. |
+| **In a menu** | Press: next item.<br>Hold: previous item. | Press: select the item.<br>Hold: lock or unlock the touchscreen. | Press: go back.<br>Hold: turn off. |
+| **In the control centre** | Press: next item.<br>Hold: previous item. | Press: select the item.<br>Hold: lock or unlock the touchscreen. | Press: fill the screen, then close it.<br>Hold: turn off. |
 | **When the unit asks something** | No | Yes | No |
 | **When somebody calls** | Decline | Answer | Close the message |
 
@@ -77,11 +79,11 @@ After you turn on the unit, the home screen opens by itself. It closes when you 
 
 | No. | Part | Description |
 | --- | --- | --- |
-| 1 | Clock and GPS | The time and the number of satellites. **No GPS** means that there is no position yet. |
-| 2 | Battery | The charge in percent. |
+| 1 | Clock | The time. While you have paused the ride, it says **PAUSED** beside it. |
+| 2 | Symbols | The connected sensors, the position, and the battery in percent. **No GPS** means that there is no position yet. See [Symbols in the status bar](#symbols-in-the-status-bar). |
 | 3 | Close | Returns to the riding pages. While the touchscreen is locked, a lock is here instead. |
-| 4 | Profile | Your profile. Select it to use another one. During a ride, this tile shows time and distance, and opens the figures of the ride so far. |
-| 5 | Start | Starts the ride. Afterwards it says **Pause** or **Resume**. |
+| 4 | Start | Starts the ride. Afterwards it says **Pause** or **Resume**. While you have paused the ride, **Finish** is beside it. |
+| 5 | Profile | Your profile. Select it to use another one. During a ride, this tile shows time and distance, and opens the figures of the ride so far. |
 | 6 | Where to? | Finds a place or a route. While you navigate, it shows the destination with the distance left and the time of arrival. |
 | 7 | Rides | Your saved rides. |
 | 8 | Maps | Downloads and manages maps. It says **No map** if there is none for where you are, and shows the progress of a download. |
@@ -110,32 +112,50 @@ While you ride, you see one of your riding pages. Every profile has its own ([Ch
 
 ### Control centre
 
-To open the control centre, press the power button, press the left and the right button together, or swipe down from the top of the screen.
+The control centre has what you need while you ride. To open it, swipe up from the bottom of a riding page, press the power button, or press the left and the right button together.
 
-<p><img src="images/controls.png" width="400" alt="The control centre during a ride, with its parts numbered from 1 to 10"></p>
+<p><img src="images/controls.png" width="720" alt="The control centre below a riding page with its parts numbered from 1 to 6, the same with the ride paused, where 7 is Finish, and on the full screen, with the other parts numbered from 8 to 14"></p>
 
 | No. | Part | Description |
 | --- | --- | --- |
-| 1 | The ride | Its distance and time. Select it to see all figures. Before a ride, your profile is here. |
-| 2 | Resume | Goes on with the ride. Before a ride, it says **Start**. |
-| 3 | Finish | Ends the ride. |
-| 4 | Ride tools | More for the ride and the map: a new lap, browsing the map, the whole route, larger fields. |
-| 5 | Menu | Opens the home screen. |
-| 6 | Wi-Fi | Turns Wi-Fi on or off. |
-| 7 | Sensors | Opens the list of your sensors, and shows how many are connected. |
-| 8 | Dark, Sound, DND | Dark colours, the tones, and Do not disturb for your iPhone. |
-| 9 | Brightness | Slide to change it. |
-| 10 | Auto | Adjusts the brightness to the light around you. |
+| 1 | Pause | Pauses the ride until you tap **Resume** in the same place. Before a ride, it is **Start**. |
+| 2 | New lap | Marks a lap, and the ride goes on. |
+| 3 | Dark | Dark or light colours. |
+| 4 | DND | Do not disturb: keeps the calls and messages of your iPhone away. |
+| 5 | Auto-brightness | Tap the sun to let the unit adjust the brightness to the light around you. The sun is then red, with an **A**. Turned off, the screen stays as bright as it is. |
+| 6 | Brightness | Shows how bright the screen is now, also with auto-brightness. Slide to change it. |
+| 7 | Finish | Ends the ride. It takes the place of **New lap** once you have paused the ride. |
 
-A filled tile with a red edge is on.
+Swipe up again, and the control centre fills the screen. It then has two more rows:
 
-The control centre pauses the ride. When you close it or ride off, the ride goes on, and what you rode in between is added. To close it, press the power button again or swipe up. It also closes by itself after 20 seconds, unless a ride is waiting in it.
+| No. | Part | Description |
+| --- | --- | --- |
+| 8 | Browse map | Move and zoom the map with the buttons, too ([Using the three buttons](#using-the-three-buttons)). |
+| 9 | Route | Shows the whole route. |
+| 10 | Sound | The tones of the unit. |
+| 11 | Music | Opens the player for your iPhone. |
+| 12 | Mark | Marks where you are. |
+| 13 | Tools | More for the ride, the map and the page, such as **North up**, **Map layers** and larger fields. |
+| 14 | Menu | Opens the home screen. |
+
+A red line at the bottom of a button means that it is on. Auto-brightness shows it with the red sun instead.
+
+| To do this | With a finger | With the buttons |
+| --- | --- | --- |
+| Open it | Swipe up from the bottom | **power** |
+| Fill the screen | Swipe up again | **power** again, or **left** after the brightness |
+| Make it small again | Swipe down | **power** twice: it closes and opens again |
+| Close it | Swipe down, or tap the page above it | **power** once more |
+
+Opening the control centre changes nothing: the ride is recorded as before. It also closes by itself after 20 seconds.
+
+Everything else is on the home screen and its pages, for when you stand still.
 
 ### Using the touchscreen
 
 - Tap something to select it. **‹** goes back, **✕** closes the menu.
 - On a riding page, swipe sideways for the next or the previous page.
-- Swipe down from the top of the screen to open the control centre.
+- On a riding page, swipe up from the bottom of the screen to open the control centre.
 - Hold a data field to change it.
 - On the map, drag to move, pinch or double-tap to zoom, and hold a point to go there.
 
@@ -143,24 +163,28 @@ The control centre pauses the ride. When you close it or ride off, the ride goes
 
 Lock the touchscreen in rain, or when a sleeve touches it. The buttons keep working.
 
-1. On a riding page, hold the right button. A lock appears at the top.
-2. To unlock, hold the right button again. This works in menus, too.
+1. Hold the right button. A lock appears at the top.
+2. To unlock, hold the right button again.
+
+This works on the riding pages, in menus and in the control centre.
 
 ### Using the three buttons
 
-You can use the whole unit with its three buttons, with thick gloves or with the touchscreen locked. The left button moves to the next item, the right button selects the highlighted item, and the power button goes back. A page that you open with a button has its first item highlighted. **Hold** the right button to move back up. This starts a ride from the home screen:
+You can use the whole unit with its three buttons, with thick gloves or with the touchscreen locked. The left button moves to the next item, the right button selects the highlighted item, and the power button goes back. A page that you open with a button has its first item highlighted. **Hold** the left button to move back up. This starts a ride from the home screen:
 
 <p><img src="images/buttons-start.png" width="82%" alt="1: the home screen with Start highlighted, press right. 2: the ride has started"></p>
 
 | To do this | Press |
 | --- | --- |
 | Start a ride from the home screen | **right** |
-| Pause a ride | **power**. To go on, press **power** again or ride off. |
-| Finish and save a ride | **power**, **left**, **right**, then **right** |
-| Mark a lap | **power**, **left**, **left**, **right**, then **right** |
+| Pause a ride | **power**, then **right** |
+| Go on with a paused ride | **power**, then **right** |
+| Finish and save a ride | **power**, **right**, **right**, then **right**. If it is paused already: **power**, **left**, **right**, then **right**. |
+| Mark a lap | **power**, **left**, then **right** |
+| Browse the map | **power**, **power**, then **right** |
 | Open the home screen | Hold **left**. |
 
-**Browsing the map.** Select **Ride tools > Browse map** in the control centre. Press left to choose what the right button does: zoom, move, choose the point under the cross, or download the map there. Press right to do it, as often as you like. The power button leaves the map.
+**Browsing the map.** The map stays where you move it until you leave it. Press left to choose what the right button does: zoom, move, choose the point under the cross, or download the map there. Press right to do it, as often as you like. The power button leaves the map.
 
 **Changing the brightness.** In the control centre, move to the bar with the sun. Every press of the right button makes the screen brighter. After 100 % it starts again at 5 %.
 
@@ -204,13 +228,13 @@ If you are in the wrong row, press the power button to leave it.
 **During the ride**
 
 - To see the next page, swipe sideways or press the right button.
-- To pause, press the power button.
+- To pause, open the control centre and tap **Pause**.
 - To show something else in a field, hold the field.
 
 **After the ride**
 
-1. Press the power button.
-2. Select **Finish**.
+1. Open the control centre and tap **Pause**.
+2. Tap **Finish** beside it.
 3. Select an option:
    - **Save ride** saves the ride under **Rides**. It must be at least 50 metres long.
    - **Cancel** goes back. The ride stays paused.
@@ -224,10 +248,21 @@ Navigation ends with the ride ([Stopping navigation](#stopping-navigation)).
 
 ### Pausing a ride
 
-1. Press the power button. The ride is paused.
-2. To go on, select **Resume**, close the control centre, or just ride off.
+1. Open the control centre and tap **Pause**. At the top it says **PAUSED**.
+2. To go on, tap **Resume**.
 
-You can also select **Pause** on the home screen. That pause lasts until you select **Resume**. If you ride on without it, the unit asks once after 20 seconds: **Resume?**
+You can also select **Pause**, **Resume** and **Finish** on the home screen.
+
+Your own pause is not the same as [auto-pause](#using-auto-pause):
+
+| | Your own pause | Auto-pause |
+| --- | --- | --- |
+| **Begins** | When you tap **Pause** | When you stand still |
+| **Ends** | When you select **Resume** | By itself, when you ride off |
+| **At the top of a riding page** | **PAUSED** | Two amber bars. While the control centre is open: **AUTO-PAUSE** |
+| **In the control centre** | **Resume** and **Finish** | **Pause** and **New lap**, as during the ride |
+
+Closing the control centre ends neither of them. If you ride on without ending your own pause, the unit asks once after 20 seconds: **Resume?**
 
 ### Using auto-pause
 
@@ -242,7 +277,7 @@ Auto-pause stops the time while you stand still, for example at traffic lights. 
 
 ### Marking laps
 
-To mark a lap yourself, open the control centre and select **Ride tools > New lap**. The lap needs at least 10 metres.
+To mark a lap yourself, open the control centre and tap **New lap**. The lap needs at least 10 metres.
 
 To let the unit mark them:
 
@@ -293,7 +328,7 @@ The farther you zoom out, the less the map shows. Small lanes and names go first
 - On a small map, the arrows pointing outwards fill the screen with the map. The arrows pointing inwards bring the page back.
 - The map zooms by itself, with your speed and before turns. After you zoom, your zoom stays for one minute.
 - After you move the map, it returns to you by itself after 15 seconds. While you stand still, it stays where it is.
-- To see all of your route, select **Ride tools > Whole route** in the control centre.
+- To see all of your route, swipe up twice from the bottom of the screen and tap **Route**.
 
 **Maps of rides and routes.** The map of a saved ride, a saved route or the way to a place can be moved and zoomed as well. Tap the map on its page. For the route you follow, select its name on the home screen, and then **Whole route**. The arrows pointing outwards show all of it again, and **‹** goes back to the page. With the buttons, press left to choose what the right button does, as in **Browse map**.
 
@@ -305,7 +340,7 @@ The farther you zoom out, the less the map shows. Small lanes and names go first
    - **Dark**
    - **Sunset to sunrise** changes by itself. The unit knows the sunset from your position.
 
-To change at once, select **Dark** in the control centre. Warnings, climbs and the radar keep their colours.
+To change at once, tap **Dark** in the control centre. Warnings, climbs and the radar keep their colours.
 
 ## Navigation
 
@@ -343,6 +378,29 @@ The bar under each way shows what you ride on: cycleways (dark green), quiet str
 - The times are for flat roads.
 - To avoid unpaved roads, turn on **Settings > Ride settings > Prefer paved**. A short unpaved piece can remain if the way around is much longer.
 
+### Saving a place
+
+![1: the page of a point on the map, with Save place. 2: typing its name. 3: the saved places at the top of Where to?](images/saved.png)
+
+Save your home, your work or a favourite café under a name. Saved places are at the top of **Where to?**, so you need three taps to be on your way: **Where to?**, the place and **Go**.
+
+**To save a place:**
+
+1. Find the place as in [Navigating to a place](#navigating-to-a-place), or hold it on the map.
+2. Select **Save place**. If you see the ways to the place, it is below them, at the end of the page.
+3. Enter a name and select **Save**.
+
+**TIP:** To save where you are, hold your own position on the map.
+
+**To rename or delete a saved place:**
+
+1. Select **Where to?** and the place.
+2. Select **Saved place** at the end of the page.
+3. Select **Rename** or **Delete place**.
+
+- You can save eight places. Each has its own name, and they are at least 30 metres apart.
+- The places are in the file `VELO/places.csv`, one on each line: latitude, longitude, name. You can edit it on a computer, or copy it to another unit ([Connecting the unit as a USB drive](#connecting-the-unit-as-a-usb-drive)).
+
 ### Finding something nearby
 
 1. Select **Where to? > Nearby**.
@@ -352,10 +410,11 @@ The bar under each way shows what you ride on: cycleways (dark green), quiet str
 
 ### Choosing a point on the map
 
-1. Hold the point on the map. With the buttons, use **Ride tools > Browse map > Choose point**.
+1. Hold the point on the map. With the buttons, use **Browse map > Choose point** in the control centre.
 2. Select an option:
    - **Navigate here** offers the three ways to it.
    - **Mark location** keeps the point as **Marked place** under **Where to?**. There is one marked place at a time.
+   - **Save place** keeps it under a name of its own ([Saving a place](#saving-a-place)).
    - **Map here** shows whether the unit has this map, and downloads it.
 
 ### Following a saved route
@@ -688,7 +747,7 @@ The unit does not save messages, names or titles.
 
 ### Do not disturb
 
-Select **DND** in the control centre. Calls and messages stay away until you turn it off again. Music is not affected.
+Tap **DND** in the control centre. Calls and messages stay away until you turn it off again. Music is not affected.
 
 ### Chinese, Japanese, Korean and emoji
 
@@ -705,7 +764,7 @@ The unit controls the music on your iPhone, with every app.
 
 <p><img src="images/music.png" width="50%" alt="The music player, and a riding page with the player below four fields"></p>
 
-To open the player, select **Ride tools > Music** in the control centre. Tap the round key to play or pause, and the keys beside it to skip. The bar at the bottom changes the volume: left is quieter, right is louder.
+To open the player, swipe up twice from the bottom of the screen and tap the note. Tap the round key to play or pause, and the keys beside it to skip. The bar at the bottom changes the volume: left is quieter, right is louder.
 
 To have the music on a riding page, select **Settings > Pages > Add page > Music**. You can also put the field **Music** on any page.
 
@@ -899,7 +958,7 @@ Select **Settings > Preferences**. These settings are the same for all profiles.
 
 ### Saving your setup
 
-The setup file holds your profiles, pages, buttons, colours, units, clock format, ride start and auto power-off. Save it before you start over, or to bring your setup to another unit. Each unit keeps its own sound, auto-brightness and time zone settings.
+The setup file holds your profiles, pages, buttons, colours, units, clock format, ride start and auto power-off. Save it before you start over, or to bring your setup to another unit. Each unit keeps its own saved places, and its own settings for sound, auto-brightness, battery saver and time zone.
 
 1. Open the web page of the unit, and select **Settings**.
 2. Select **Save setup file**. The browser saves the file `velo-setup.vset`.
@@ -910,7 +969,7 @@ The setup file holds your profiles, pages, buttons, colours, units, clock format
 1. Select **Settings > About > Start over**.
 2. Select **Start over** to confirm.
 
-This resets profiles, pages, buttons and preferences. Sound and auto-brightness come back on, and the time zone returns to **Where I am**. Maps, routes, rides and the Wi-Fi password stay.
+This resets profiles, pages, buttons and preferences. Sound and auto-brightness come back on, and the time zone returns to **Where I am**. Maps, routes, rides, saved places and the Wi-Fi password stay.
 
 ## About the unit
 
@@ -936,6 +995,22 @@ You can use the unit while it charges. If it is off, the charge appears for ten 
 - Leave the unit alone during a break. After two minutes the light goes down to a third. It comes back when you ride on, touch the screen or press a button.
 - Keep Wi-Fi off while you ride.
 - Set **Auto power-off** if you tend to forget the unit.
+- For the longest rides, use the battery saver.
+
+### Using the battery saver
+
+The light of the screen uses the most battery. With the battery saver, the screen stays dark until there is something to see. The unit goes on recording and navigating, and it stays connected to your sensors and your iPhone.
+
+Turn it on with **Settings > Battery > Battery saver**. When the battery is down to 20 % on a ride, the unit offers it once.
+
+The screen lights up:
+
+- before each turn and each sharp bend, when you leave the route, and at the foot of a climb,
+- when a car comes from behind, if you have a radar,
+- for a message, a call and everything else that the unit has a tone for, also with the sound off,
+- for 30 seconds when you tap it or press a button. In the dark, a tap or a short press only turns on the light.
+
+With the battery saver on, Wi-Fi turns off ten seconds after the last download. When the unit is charged to 80 %, the battery saver turns itself off.
 
 ### Updating vélo-rs
 
@@ -1019,6 +1094,7 @@ These connections are encrypted, and the unit checks who answers.
 
 - The Wi-Fi name and password are encrypted. The key is on the storage in `VELO/PROGRAM/wifi.key`. It also protects the connection to the web page. Do not give this file away, also not with a backup.
 - Of your iPhone, it keeps the pairing and the list of apps. It keeps no messages, names or titles.
+- Rides, recent places and saved places are not encrypted. Whoever has the unit can see them.
 - The log has no positions, network names or passwords.
 - Old backups and the stock firmware can hold their own copy of your Wi-Fi password.
 
@@ -1266,12 +1342,15 @@ The colours of climbs and of the route show how steep each part is:
 | --- | --- |
 | Red dot beside the clock | The ride is being recorded. |
 | Two amber bars beside the clock | Auto-pause has stopped the time. |
+| **AUTO-PAUSE** | The same, while the control centre is open. |
 | **PAUSED** | You have paused the ride. |
 | **Map 43%** | A map is being downloaded. |
 | **PREVIEW** | You are watching a preview. |
 | Black arrow | A good position. |
 | Amber arrow | The position is old or estimated. |
 | Dim arrow | No position. |
+| Heart with a number | So many of your sensors are connected. Without any there is no heart. |
+| Red heart | A sensor that took part in this ride has dropped out. |
 | Lock | The touchscreen is locked. |
 | Circle with a bar | Do not disturb is on. |
 | Waves | Wi-Fi is on. |

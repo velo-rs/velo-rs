@@ -85,7 +85,7 @@ options! {
     Hours unit 0 "Clock" ["24 hours", "12 hours"] "";
     Sleep unit 0 "Auto power-off" ["Never", "After 30 min", "After 1 hour"] "Turns off when idle. Stays on while charging.";
     Record unit 0 "Ride start" ["Manual", "Automatic"] "Manual waits for Start. Automatic records when you move.";
-    AutoLap profile 0 "Auto lap" ["Off", "Every km", "Every 5 km", "Every 10 km", "At each climb"] "You can also press New lap in Ride tools.";
+    AutoLap profile 0 "Auto lap" ["Off", "Every km", "Every 5 km", "Every 10 km", "At each climb"] "You can also press New lap in the control centre.";
     Remind profile 0 "Fuel reminder" ["Off", "Every 15 min", "Every 20 min", "Every 30 min"] "Eat and drink reminders use moving time.";
     AutoPause profile 2 "Auto-pause" ["Off", "Below 2 km/h", "Below 3 km/h", "Below 4 km/h", "Below 5 km/h"] "Pauses time and distance below this speed. Use a lower speed for steep climbs.";
     Reroute profile 0 "Off course" ["Automatic", "Alert only"] "Alert only keeps the planned route. To change it, open Navigation.";

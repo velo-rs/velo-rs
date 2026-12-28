@@ -652,9 +652,9 @@ impl<'a> App<'a> {
             Hint::Off | Hint::WrongWay => passed(now, since) < LOST_MS,
         })
     }
-    /// The same, if it can be seen: nobody rides along the route while a page or the control centre is open.
+    /// The same, if it can be seen: nobody rides along the route while a page is open. The control centre leaves it in view.
     fn way_needs_room(&self, now: u32) -> bool {
-        self.pages.is_empty() && !self.control && self.way_comes_first(now)
+        self.pages.is_empty() && self.way_comes_first(now)
     }
     fn covered(&self) -> bool {
         self.consent.is_some() || self.leaving.is_some() || self.update.is_some() || self.logo.is_some() || self.phone.compare.is_some() || self.typing()

@@ -87,6 +87,10 @@ pub enum Page {
     DeleteStockMap(String),
     /// A place on the map, chosen by holding a finger on it.
     Place(Pt),
+    /// One that has been saved, its name, and whether to delete it.
+    Saved(Pt),
+    NamePlace(Pt, Box<Keyboard>),
+    DeletePlace(Pt),
     Wifi,
     Password(Box<Keyboard>),
     EndRide,
@@ -243,6 +247,7 @@ pub enum Act {
     StartWay,
     ShowPlace(Pt),
     ForgetPlaces,
+    DeletePlace(Pt),
     AsDrawn,
     Back,
     NewCode,
@@ -409,7 +414,7 @@ pub(crate) fn height(r: &Row) -> i32 {
 impl Page {
     pub(crate) fn keyboard(&mut self) -> Option<&mut Keyboard> {
         match self {
-            Page::Name(k) | Page::Password(k) | Page::Find(k) | Page::RenameRoute(_, k) => Some(k),
+            Page::Name(k) | Page::Password(k) | Page::Find(k) | Page::RenameRoute(_, k) | Page::NamePlace(_, k) => Some(k),
             _ => None,
         }
     }
@@ -509,7 +514,7 @@ impl<'a> App<'a> {
         };
         match p {
             Page::Menu => "Menu",
-            Page::Tools => "Ride tools",
+            Page::Tools => "Tools",
             Page::Browse => "Browse map",
             Page::Ride => "This ride",
             Page::Route => "Navigation",
@@ -537,6 +542,8 @@ impl<'a> App<'a> {
             Page::StockMaps => "Stock maps",
             Page::Cable => "USB",
             Page::Place(_) => "This place",
+            Page::Saved(_) => "Saved place",
+            Page::DeletePlace(_) => "Delete place?",
             Page::Wifi | Page::Password(_) => "Wi-Fi",
             Page::EndRide => "Finish ride",
             Page::DiscardRide => "Discard ride?",
@@ -551,7 +558,7 @@ impl<'a> App<'a> {
             Page::Zones => "Time zone",
             Page::Profiles => "Profiles",
             Page::NewProfile => "New profile",
-            Page::Name(_) | Page::RenameRoute(..) => "Name",
+            Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) => "Name",
             Page::DataPages => "Pages",
             Page::DataPage(i) => return self.setup.profile().pages.get(*i).map_or(String::new(), |p| p.title()),
             Page::AddPage => "Add page",
@@ -687,8 +694,9 @@ impl<'a> App<'a> {
             Page::DeleteStockMap(name) => self.delete_stock_map_page(name),
             Page::Download => self.download_page(),
             Page::Place(p) => self.place_page(*p),
+            Page::Saved(_) | Page::DeletePlace(_) => self.saved_rows(p),
             Page::Wifi => self.wifi_page(),
-            Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_) | Page::Arrange(_) => vec![],
+            Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_) | Page::Arrange(_) => vec![],
             Page::WhereTo | Page::Nearby | Page::Found | Page::Plan => self.goal_rows(p),
             Page::Sensors | Page::Sensor(_) => self.sensor_rows(p),
             Page::Phone | Page::PairPhone | Page::ForgetPhone => self.phone_rows(p),
@@ -740,7 +748,7 @@ impl<'a> App<'a> {
         let Some(o) = self.pages.last() else { return };
         if let Page::Menu = o.page {
             let inside = |b: (i32, i32, i32, i32)| (b.0..b.0 + b.2).contains(&(at.x as i32)) && (b.1..b.1 + b.3).contains(&(at.y as i32));
-            let hit = self.rows(&Page::Menu).into_iter().enumerate().find(|(i, _)| inside(crate::home::place(*i)));
+            let hit = self.rows(&Page::Menu).into_iter().enumerate().find(|(i, _)| inside(self.place_at_home(*i)));
             return hit.map_or((), |(_, r)| self.perform(r, now));
         }
         if self.playing_page() {
@@ -769,7 +777,7 @@ impl<'a> App<'a> {
         let rows = self.rows(&o.page);
         let i = rows.iter().position(|r| r.label == label)?;
         if let Page::Menu = o.page {
-            let b = crate::home::place(i);
+            let b = self.place_at_home(i);
             return Some((b.0 + b.2 / 2, b.1 + b.3 / 2));
         }
         if self.playing_page() {
@@ -878,6 +886,14 @@ impl<'a> App<'a> {
     }
 
     #[inline(never)]
+    /// After a pause the page stays: finishing is what may come next, and with the buttons it is marked already.
+    fn offer_finish(&mut self) {
+        let Some(o) = self.pages.last().filter(|o| o.selected.is_some()) else { return };
+        let finish = self.rows(&o.page).iter().position(|r| matches!(r.act, Act::Open(Page::EndRide)));
+        if let (Some(i), Some(o)) = (finish, self.pages.last_mut()) {
+            o.selected = Some(i);
+        }
+    }
     pub(crate) fn perform(&mut self, r: Row, now: u32) {
         self.dirty = true;
         if matches!(r.kind, Kind::Button(false) | Kind::Main(false)) {
@@ -921,7 +937,11 @@ impl<'a> App<'a> {
             }
             Act::Do(a) => {
                 self.act(a, now);
-                self.back(true);
+                if a == Action::Pause && self.ride.stage == Stage::Paused {
+                    self.offer_finish();
+                } else {
+                    self.back(true);
+                }
             }
             Act::Back => self.back(false),
             other => self.perform_route(other, now),

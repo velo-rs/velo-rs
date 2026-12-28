@@ -76,6 +76,8 @@ pub enum Request {
     DeleteRoute(String),
     /// From one name to another.
     RenameRoute(String, String),
+    /// Save a place under this name, or give it another one; without a name it is deleted. Answers with `NetEvent::Places`.
+    KeepPlace(Pt, Option<String>),
     /// Read a route from the storage chip; the answer is `NetEvent::Route`. A "<" before the name: backwards.
     OpenRoute(String),
     /// The list of countries and regions; the outline of one; and taking one off our list.
@@ -176,6 +178,8 @@ pub enum NetEvent {
     Found(u32, Vec<Found>, bool),
     /// The search ended early for want of memory.
     Cramped(u32),
+    /// The saved places, after one of them has changed.
+    Places(Vec<crate::saved::Place>),
     /// A route has got a new name: from, to.
     Renamed(String, String),
     /// The address of the web page, or `None` when it has stopped.

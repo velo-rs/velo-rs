@@ -108,6 +108,7 @@ icons! {
     Pages "dashboard"
     Buttons "velo_buttons"
     Tune "tune"
+    Tools "widgets"
     Controls "toggle_on"
     Battery "battery_android_4"
     Wifi "wifi"
@@ -162,6 +163,7 @@ icons! {
     Theme "contrast"
     Moon "dark_mode"
     Sun "light_mode"
+    SunAuto "brightness_auto"
     Sound "volume_up"
     Quieter "volume_down"
     Mute "volume_off"
@@ -247,6 +249,12 @@ impl From<Turn> for Icon {
 pub fn draw(c: &mut Canvas, i: Icon, size: Size, x: i32, y: i32, ink: Color) {
     let set = if size.has(i) { size } else { Size::Normal }.set();
     set.draw(c, x - set.height / 2, y - set.height / 2, code(i).encode_utf8(&mut [0; 4]), ink);
+}
+
+/// The same with its left edge at `x`, in line with the letters below it.
+pub(crate) fn draw_flush(c: &mut Canvas, i: Icon, x: i32, y: i32, ink: Color) {
+    let set = Size::Normal.set();
+    draw(c, i, Size::Normal, x + set.height / 2 - set.before(code(i)), y, ink);
 }
 
 /// How well a network is heard: the whole sign, with as much of it lit as there are bars, up to four.

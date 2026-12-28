@@ -560,3 +560,66 @@ fn nobody_begins_a_loop_on_the_road_back_from_it() {
     let s = ride(&mut n, &[(-300.0, 1200.0), (0.0, 1200.0), (0.0, 600.0)]);
     assert!((s.last().unwrap().along - (l - 600.0)).abs() < 40.0, "{:?}", s.last());
 }
+
+/// Out to a circuit, five times round it, each time drawn a little beside the last, and home again.
+fn circuit() -> Vec<(f32, f32)> {
+    let mut p = vec![(0.0, -1500.0)];
+    for i in 0..5 {
+        let e = [0.0, 6.0, -5.0, 3.0, -7.0][i];
+        p.extend([(e, e), (e, 500.0 + e), (400.0 + e, 500.0 + e), (400.0 + e, e)]);
+    }
+    p.extend([(0.0, 0.0), (0.0, 60.0), (-1500.0, 60.0)]);
+    p
+}
+/// The rider's own laps, all on the same line.
+fn rounds(n: usize) -> Vec<(f32, f32)> {
+    let mut p = vec![(0.0, -1500.0)];
+    (0..n).for_each(|_| p.extend([(0.0, 0.0), (0.0, 500.0), (400.0, 500.0), (400.0, 0.0)]));
+    p
+}
+
+#[test]
+fn laps_of_a_circuit_are_counted() {
+    let mut n = Navigator::new(route(&circuit(), &[]));
+    let s = ride(&mut n, &rounds(5));
+    for (i, s) in s.iter().enumerate().skip(20) {
+        assert!((s.along - i as f32 * 6.0).abs() < 150.0, "after {} m at {}", i * 6, s.along);
+        assert!(!s.arrived && !s.backwards);
+    }
+    let s = ride(&mut n, &[(400.0, 0.0), (0.0, 0.0), (0.0, 60.0), (-1500.0, 60.0)]);
+    assert!(s.last().unwrap().arrived);
+}
+
+#[test]
+fn a_break_beside_a_circuit_does_not_cost_a_lap() {
+    let mut n = Navigator::new(route(&circuit(), &[]));
+    let mut p = rounds(2);
+    p.pop();
+    p.push((400.0, 250.0));
+    ride(&mut n, &p);
+    let before = n.place();
+    assert!((before - 4450.0).abs() < 150.0, "{before}");
+    // To a café about as far away as a lap is long, and back to the same corner.
+    let s = ride(&mut n, &[(400.0, 250.0), (1300.0, 250.0), (400.0, 250.0)]);
+    assert!(lost(&s) > 60);
+    ride(&mut n, &[(400.0, 250.0), (400.0, 100.0)]);
+    assert!((n.place() - before - 150.0).abs() < 100.0, "{} after {before}", n.place());
+}
+
+#[test]
+fn whoever_skips_laps_is_led_home_all_the_same() {
+    let mut n = Navigator::new(route(&circuit(), &[]));
+    ride(&mut n, &rounds(3));
+    let s = ride(&mut n, &[(400.0, 0.0), (0.0, 0.0), (0.0, 60.0), (-1500.0, 60.0)]);
+    assert!(s.last().unwrap().arrived);
+}
+
+#[test]
+fn a_route_that_passes_its_start_again_is_joined_where_the_rider_is() {
+    // Round the block first, then along the first street once more and straight on.
+    let line = [(0.0, 0.0), (0.0, 150.0), (250.0, 150.0), (250.0, -200.0), (0.0, -200.0), (0.0, 0.0), (0.0, 120.0), (-60.0, 200.0), (-60.0, 5000.0)];
+    let mut n = Navigator::new(route(&line, &[]));
+    let s = ride(&mut n, &[(0.0, -150.0), (0.0, 120.0), (-60.0, 200.0), (-60.0, 1500.0)]);
+    assert!(lost(&s) < 5, "{}", lost(&s));
+    assert!((s.last().unwrap().remaining - 3500.0).abs() < 30.0, "{:?}", s.last());
+}

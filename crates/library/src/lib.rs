@@ -47,6 +47,7 @@ use velo_core::letters::{Check, Face, FontFile, FACES};
 use velo_core::memory::NO_ROOM;
 // KEEP_FREE is for the stock firmware, which records rides here, and for the ride that is going on.
 use velo_core::storage::{KEEP_FREE, square_name, square_of, Folder, Job, MapFile, RegionFile, RideFile, RouteFile, Storage};
+use velo_core::saved::{self, Place};
 use velo_core::{fit, gpx, log, power};
 
 /// The largest file that is read as a route: it has to fit into the memory.
@@ -101,6 +102,8 @@ const LOG: (&str, &str) = ("now", "log");
 const MAX_LOG: u64 = 32 << 20;
 /// The file about the battery: enough for a year of rides.
 const MAX_BATTERY: u64 = 512 << 10;
+/// Eight places take 500 bytes; somebody may have added some words of their own.
+const MAX_PLACES: u64 = 8 << 10;
 /// A route is refused above this; 8 MB is far more than a week of riding.
 const MAX_ROUTE: u64 = 8 << 20;
 /// The log of what the unit does, the latest part first, and how large a part may become.
@@ -175,7 +178,7 @@ impl Library {
     /// Removes what an interrupted download or upload has left, and gives back what it was about to replace.
     pub fn tidy(&self) {
         let ours = self.root.join(OURS);
-        for (folder, ext) in Kind::ALL.map(|k| (self.folder(k), k.ext())).into_iter().chain([(ours.join("LOG"), "csv"), (ours, PART)]) {
+        for (folder, ext) in Kind::ALL.map(|k| (self.folder(k), k.ext())).into_iter().chain([(ours.join("LOG"), "csv"), (ours, "csv")]) {
             for e in fs::read_dir(&folder).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
                 let is = |end: &str| name.strip_suffix(&format!(".{end}")).filter(|n| good_name(n));
@@ -353,10 +356,14 @@ impl Library {
         }
         let to = self.path(kind, name, kind.ext())?;
         fs::create_dir_all(self.folder(kind)).map_err(text)?;
+        self.replace(&to, fill)
+    }
+    /// The new file is complete before the old one goes.
+    fn replace(&self, to: &Path, fill: impl FnOnce(&mut File) -> io::Result<()>) -> Result<(), String> {
         let (part, mut f) = self.stage_file().map_err(text)?;
         let written = fill(&mut f).and_then(|_| f.sync_all());
         drop(f);
-        let done = written.and_then(|_| Self::place(&part, &to));
+        let done = written.and_then(|_| Self::place(&part, to));
         if done.is_err() {
             let _ = fs::remove_file(&part);
         }
@@ -415,6 +422,28 @@ impl Library {
         Ok(to)
     }
 
+    fn places_path(&self) -> PathBuf {
+        self.root.join(OURS).join("places.csv")
+    }
+    /// The places that the rider has saved. That they cannot be read is something else than that there are none.
+    pub fn places(&self) -> Result<Vec<Place>, String> {
+        let mut b = Vec::new();
+        match File::open(self.places_path()).and_then(|f| f.take(MAX_PLACES).read_to_end(&mut b)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(text(e)),
+            _ => Ok(saved::read(&String::from_utf8_lossy(&b))),
+        }
+    }
+    /// Saves one, gives it another name, or deletes it. Returns those that there are now.
+    pub fn keep_place(&self, at: Pt, name: Option<&str>) -> Result<Vec<Place>, String> {
+        let mut l = self.places()?;
+        if !saved::change(&mut l, at, name) {
+            return Err(format!("there are {} places already", saved::MOST));
+        }
+        fs::create_dir_all(self.root.join(OURS)).map_err(text)?;
+        self.replace(&self.places_path(), |f| f.write_all(saved::write(&l).as_bytes()))?;
+        Ok(l)
+    }
+
     fn journal_path(&self, i: usize) -> PathBuf {
         self.root.join(OURS).join("LOG").join(JOURNAL[i])
     }
@@ -445,14 +474,8 @@ impl Library {
         let there = fs::metadata(&p).map_or(0, |m| m.len());
         if there > MAX_BATTERY {
             let late = self.battery(MAX_BATTERY as usize / 2);
-            let (part, mut f) = self.stage_file().map_err(text)?;
             let half = power::HEAD.to_string() + &late.iter().map(|p| p.line()).collect::<String>();
-            let written = f.write_all(half.as_bytes()).and_then(|_| f.sync_all());
-            drop(f);
-            written.and_then(|_| Self::place(&part, &p)).map_err(|e| {
-                let _ = fs::remove_file(&part);
-                text(e)
-            })?;
+            self.replace(&p, |f| f.write_all(half.as_bytes()))?;
         }
         let mut f = File::options().create(true).append(true).open(&p).map_err(text)?;
         let head = if there == 0 { power::HEAD } else { "" };
@@ -590,7 +613,7 @@ impl Library {
         done("regions");
         let (routes, rides) = (self.routes(), self.rides());
         done("rides");
-        let mut s = Storage { total, free, regions, maps, routes, rides, stock, stock_maps: self.stock_maps(), version: self.version(), heights: self.height_squares(), job: self.job(), stock_rides: self.stock_rides().len(), letters: FACES.each_ref().map(|f| self.has_letters(f)), ..Storage::default() };
+        let mut s = Storage { total, free, regions, maps, routes, rides, stock, stock_maps: self.stock_maps(), version: self.version(), heights: self.height_squares(), job: self.job(), stock_rides: self.stock_rides().len(), letters: FACES.each_ref().map(|f| self.has_letters(f)), places: self.places().ok(), ..Storage::default() };
         done("lists");
         s.sum_up();
         done("all");

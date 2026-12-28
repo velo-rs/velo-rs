@@ -252,6 +252,7 @@ impl App<'_> {
         let mut v = Vec::new();
         let Some((p, charging)) = self.battery else {
             v.push(text("The charge is not known yet."));
+            self.saver_rows(&mut v);
             return v;
         };
         let an_hour = |r: f32| format!("{r:.1}% an hour");
@@ -269,6 +270,9 @@ impl App<'_> {
         } else {
             self.paragraph(&mut v, "How much it uses is known after about an hour: the battery tells its charge in whole percent.");
         }
+        self.saver_rows(&mut v);
+        let o = Opt::Sleep;
+        v.push(go(o.name(), o.choices()[self.opt(o) as usize].into(), Page::Choice(o)));
         let s = self.power.since_charge();
         if s.secs >= 600 {
             v.push(head("Since it was charged"));
@@ -286,9 +290,6 @@ impl App<'_> {
             v.push(info("With Wi-Fi", an_hour(a)));
             v.push(info("Without", an_hour(b)));
         }
-        v.push(head("To save it"));
-        let o = Opt::Sleep;
-        v.push(go(o.name(), o.choices()[self.opt(o) as usize].into(), Page::Choice(o)));
         v
     }
 }

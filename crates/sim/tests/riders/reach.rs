@@ -7,6 +7,8 @@ enum Begin {
     Road,
     /// The unit has just been switched on.
     Home,
+    /// On the road, with a place that has been saved.
+    Kept,
 }
 use Begin::*;
 
@@ -17,7 +19,7 @@ struct Task {
     /// The most taps and presses it may take, so that no change makes the way longer unnoticed.
     most: (usize, usize),
     from: Begin,
-    /// "pull" pulls the control centre down, "menu" taps the bar at the top; the rest are names on the screen.
+    /// "pull" pulls the control centre up, "menu" taps the bar at the top; the rest are names on the screen.
     finger: &'static [&'static str],
     buttons: Way,
     done: fn(&Rider) -> bool,
@@ -25,6 +27,8 @@ struct Task {
 
 const MENU: &[(Button, Press)] = &[(Left, Press::Held)];
 const CONTROL: &[(Button, Press)] = &[(Power, Press::Click)];
+/// All of it, with what is needed less often.
+const FULL: &[(Button, Press)] = &[(Power, Press::Click), (Power, Press::Click)];
 
 fn page(r: &Rider, p: &str) -> bool {
     r.app.where_now() == p
@@ -37,20 +41,24 @@ const TASKS: &[Task] = &[
     Task { what: "Start a ride", most: (1, 1), from: Home, finger: &["Start"], buttons: (&[], &["Start"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Pause" },
     Task { what: "Next page", most: (1, 1), from: Road, finger: &["swipe"], buttons: (&[(Right, Press::Click)], &[]), done: |r| road(r) && !page(r, "Map page") },
     Task { what: "Zoom the map", most: (1, 1), from: Road, finger: &["closer"], buttons: (&[(Left, Press::Click)], &[]), done: road },
-    Task { what: "Pause", most: (1, 1), from: Road, finger: &["pull"], buttons: (CONTROL, &[]), done: |r| r.app.rows(&Page::Menu)[0].label == "Resume" },
-    Task { what: "Go on", most: (2, 2), from: Road, finger: &["pull", "Resume"], buttons: (CONTROL, &["Resume"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Pause" },
-    Task { what: "Mark a lap", most: (3, 5), from: Road, finger: &["pull", "Ride tools", "New lap"], buttons: (CONTROL, &["Ride tools", "New lap"]), done: |r| r.text(Page::Ride).contains("Laps 2") },
-    Task { what: "Finish and save", most: (3, 4), from: Road, finger: &["pull", "Finish", "Save ride"], buttons: (CONTROL, &["Finish", "Save ride"]), done: |r| r.library.rides().len() == 1 },
-    Task { what: "This ride's figures", most: (2, 3), from: Road, finger: &["pull", "Summary"], buttons: (MENU, &["This ride"]), done: |r| page(r, "Ride") },
+    Task { what: "Pause", most: (2, 2), from: Road, finger: &["pull", "Pause"], buttons: (CONTROL, &["Pause"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Resume" },
+    Task { what: "Pause and go on", most: (3, 4), from: Road, finger: &["pull", "Pause", "Resume"], buttons: (CONTROL, &["Pause", "Resume"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Pause" },
+    Task { what: "Mark a lap", most: (2, 3), from: Road, finger: &["pull", "New lap"], buttons: (CONTROL, &["New lap"]), done: |r| r.text(Page::Ride).contains("Laps 2") },
+    Task { what: "Finish and save", most: (4, 4), from: Road, finger: &["pull", "Pause", "Finish", "Save ride"], buttons: (CONTROL, &["Pause", "Finish", "Save ride"]), done: |r| r.library.rides().len() == 1 },
+    Task { what: "Finish at home", most: (4, 6), from: Road, finger: &["menu", "Pause", "Finish", "Save ride"], buttons: (MENU, &["Pause", "Finish", "Save ride"]), done: |r| r.library.rides().len() == 1 },
+    Task { what: "This ride's figures", most: (2, 3), from: Road, finger: &["menu", "This ride"], buttons: (MENU, &["This ride"]), done: |r| page(r, "Ride") },
     Task { what: "Go to a recent place", most: (3, 8), from: Road, finger: &["menu", "Where to?", "Café"], buttons: (MENU, &["Where to?", "Café"]), done: |r| page(r, "Plan") },
+    Task { what: "Go to a saved place", most: (3, 5), from: Kept, finger: &["menu", "Where to?", "Home"], buttons: (MENU, &["Where to?", "Home"]), done: |r| page(r, "Plan") },
     Task { what: "Water nearby", most: (4, 7), from: Road, finger: &["menu", "Where to?", "Nearby", "Water"], buttons: (MENU, &["Where to?", "Nearby", "Water"]), done: |r| page(r, "Found") },
     Task { what: "Follow a saved route", most: (5, 9), from: Road, finger: &["menu", "Where to?", "Routes", "Tour", "Start route"], buttons: (MENU, &["Where to?", "Routes", "Tour", "Start route"]), done: |r| road(r) && r.app.rows(&Page::Menu)[2].label == "Navigation" },
     Task { what: "Back to the start", most: (3, 5), from: Road, finger: &["menu", "Where to?", "Back to start"], buttons: (MENU, &["This ride", "Back to start"]), done: road },
-    Task { what: "Move the map", most: (1, 6), from: Road, finger: &["drag"], buttons: (CONTROL, &["Ride tools", "Browse map"]), done: |r| road(r) || page(r, "Browse") },
-    Task { what: "Dark colours", most: (2, 8), from: Road, finger: &["pull", "Dark"], buttons: (CONTROL, &["Dark"]), done: |r| r.app.settings.on(Setting::Night) },
-    Task { what: "Brighter", most: (2, 5), from: Road, finger: &["pull", "Brightness"], buttons: (CONTROL, &["Brightness"]), done: |r| !r.app.settings.on(Setting::AutoLight) },
-    Task { what: "Wi-Fi on", most: (2, 6), from: Road, finger: &["pull", "Wi-Fi"], buttons: (CONTROL, &["Wi-Fi"]), done: |r| r.app.wifi_text() != "Off" },
-    Task { what: "Change map layers", most: (1, 9), from: Road, finger: &["layers"], buttons: (CONTROL, &["Ride tools", "Map layers"]), done: |r| page(r, "Area") },
+    Task { what: "Move the map", most: (1, 3), from: Road, finger: &["drag"], buttons: (FULL, &["Browse map"]), done: |r| road(r) || page(r, "Browse") },
+    Task { what: "Dark colours", most: (2, 4), from: Road, finger: &["pull", "Dark"], buttons: (CONTROL, &["Dark"]), done: |r| r.app.settings.on(Setting::Night) },
+    Task { what: "Brighter", most: (2, 6), from: Road, finger: &["pull", "Brightness"], buttons: (CONTROL, &["Brightness"]), done: |r| !r.app.settings.on(Setting::AutoLight) },
+    Task { what: "Automatic brightness", most: (2, 7), from: Road, finger: &["pull", "Auto-brightness"], buttons: (CONTROL, &["Auto-brightness"]), done: |r| !r.app.settings.on(Setting::AutoLight) },
+    Task { what: "Tones off", most: (3, 7), from: Road, finger: &["pull", "Sound"], buttons: (FULL, &["Sound"]), done: |r| !r.app.settings.on(Setting::Sound) },
+    Task { what: "Wi-Fi on", most: (5, 10), from: Road, finger: &["menu", "Settings", "Wi-Fi"], buttons: (MENU, &["Settings", "Wi-Fi"]), done: |r| r.app.wifi_text() != "Off" },
+    Task { what: "Change map layers", most: (1, 11), from: Road, finger: &["layers"], buttons: (FULL, &["Tools", "Map layers"]), done: |r| page(r, "Area") },
     Task { what: "Turn the unit off", most: (0, 2), from: Road, finger: &[], buttons: (&[(Power, Press::Held), (Right, Press::Click)], &[]), done: |r| r.pending.iter().any(|q| matches!(q, Request::SwitchOff)) },
 ];
 
@@ -70,7 +78,7 @@ impl Rider {
         for s in steps {
             n += 1;
             match *s {
-                "pull" => self.drag((120, 4), (120, 160)),
+                "pull" => self.drag((120, 316), (120, 180)),
                 "menu" => self.tap((20, 12)),
                 "swipe" => self.drag((200, 40), (40, 40)),
                 "drag" => self.drag((120, 180), (60, 200)),
@@ -79,6 +87,13 @@ impl Rider {
                 name => {
                     if let Some(p) = self.app.place_in_control(name) {
                         self.tap(p);
+                        continue;
+                    }
+                    // Pulled up again, it has more.
+                    if self.app.where_now() == "control centre" {
+                        self.drag((120, 250), (120, 150));
+                        n += 1;
+                        self.tap(self.app.place_in_control(name).unwrap());
                         continue;
                     }
                     while self.app.place_of(name).is_none() {
@@ -127,9 +142,12 @@ fn rider(from: Begin) -> Rider {
     });
     let pts: Vec<_> = (0..60).map(|i| Pt::from_lat_lon(48.85, 2.35 + i as f64 * 0.001)).collect();
     r.library.save_route("Tour", &velo_core::route::Route::new("Tour".into(), pts, vec![], vec![])).unwrap();
+    if from == Kept {
+        r.library.keep_place(Pt::from_lat_lon(48.86, 2.34), Some("Home")).unwrap();
+    }
     r.app.request_storage();
     r.fix(0.0);
-    if from == Road {
+    if from != Home {
         r.choose("Start");
         r.ride(60, 5.0);
         assert!(road(&r), "{}", r.app.where_now());

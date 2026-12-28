@@ -2,6 +2,7 @@
 //! side, the laps, each in any size. Above them is the status bar; the next turn comes in as a small card over
 //! whatever is there. What is on the pages is up to the rider (see `cells` and `setup`).
 use crate::units::passed;
+use crate::bar::Inks;
 use crate::cells::{Cell, Cells};
 use crate::climbs::{steepness, Profile};
 use crate::dev::{self, Setting};
@@ -260,11 +261,18 @@ impl<'a> App<'a> {
         });
     }
 
+    /// The time stands still because the rider does. It goes on by itself.
+    pub(crate) fn auto_paused(&self) -> bool {
+        self.ride.stage == Stage::Going && self.ride.standing && self.slowest() > 0.0
+    }
     pub(crate) fn instead_of_the_time(&self) -> Option<String> {
         if let Some(p) = self.coming() {
             return Some(format!("Map {p}%"));
         }
-        let words = [(self.ride.stage == Stage::Paused, "PAUSED"), (self.in_demo(), "DEMO"), (self.previewing(), "PREVIEW")];
+        // A pause by hand stays until the rider ends it, one by the unit ends by itself. Beside the control centre, where one
+        // chooses what to do about it, that is in words.
+        let by_itself = self.control && self.auto_paused();
+        let words = [(self.ride.stage == Stage::Paused, crate::bar::PAUSED), (by_itself, "AUTO-PAUSE"), (self.in_demo(), "DEMO"), (self.previewing(), "PREVIEW")];
         words.into_iter().find(|w| w.0).map(|w| w.1.into())
     }
 
@@ -296,42 +304,16 @@ impl<'a> App<'a> {
                 (self.local_time().map_or(String::new(), |t| u.clock(t)), th.bar_text)
             }
         };
-        let mut x = 235;
-        if let Some((p, charging)) = self.battery {
-            x -= 20;
-            let ink = if charging { th.positive } else if p <= 20 { th.card_accent } else { th.bar_text };
-            c.round_rect(x, 5, 18, 10, 2, th.bar_dim);
-            c.rect(x + 18, 8, 2, 4, th.bar_dim);
-            c.rect(x + 1, 6, 16, 8, th.bar);
-            c.rect(x + 2, 7, (14 * p.min(100) as i32 + 99) / 100, 6, ink);
-            let t = format!("{p}");
-            x -= f.small.width(&t) + 4;
-            f.small.draw(c, x, (STATUS_H - f.small.height) / 2, &t, if p <= 20 || charging { ink } else { th.bar_dim });
-        }
-        // From the right: the position, the connection, the lock.
-        let mut end = x;
-        let mut sign = |icon, w: i32, ink| {
-            icons::draw(c, icon, Size::Small, end - 5 - w / 2, STATUS_H / 2, ink);
-            end -= w + 5;
-        };
-        sign(Icon::Near, 12, if self.pos.is_none() { th.bar_dim } else if stale || self.reckon.active() { th.primary_ink() } else { th.bar_text });
-        if self.wifi != crate::net::Wifi::Off {
-            sign(Icon::Wifi, 16, if matches!(self.wifi, crate::net::Wifi::Online(_)) { th.bar_text } else { th.bar_dim });
-        }
-        if self.locked {
-            sign(Icon::Lock, 10, th.bar_text);
-        }
-        if self.has_phone() && self.settings.on(Setting::Quiet) {
-            sign(Icon::Quiet, 14, th.bar_text);
-        }
-        end -= 5;
-        // In the middle, or as near to it as the signs on either side allow. What is not the usual state stands out.
         let special = text == crate::theme::DARK;
         let half = f.small.width(&mid) / 2 + if dot || special { 6 } else { 0 };
+        let inks = Inks { ground: th.bar, ink: th.bar_text, dim: th.bar_dim };
+        let end = self.draw_signs(c, th, inks, (left + 9 + 2 * half, 235), STATUS_H / 2, false, stale) - 5;
+        // In the middle, or as near to it as the signs on either side allow. What is not the usual state stands out.
         let at = 120.max(left + 4 + half).min(end - half);
         if special {
-            c.round_rect(at - half, 2, 2 * half, 15, 7, th.turn);
-        } else if dot && self.ride.standing && self.slowest() > 0.0 {
+            return self.draw_state(c, th, at, STATUS_H / 2, &mid);
+        }
+        if dot && self.auto_paused() {
             // Paused by itself.
             [0, 5].into_iter().for_each(|x| c.rect(at - half + x, 6, 3, 9, th.primary_ink()));
         } else if dot {
@@ -926,7 +908,7 @@ impl<'a> App<'a> {
         if laps.is_empty() {
             let (a, b) = match self.opt(Opt::AutoLap) {
                 _ if w < 200 => ("No laps yet", ""),
-                0 => ("New lap is in Ride tools.", "Or let them come by themselves."),
+                0 => ("New lap is in the control centre.", "Or let them come by themselves."),
                 _ => ("The first lap", "is not over yet."),
             };
             f.small.draw_centred(c, w / 2, h / 2 - 16, &f.small.fit(a, w - 6), th.card_dim);

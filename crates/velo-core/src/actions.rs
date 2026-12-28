@@ -144,6 +144,10 @@ impl<'a> App<'a> {
         let again = self.held.is_some_and(|(h, t)| h == b && passed(now, t) < 1000);
         self.held = (p == Press::Held).then_some((b, now));
         self.hide_logo();
+        // To hold a button is no accident, and shows at once what it does.
+        if self.wakes(now) && p == Press::Click {
+            return;
+        }
         if self.consent_button(b, p, now) || self.compare_button(b, p, now) || self.leaving_button(b, p, again, now) {
             return;
         }
@@ -196,15 +200,15 @@ impl<'a> App<'a> {
         if b == Button::Right && self.gives_touch_back(again, now) {
             return;
         }
-        if self.control && b == Button::Right {
-            self.control_at = now;
-            let n = self.items().len();
-            self.tile = Some((self.tile.unwrap_or(0) + n - 1) % n);
-            return;
-        }
-        // Going up in a list is the one thing that repeats.
-        if !self.pages.is_empty() && b == Button::Right {
-            return self.select_next(-1);
+        if b == Button::Left {
+            // The hold that opens the menu does not also run through it while the button stays down.
+            if !again {
+                self.going_back = self.control || !self.pages.is_empty();
+            }
+            // A press goes to the next one, a hold to the one before. It is the one thing that repeats.
+            if self.going_back {
+                return self.mark_previous(now);
+            }
         }
         if again {
             return;
@@ -212,17 +216,23 @@ impl<'a> App<'a> {
         match b {
             // See `curtain`.
             Button::Power => {}
-            Button::Left if self.control || !self.pages.is_empty() => {
-                if self.control {
-                    self.close_control();
-                }
-                self.back(true);
-            }
+            // On a riding page it can be set up to do something else, here it is always the lock.
+            Button::Right if self.control || !self.pages.is_empty() => self.act(Action::Lock, now),
             // Even a custom setup with both entry points unassigned needs a way into Settings.
             Button::Left if !self.setup.keys.iter().any(|k| matches!(k, Action::Menu | Action::Control)) => self.act(Action::Menu, now),
             Button::Left => self.act(self.setup.keys[1], now),
             Button::Right => self.act(self.setup.keys[3], now),
         }
+    }
+
+    /// The one before what the buttons are on, in the control centre or on a page.
+    fn mark_previous(&mut self, now: u32) {
+        if !self.control {
+            return self.select_next(-1);
+        }
+        let n = self.items().len();
+        self.control_at = now;
+        self.mark_item((self.tile.unwrap_or(0) + n - 1) % n);
     }
 
     /// Whether holding the right button is about the lock. Whatever that button does otherwise, it always unlocks, and
@@ -238,16 +248,16 @@ impl<'a> App<'a> {
         self.unlocking || self.locked
     }
 
-    /// Left and right go through what is in it and choose, power closes.
+    /// Left and right go through what is in it and choose, power pulls it up and then closes it.
     fn control_button(&mut self, b: Button, now: u32) {
         self.control_at = now;
         match b {
-            Button::Left => self.tile = Some(self.tile.map_or(0, |t| (t + 1) % self.items().len())),
+            Button::Left => self.mark_item(self.tile.map_or(0, |t| (t + 1) % self.items().len())),
             Button::Right => match self.tile {
                 Some(t) => self.tap_item(t, now),
-                None => self.tile = Some(0),
+                None => self.mark_item(0),
             },
-            Button::Power => self.close_control(),
+            Button::Power => self.pull_control(),
         }
     }
 
@@ -425,7 +435,7 @@ impl<'a> App<'a> {
     /// A ride that nobody has started is not kept. Whoever rides on for a while is asked, once.
     fn watch_start(&mut self, now: u32) {
         let paused = self.ride.stage == Stage::Paused;
-        let forgotten = !self.ride.on() && self.own_ride() && !self.previewing() && self.fix.speed_mps > RIDING_MPS;
+        let forgotten = self.ride.stage != Stage::Going && self.own_ride() && !self.previewing() && self.fix.speed_mps > RIDING_MPS;
         if !forgotten {
             self.watch.moving = None;
         } else if passed(now, *self.watch.moving.get_or_insert(now)) > if paused { FORGOTTEN_MS / 3 } else { FORGOTTEN_MS } && !self.watch.asked && self.alert.is_none() {
@@ -444,7 +454,7 @@ impl<'a> App<'a> {
     }
     /// The page has a keyboard.
     pub(crate) fn typing(&self) -> bool {
-        matches!(self.pages.last().map(|o| &o.page), Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_)))
+        matches!(self.pages.last().map(|o| &o.page), Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_)))
     }
     /// For the simulated riders: what the unit says at the bottom of the screen, and whether a call can be answered there.
     pub fn says(&self) -> Option<(String, bool)> {
@@ -480,6 +490,10 @@ impl<'a> App<'a> {
             Ask::StartRide | Ask::GoOn if self.ride.stage == Stage::Going => {}
             Ask::StartRide | Ask::GoOn => self.act(Action::Pause, now),
             Ask::TurnRoute => self.turn_route(),
+            Ask::Saver => {
+                self.set(Setting::Saver, true);
+                self.save_soon();
+            }
             Ask::Wifi | Ask::Web => {
                 self.wifi_on();
                 if a == Ask::Web {
@@ -531,7 +545,10 @@ impl<'a> App<'a> {
 
     /// Several times a second, whether riding or not.
     pub(crate) fn step_by_itself(&mut self, now: u32) {
+        let was = self.brightness_now();
         self.eye.step(now);
+        // The bar in the control centre follows it.
+        self.dirty |= self.control && self.brightness_now() != was;
         self.reckon(now);
         self.step_curtain(now);
         self.step_consent(now);
@@ -588,10 +605,20 @@ impl<'a> App<'a> {
     pub fn on_light(&mut self, percent: u8, now: u32) {
         self.eye.see(percent, now);
     }
+    /// The brightness that the light sensor sees to, in percent, if it does.
+    fn by_itself(&self) -> Option<f32> {
+        self.eye.level().filter(|_| self.settings.on(Setting::AutoLight))
+    }
+    /// How bright the screen is now, in percent, whoever sees to it.
+    pub(crate) fn brightness_now(&self) -> u8 {
+        self.by_itself().map_or(self.brightness, |l| (l + 0.5) as u8).clamp(crate::control::DARKEST, 100)
+    }
     /// The backlight to use, in thousandths. It may jump; the display glides there.
     pub fn backlight(&self) -> u16 {
-        let by_itself = self.eye.level().filter(|_| self.settings.on(Setting::AutoLight));
-        let level = by_itself.map_or(self.brightness as u16 * 10, |l| (l * 10.0) as u16);
+        if self.dark() {
+            return 0;
+        }
+        let level = self.by_itself().map_or(self.brightness as u16 * 10, |l| (l * 10.0) as u16);
         // The light takes more than all the rest. During a break a third of it is enough to find the unit and to read the time;
         // it never goes out, and never below what can be read at night.
         if self.resting { level.min((level / 3).max(REST_LEAST)) } else { level }

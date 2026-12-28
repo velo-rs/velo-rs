@@ -96,6 +96,7 @@ impl Sound {
 
 impl<'a> App<'a> {
     pub(crate) fn play(&mut self, s: Sound) {
+        self.saver.said = true;
         if self.settings.on(Setting::Sound) {
             self.send(Request::Play(s));
         }

@@ -436,6 +436,8 @@ pub struct Sensors {
     pub unplaced: u8,
     /// Those whose weak battery has been spoken of.
     warned: Vec<Address>,
+    /// Those that were connected at some time of this ride.
+    joined: Vec<Address>,
     /// The time, for the lists.
     now: u32,
 }
@@ -543,6 +545,22 @@ impl Sensors {
     }
     pub fn connected(&self, a: Address) -> bool {
         self.link(a).is_some()
+    }
+    /// How many of the rider's sensors are connected.
+    pub fn count(&self) -> usize {
+        self.known.iter().filter(|s| self.connected(s.addr)).count()
+    }
+    /// One that took part in this ride is gone. Those that stayed at home do not count.
+    pub fn dropped(&self) -> bool {
+        self.joined.iter().any(|a| self.known.iter().any(|s| s.addr == *a) && !self.connected(*a))
+    }
+    /// Remembers who takes part. Before a ride, that is whoever is there now.
+    fn note_joined(&mut self, riding: bool) {
+        if !riding {
+            self.joined.clear();
+        }
+        let new: Vec<Address> = self.links.iter().map(|l| l.addr).filter(|a| !self.joined.contains(a)).collect();
+        self.joined.extend(new);
     }
     pub fn battery(&self, a: Address) -> Option<u8> {
         self.link(a)?.battery
@@ -684,7 +702,7 @@ impl<'a> App<'a> {
     }
     /// A Bluetooth sensor measures for a ride that is being recorded.
     pub(crate) fn sensor_in_use(&self) -> bool {
-        self.ride.on() && !self.in_demo() && self.sensors.bluetooth_connected()
+        self.ride.stage == crate::ride::Stage::Going && !self.in_demo() && self.sensors.bluetooth_connected()
     }
     /// A download or an update needs the antenna and the memory.
     pub(crate) fn sensors_busy(&self) -> bool {
@@ -748,6 +766,7 @@ impl<'a> App<'a> {
     /// Several times a second.
     pub(crate) fn step_sensors(&mut self, now: u32) {
         self.dirty |= self.sensors.tick(now);
+        self.sensors.note_joined(self.ride.stage != crate::ride::Stage::Waiting);
         self.place_sensors(now);
         self.step_behind(now);
         let gear = self.sensors.gear().filter(|_| !self.in_demo());

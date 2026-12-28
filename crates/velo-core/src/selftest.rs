@@ -170,7 +170,7 @@ pub fn run(app: &mut App, px: &mut [u16], mut report: impl FnMut(u32, u32)) {
     for step in 0..3 {
         let now = now + 200 + step * 1000;
         for i in 0..8 {
-            app.on_touch(&[(120, 5 + i * 15)], now + i as u32 * 10);
+            app.on_touch(&[(120, 315 - i * 15)], now + i as u32 * 10);
         }
         app.on_touch(&[], now + 100);
         show(app, now + 100, px);

@@ -210,10 +210,10 @@ fn a_ride_is_started_paused_and_finished_by_hand() {
     ride_on(&mut a, 71, 200, 5.0);
     assert!(a.alert.is_none() && a.ride.stage == Stage::Waiting && a.ride.metres == 0.0);
     assert!(!requests(&mut a).iter().any(|r| matches!(r, Request::Log(_) | Request::EndRide { .. })));
-    let open = |a: &mut App, now| swipe(a, (120, 10), (120, 120), now);
+    let open = |a: &mut App, now| swipe(a, (120, 312), (120, 200), now);
     open(&mut a, 271_000);
-    assert_eq!(a.items()[..3], [Item::Ride(Action::Pause), Item::Tools, Item::Menu]);
-    tile(&mut a, Item::Ride(Action::Pause), 272_000);
+    assert_eq!(a.items()[..2], [Item::Main, Item::Lap]);
+    tile(&mut a, Item::Main, 272_000);
     assert!(a.ride.stage == Stage::Going && !a.control);
     ride_on(&mut a, 273, 100, 5.0);
     let m = a.ride.metres;
@@ -221,7 +221,7 @@ fn a_ride_is_started_paused_and_finished_by_hand() {
     // Paused by a button, and riding off without going on: nothing counts, and it asks sooner than at the start, once
     // for each pause.
     a.act(Action::Pause, 374_000);
-    assert!(a.ride.stage == Stage::Paused && a.ride.aside.is_none());
+    assert!(a.ride.stage == Stage::Paused);
     ride_on(&mut a, 375, 15, 5.0);
     assert!(a.alert.is_none());
     ride_on(&mut a, 390, 10, 5.0);
@@ -245,8 +245,8 @@ fn a_ride_is_started_paused_and_finished_by_hand() {
     a.tick(499_500);
     assert_eq!(a.ride.stage, Stage::Paused);
     open(&mut a, 500_000);
-    assert_eq!(a.items()[..2], [Item::Ride(Action::Pause), Item::Ride(Action::Finish)]);
-    tile(&mut a, Item::Ride(Action::Pause), 501_000);
+    assert_eq!(a.items()[..2], [Item::Main, Item::Finish]);
+    tile(&mut a, Item::Main, 501_000);
     assert!(a.ride.stage == Stage::Going && !a.control);
     ride_on(&mut a, 502, 60, 5.0);
     assert!((a.ride.metres - m - 300.0).abs() < 20.0);
@@ -274,92 +274,81 @@ fn a_ride_is_started_paused_and_finished_by_hand() {
     assert_eq!(a.ride.stage, Stage::Going);
 }
 
+/// Opening the control centre does nothing to the ride. A pause by the unit ends by itself when one rides off, whether or not
+/// it is open; one by hand stays when it is closed.
 #[test]
-fn a_ride_is_paused_while_the_control_centre_is_open() {
+fn the_control_centre_pauses_nothing_and_tells_the_two_pauses_apart() {
     let mut a = App::new(vec![], None);
     a.on_net(NetEvent::Storage(Some(stored())), 0);
     a.on_net(NetEvent::Unfinished(None), 0);
-    let open = |a: &mut App, now| swipe(a, (120, 10), (120, 120), now);
-    // Nothing to pause yet, and nothing that goes on by itself.
+    let open = |a: &mut App, now| swipe(a, (120, 312), (120, 200), now);
     open(&mut a, 500);
-    assert!(a.control && a.ride.stage == Stage::Waiting);
     a.close_control();
     a.tick(1000);
     assert_eq!(a.ride.stage, Stage::Waiting);
     a.act(Action::Pause, 2_000);
     ride_on(&mut a, 3, 96, 5.0);
-    let m = a.ride.metres;
-    requests(&mut a);
 
-    // What can be done with a ride that is paused is there at once, and what has been ridden is safe.
-    open(&mut a, 101_000);
-    assert!(a.control && a.ride.stage == Stage::Paused && a.ride.on());
-    assert_eq!(a.items()[..2], [Item::Ride(Action::Pause), Item::Ride(Action::Finish)]);
-    assert!(requests(&mut a).iter().any(|r| matches!(r, Request::Log(_))));
-    // As long as the rider stands there it stays open, and paused.
-    ride_on(&mut a, 102, 600, 0.0);
-    assert!(a.control && a.ride.stage == Stage::Paused && a.ride.metres == m);
-    // Pushing the bike does not count, and does not keep it open.
-    ride_on(&mut a, 702, 10, 1.4);
-    assert!(a.ride.metres == m && a.ride.stage == Stage::Paused);
-    a.close_control();
-    a.tick(712_600);
-    assert!(a.ride.stage == Stage::Going && a.ride.metres == m && a.ride.aside.is_none());
-    assert_eq!(a.message.as_ref().map(|m| m.0.as_str()), Some("Recording resumed"));
-
-    // Rain on the screen opens it on the way: it closes by itself, and not a metre is missing.
-    ride_on(&mut a, 713, 20, 5.0);
+    // On the way: every metre counts, open or not, and the clock stays.
     let (m, t) = (a.ride.metres, a.ride.moving_ms);
-    open(&mut a, 733_000);
-    assert_eq!(a.ride.stage, Stage::Paused);
-    ride_on(&mut a, 733, 40, 5.0);
-    assert!(!a.control && a.ride.stage == Stage::Going);
-    assert!((a.ride.metres - m - 200.0).abs() < 1.0 && a.ride.moving_ms - t == 40_000, "{} {}", a.ride.metres - m, a.ride.moving_ms - t);
+    open(&mut a, 99_000);
+    ride_on(&mut a, 99, 10, 5.0);
+    assert!(a.control && a.ride.stage == Stage::Going && a.instead_of_the_time().is_none());
+    ride_on(&mut a, 109, 30, 5.0);
+    assert!(!a.control, "forgotten, it goes away");
+    assert!((a.ride.metres - m - 200.0).abs() < 6.0 && a.ride.moving_ms - t >= 39_000, "{} {}", a.ride.metres - m, a.ride.moving_ms - t);
 
-    // It waits for the answer whether to finish; "Cancel" lets it go on.
-    open(&mut a, 780_000);
-    tile(&mut a, Item::Ride(Action::Finish), 781_000);
-    ride_on(&mut a, 782, 30, 0.0);
-    assert!(!a.control && a.ride.stage == Stage::Paused && matches!(a.pages.last().unwrap().page, Page::EndRide));
-    choose(&mut a, "Cancel", 813_000);
-    a.tick(814_000);
-    assert!(a.ride.stage == Stage::Going && a.pages.is_empty());
-    // So does "Resume", and any page that is opened from here.
-    open(&mut a, 820_000);
-    tile(&mut a, Item::Ride(Action::Pause), 821_000);
+    // At the lights the unit pauses. It says so beside the control centre, and there is no "Finish" yet.
+    ride_on(&mut a, 141, 10, 0.0);
+    assert!(a.auto_paused() && a.instead_of_the_time().is_none());
+    open(&mut a, 151_000);
+    assert_eq!(a.instead_of_the_time().as_deref(), Some("AUTO-PAUSE"));
+    assert_eq!(a.items()[..2], [Item::Main, Item::Lap]);
+    a.close_control();
+    let m = a.ride.metres;
+    ride_on(&mut a, 152, 10, 5.0);
+    assert!(a.ride.stage == Stage::Going && !a.auto_paused() && a.ride.metres > m + 35.0, "it goes on by itself");
+
+    // By hand: what has been ridden is safe, it can be finished now, and it stays like that.
+    open(&mut a, 163_000);
+    requests(&mut a);
+    tile(&mut a, Item::Main, 164_000);
+    assert!(a.control && a.ride.stage == Stage::Paused);
+    assert!(requests(&mut a).iter().any(|r| matches!(r, Request::Log(_))));
+    assert_eq!(a.items()[..2], [Item::Main, Item::Finish]);
+    assert_eq!(a.instead_of_the_time().as_deref(), Some("PAUSED"));
+    a.close_control();
+    let m = a.ride.metres;
+    ride_on(&mut a, 165, 10, 5.0);
+    assert!(a.ride.stage == Stage::Paused && a.ride.metres == m);
+    assert_eq!(a.instead_of_the_time().as_deref(), Some("PAUSED"), "as long as it lasts");
+    // Whoever does not finish it after all has still paused it.
+    open(&mut a, 176_000);
+    tile(&mut a, Item::Finish, 177_000);
+    assert!(!a.control && matches!(a.pages.last().unwrap().page, Page::EndRide));
+    choose(&mut a, "Cancel", 178_000);
+    a.tick(179_000);
+    assert!(a.ride.stage == Stage::Paused && a.pages.is_empty());
+    open(&mut a, 180_000);
+    tile(&mut a, Item::Main, 181_000);
     assert!(a.ride.stage == Stage::Going && !a.control);
-    open(&mut a, 822_000);
-    tile(&mut a, Item::Tools, 823_000);
-    a.tick(823_500);
-    assert!(a.ride.stage == Stage::Going && matches!(a.pages.last().unwrap().page, Page::Tools));
-    // The lap is there now.
-    ride_on(&mut a, 824, 20, 5.0);
-    let laps = a.ride.laps.len();
-    choose(&mut a, "New lap", 845_000);
-    assert!(a.ride.laps.len() == laps + 1 && a.ride.stage == Stage::Going);
-    // The same by buttons: open, and closed again.
-    a.pages.clear();
-    a.act(Action::Control, 850_000);
-    assert_eq!(a.ride.stage, Stage::Paused);
-    a.on_button(Button::Power, Press::Click, 851_000);
-    a.tick(851_500);
-    assert!(!a.control && a.ride.stage == Stage::Going);
 }
 
+/// Power, and then only the right button: paused, asked, saved.
 #[test]
-fn a_ride_that_begins_by_itself_is_paused_only_once_it_has_begun() {
-    let mut a = free();
+fn one_button_leads_from_the_road_to_the_saved_ride() {
+    let mut a = App::new(vec![], None);
     a.on_net(NetEvent::Storage(Some(stored())), 0);
     a.on_net(NetEvent::Unfinished(None), 0);
-    a.open_control(100);
-    assert!(a.ride.stage == Stage::Going && a.ride.metres == 0.0);
-    a.close_control();
-    ride_on(&mut a, 1, 60, 5.0);
-    a.open_control(61_000);
-    assert_eq!(a.ride.stage, Stage::Paused);
-    a.close_control();
-    a.tick(61_500);
-    assert_eq!(a.ride.stage, Stage::Going);
+    a.act(Action::Pause, 2_000);
+    ride_on(&mut a, 3, 96, 5.0);
+    a.on_button(Button::Power, Press::Click, 100_000);
+    a.on_button(Button::Right, Press::Click, 101_000);
+    assert!(a.control && a.ride.stage == Stage::Paused && a.marked().as_deref() == Some("Finish"));
+    a.on_button(Button::Right, Press::Click, 102_000);
+    assert!(matches!(a.pages.last().unwrap().page, Page::EndRide));
+    a.on_button(Button::Right, Press::Click, 103_000);
+    assert!(a.ride.stage == Stage::Waiting && requests(&mut a).iter().any(|r| matches!(r, Request::EndRide { keep: true, .. })));
 }
 
 #[test]
@@ -373,14 +362,14 @@ fn finish_and_discard_allow_a_change_of_mind() {
     let distance = a.ride.metres;
     assert!(distance > crate::record::MIN_SAVE_M);
     a.open_control(48_000);
-    tile(&mut a, Item::Ride(Action::Finish), 49_000);
+    tile(&mut a, Item::Finish, 49_000);
     choose(&mut a, "Discard ride", 50_000);
     choose(&mut a, "Keep ride", 51_000);
     choose(&mut a, "Cancel", 52_000);
     assert!(a.pages.is_empty() && a.ride.stage == Stage::Paused && a.ride.metres == distance);
     assert!(!requests(&mut a).iter().any(|r| matches!(r, Request::EndRide { .. })));
     a.open_control(53_000);
-    tile(&mut a, Item::Ride(Action::Finish), 54_000);
+    tile(&mut a, Item::Finish, 54_000);
     choose(&mut a, "Discard ride", 55_000);
     assert!(matches!(a.pages.last().unwrap().page, Page::DiscardRide));
     choose(&mut a, "Discard ride", 56_000);

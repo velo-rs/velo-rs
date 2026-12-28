@@ -69,7 +69,7 @@ impl Rider {
         answers
     }
     fn finish_and_save(&mut self) {
-        self.buttons(&[Power, Left, Right, Right]);
+        self.buttons(&[Power, Right, Right, Right]);
     }
 }
 
@@ -255,7 +255,13 @@ fn everything_happens_at_once_on_the_way_down() {
         wait(&mut r, 1);
         assert_eq!(r.app.says(), Some(("Ivo Wait at the bridge".into(), false)));
         r.buttons(&[Right]);
-        assert_eq!((r.app.says(), r.app.where_now()), (None, shown));
+        assert_eq!((r.app.says(), &r.app.where_now()), (None, &shown));
+        // Last of all, and not at once, the question about the battery, which has been low for all this time.
+        wait(&mut r, 6);
+        assert_eq!(r.app.says(), Some(("9% left Battery saver?".into(), false)));
+        r.picture(&format!("saver-{shift:02}"));
+        r.buttons(&[Left]);
+        assert_eq!((r.app.says(), r.app.where_now(), r.app.settings.on(Setting::Saver)), (None, shown, false));
         r.finish_and_save();
         assert_eq!(r.story().ridden.laps, 2);
     }
@@ -275,7 +281,7 @@ fn a_long_day_with_a_restart_and_a_night_loses_only_what_it_must() {
             r.choose(name);
         }
         r.stand(3);
-        r.press(Left, Press::Held);
+        r.back_to("Map page");
         let east = |r: &Rider, m: f32| Pt::new(r.here.x + (m / r.here.metres_per_unit()) as i32, r.here.y);
         let on = |r: &mut Rider, seconds: f32| r.go(east(r, seconds * SPEED), SPEED);
         r.menu();
@@ -300,7 +306,7 @@ fn a_long_day_with_a_restart_and_a_night_loses_only_what_it_must() {
         }
         on(&mut r, 12.0);
         if broken {
-            r.buttons(&[Power]);
+            r.buttons(&[Power, Power]);
         }
         on(&mut r, 200.0);
         // The battery comes loose on a cobbled road, just before the next lines are written.

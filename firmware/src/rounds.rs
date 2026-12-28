@@ -17,6 +17,8 @@ pub struct Rounds {
     frame: Frame,
     began: u32,
     proven: bool,
+    /// The battery saver has nothing to show, and the screen is black.
+    black: bool,
     receiving: Option<u8>,
     asked: updates::Asked,
     busy: clocks::Busy,
@@ -28,7 +30,7 @@ pub struct Rounds {
 
 impl Rounds {
     pub fn new(screen: Option<Display>, frame: Frame) -> Self {
-        Self { screen, frame, began: now_ms(), proven: false, receiving: None, asked: Default::default(), busy: clocks::Busy::new(), logged: 0, figures_at: 0, noted: Noted::default(), times: FrameTimes::default() }
+        Self { screen, frame, began: now_ms(), proven: false, black: false, receiving: None, asked: Default::default(), busy: clocks::Busy::new(), logged: 0, figures_at: 0, noted: Noted::default(), times: FrameTimes::default() }
     }
 
     pub fn go(&mut self, u: &mut Unit, rx: &Receiver<Event>) {
@@ -44,7 +46,7 @@ impl Rounds {
         u.sensors();
         u.finish_off(now);
         // Without a finger that could do something, the glass is asked less often.
-        touch::calm(u.app.glass_locked() || !u.lit(now));
+        touch::calm(u.app.glass_locked() || u.app.dark() || !u.lit(now));
         if u.power == Power::ChargingOnly {
             return self.charging(u, now);
         }
@@ -54,7 +56,11 @@ impl Rounds {
             }
             return std::thread::sleep(Duration::from_millis(20));
         }
-        self.picture(u, now);
+        if u.app.dark() {
+            self.blacken();
+        } else {
+            self.picture(u, now);
+        }
         self.noted.look(u, now);
         if passed(now, self.figures_at) > 1000 {
             self.figures_at = now;
@@ -67,7 +73,7 @@ impl Rounds {
 
     /// Everything that has happened. Waits a little if that is nothing.
     fn listen(u: &mut Unit, rx: &Receiver<Event>) {
-        let mut wait = if u.app.dirty { 0 } else { WAIT_MS[u.app.web_page_on() as usize] };
+        let mut wait = if u.app.dirty && !u.app.dark() { 0 } else { WAIT_MS[u.app.web_page_on() as usize] };
         loop {
             match rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(e) => u.handle(e),
@@ -177,9 +183,20 @@ impl Rounds {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    /// In the sun a screen without light may still show something. That must not be the speed of ten minutes ago.
+    fn blacken(&mut self) {
+        if !std::mem::replace(&mut self.black, true) {
+            self.frame.pixels_mut().fill(0);
+            if let Some(d) = self.screen.as_mut() {
+                d.show(&self.frame);
+            }
+        }
+    }
+
     /// One picture, if anything on it has changed: for the screen, and for the browser that watches.
     fn picture(&mut self, u: &mut Unit, now: u32) {
         if u.app.dirty {
+            self.black = false;
             let t0 = now_us();
             u.app.draw(&mut Canvas::new(self.frame.pixels_mut(), SCREEN_W, SCREEN_H), now);
             let t1 = now_us();

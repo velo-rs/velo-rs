@@ -288,7 +288,7 @@ impl<'a> App<'a> {
                     v.push(go(name, if a == Action::Nothing { "None" } else { a.name() }.into(), Page::PickAction(slot)));
                 }
                 v.push(head("In menus"));
-                for (key, action) in [("Left", "Next"), ("Right", "Select"), ("Power", "Back"), ("Hold left", "Return to ride"), ("Hold right", "Previous or unlock")] {
+                for (key, action) in [("Left", "Next"), ("Right", "Select"), ("Power", "Back"), ("Hold left", "Previous"), ("Hold right", "Touch lock")] {
                     v.push(info(key, action.into()));
                 }
             }

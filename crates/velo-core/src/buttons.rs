@@ -6,7 +6,6 @@ use crate::figures::Figure;
 use crate::online::square_at;
 use crate::pages::{button, go, head, Act, Page, Row};
 use crate::raster::{Canvas, P};
-use crate::ride::Stage;
 use crate::setup::Action;
 use crate::theme::Theme;
 use crate::ui::App;
@@ -22,7 +21,6 @@ pub enum Tool {
     Fields(bool),
     Climb(i32),
     Range,
-    Lap,
 }
 
 #[derive(Clone, Copy)]
@@ -47,26 +45,18 @@ pub(crate) const CURSOR: [(&str, Cursor); 9] = [
 ];
 
 impl App<'_> {
+    /// What the control centre has no button for: that is where this page is opened.
     pub(crate) fn tool_rows(&self) -> Vec<Row> {
         let tool = |label: &str, action| button(label, true, Act::Tool(action));
         let mut v = vec![
-            go("Browse map", String::new(), Page::Browse),
             tool(if self.map_expanded { "Restore page" } else { "Full screen map" }, Tool::Expand),
             button(if self.settings.on(Setting::NorthUp) { "Heading up" } else { "North up" }, true, Act::Do(Action::NorthUp)),
             go("Map layers", String::new(), Page::Area(crate::arrange::MAP)),
             tool("Recentre map", Tool::Centre),
-            button("Whole route", self.followed().is_some(), Act::Do(Action::WholeRoute)),
             go("Navigation", String::new(), self.card_page()),
             button("Dismiss cue", self.hint.is_some_and(|h| self.hushed != Some(h.0.0)), Act::Tool(Tool::Dismiss)),
             head("This page"),
         ];
-        if self.has_phone() {
-            v.insert(1, go("Music", String::new(), Page::Music));
-        }
-        // The control centre has no room for it: the ride can be finished there.
-        if self.ride.stage != Stage::Waiting {
-            v.insert(0, button("New lap", self.ride.lap().metres >= 10.0, Act::Tool(Tool::Lap)));
-        }
         let cells = self.cells();
         if cells.find(Figure::ClimbView).is_some() {
             v.push(tool("Previous climb", Tool::Climb(-1)));
@@ -95,7 +85,6 @@ impl App<'_> {
             Tool::Fields(larger) => self.step_cells(larger),
             Tool::Climb(by) => self.look_at_climb(by, now),
             Tool::Range => self.range = (self.range + 1) % RANGES.len(),
-            Tool::Lap => self.act(Action::Lap, now),
         }
     }
 
@@ -209,9 +198,21 @@ mod tests {
         a.on_button(Right, Press::Held, 100);
         a.on_button(Right, Press::Released, 150);
         assert!(a.locked);
-        clicks(&mut a, &[Power, Left, Right]);
+        // The power button opens the control centre with the screen locked, too, and once more all of it.
+        let open = |a: &mut App, item| {
+            clicks(a, &[Power, Power]);
+            while a.tile.map(|t| a.items()[t]) != Some(item) {
+                clicks(a, &[Left]);
+            }
+            clicks(a, &[Right]);
+        };
+        open(&mut a, Item::Tools);
         assert!(matches!(a.pages.last().unwrap().page, Page::Tools));
-        choose(&mut a, "Browse map");
+        // Nothing is in both.
+        let there = a.items().map(|i| a.name_of(i));
+        assert!(a.rows(&Page::Tools).iter().all(|r| !there.contains(&&r.label[..])));
+        clicks(&mut a, &[Power]);
+        open(&mut a, Item::Browse);
         let (original, scale) = (a.view().centre, a.scale());
         clicks(&mut a, &[Right]);
         assert!(a.scale() < scale);
@@ -221,9 +222,11 @@ mod tests {
         clicks(&mut a, &[Left, Left, Left, Left, Right]);
         assert!(matches!(a.pages.last().unwrap().page, Page::Place(p) if p == moved));
         clicks(&mut a, &[Power, Power]);
+        assert!(a.pages.is_empty());
+        open(&mut a, Item::Tools);
         choose(&mut a, "Full screen map");
         assert!(a.map_expanded && a.pages.is_empty());
-        clicks(&mut a, &[Power, Left, Right]);
+        open(&mut a, Item::Tools);
         choose(&mut a, "Restore page");
         assert!(a.pages.is_empty() && !a.map_expanded && a.locked);
     }
@@ -247,14 +250,14 @@ mod tests {
             let now = 2000 + i * 10_000;
             fix(&mut a, now - 1000);
             match i % 3 {
-                0 => a.on_button(Right, Press::Held, now),
+                0 => a.on_button(Left, Press::Held, now),
                 1 => a.on_button(Left, Press::Click, now),
                 _ => {
                     a.on_touch(&[(40, 300)], now);
                     a.on_touch(&[], now + 50);
                 }
             }
-            a.on_button(Right, Press::Released, now + 100);
+            a.on_button(Left, Press::Released, now + 100);
             assert_eq!(a.view().centre, aim, "moved away before press {i}");
         }
         // Nobody uses it any more: back to the rider.
@@ -279,16 +282,8 @@ mod tests {
                 clicks(&mut a, &[Left]);
             }
         }
-        clicks(&mut a, &[Right]);
-        assert!(matches!(a.pages.last().unwrap().page, Page::Profiles));
-        clicks(&mut a, &[Power, Power]);
-        for item in a.items() {
-            if item == Item::Quiet {
-                clicks(&mut a, &[Right]);
-                break;
-            }
-            clicks(&mut a, &[Left]);
-        }
+        // And round again, to the fourth.
+        clicks(&mut a, &[Left, Left, Left, Left, Right]);
         assert!(a.locked && !a.control && matches!(a.pages.last().unwrap().page, Page::Phone));
     }
 
@@ -358,7 +353,8 @@ mod tests {
         let o = a.pages.last().unwrap();
         assert_eq!(o.selected, Some(Action::ALL.len() - 1));
         assert!(o.scroll > 0.0 && a.place_of(last.name()).is_some());
-        a.on_button(Left, Press::Held, 900);
+        // While the screen is locked, the power button leads out.
+        clicks(&mut a, &[Power; 4]);
         assert!(a.pages.is_empty() && a.locked);
     }
 }

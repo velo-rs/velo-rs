@@ -53,6 +53,8 @@ pub enum Setting {
     Calls,
     Messages,
     PhoneSound,
+    /// The screen is dark while there is nothing to see (see `saver`).
+    Saver,
 }
 impl Setting {
     pub(crate) fn available(self) -> bool {
@@ -60,9 +62,9 @@ impl Setting {
     }
 }
 /// The ones that survive a restart. The web page and the demo are not among them on purpose.
-const KEPT: [Setting; 21] = {
+const KEPT: [Setting; 22] = {
     use Setting::*;
-    [Night, NorthUp, Sound, AutoLight, AutoZoom, Paved, Bends, Log, Water, Food, Names, BikeShops, Woods, Passes, Paths, Relief, Cycleways, Quiet, Calls, Messages, PhoneSound]
+    [Night, NorthUp, Sound, AutoLight, AutoZoom, Paved, Bends, Log, Water, Food, Names, BikeShops, Woods, Passes, Paths, Relief, Cycleways, Quiet, Calls, Messages, PhoneSound, Saver]
 };
 /// Those of them that every profile has for itself.
 pub const PROFILE: [Setting; 13] = {

@@ -329,17 +329,24 @@ class Unit:
 
     # ---- what its rider does ----
 
-    async def open_phone(self):
-        """The page for the phone. While none is paired, "DND" in the control centre leads there."""
-        # The control centre only opens when the logo is gone.
+    async def go_home(self):
+        """To the home screen from anywhere: the cross closes all pages, and the bar of a riding page opens it."""
+        # Nothing opens before the logo is gone.
         await asyncio.sleep(max(0, self.began + 5 - time.time()))
-        await self.touch((120, 1), (120, 40), (120, 100), (120, 180), (120, 260))
-        await self.touch((205, 242))
+        await self.touch((225, 22))
+        await self.touch((20, 8))
+
+    async def open_phone(self):
+        """The page for the phone. While none is paired, "Do not disturb" in the control centre leads there."""
+        await self.go_home()
+        # The control centre is for riding: it comes up on a riding page.
+        await self.touch((225, 22))
+        await self.touch((120, 316), (120, 290), (120, 250), (120, 210), (120, 170))
+        await self.touch((206, 232))
 
     async def open_sensors(self):
-        await asyncio.sleep(max(0, self.began + 5 - time.time()))
-        await self.touch((120, 1), (120, 40), (120, 100), (120, 180), (120, 260))
-        await self.touch((178, 194))
+        await self.go_home()
+        await self.touch((62, 284))
 
     async def pair(self):
         """The button is lower down when the page has something to say."""

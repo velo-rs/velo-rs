@@ -1,7 +1,8 @@
 //! `sim real RIDES STORE [--from 0] [--n 1000]`: rides that somebody really rode, and rode again another day. The first is
 //! recorded, saved and repeated from the history, and the second one follows it: the receiver was wrong in both, and each time
 //! in another way. RIDES holds `pairs.tsv` with two names on each line, and a file with `seconds lat lon metres` for each of
-//! them; STORE the maps. With `SHOW=1` it says where something was not right.
+//! them; STORE the maps. With `SHOW=1` it says where something was not right, with `SHOW=2` also where it was every `STEP` metres, and with `SAVER=1` the battery saver is on, and
+//! it says how long the screen was light, and how long before each turn.
 use crate::again::Unit;
 use crate::fuzz::Dice;
 use library::Library;
@@ -117,14 +118,85 @@ pub fn truth(r: &Route, v: &[Fix], d: &[f32]) -> Vec<Option<f32>> {
     out
 }
 
+/// The same for whoever passes the same road several times, as on a circuit: in which of the laps they were. That is only
+/// told by what came before and after, so here it is not forgotten while they were beside the route.
+pub fn laps(r: &Route, v: &[Fix], d: &[f32]) -> Vec<Option<f32>> {
+    const FAR: f32 = 35.0;
+    /// What being beside it costs for each metre, and being suddenly somewhere else at most.
+    const BESIDE: f32 = 0.5;
+    const LEAP: f32 = 1500.0;
+    #[derive(Clone, Copy)]
+    struct Spot {
+        along: f32,
+        cost: f32,
+        from: usize,
+        there: bool,
+    }
+    let k = at(&v[0]).metres_per_unit();
+    let mut some: Vec<usize> = vec![0];
+    for i in 1..v.len() {
+        if d[i] - d[some[some.len() - 1]] >= 30.0 && v[i].course.is_some() {
+            some.push(i);
+        }
+    }
+    let mut all: Vec<Vec<Spot>> = vec![vec![Spot { along: 0.0, cost: 0.0, from: 0, there: false }]];
+    for w in some.windows(2) {
+        let (p, went) = (at(&v[w[1]]), d[w[1]] - d[w[0]]);
+        let was = &all[all.len() - 1];
+        // Those who are beside it, or cannot be seen on it, would go on as far as they ride.
+        let mut now: Vec<Spot> = was.iter().enumerate().map(|(q, o)| Spot { along: o.along + went, cost: o.cost + went * BESIDE, from: q, there: false }).collect();
+        let mut here: Vec<(f32, f32)> = vec![];
+        for j in 0..r.pts.len() - 1 {
+            let (a, b) = (r.pts[j], r.pts[j + 1]);
+            if (a.x.min(b.x) - p.x).max(p.x - a.x.max(b.x)).max((a.y.min(b.y) - p.y).max(p.y - a.y.max(b.y))) as f32 * k >= FAR || turn(v[w[1]].course.unwrap(), bearing(a, b)).abs() > 70.0 {
+                continue;
+            }
+            let (t, u) = closest_on_segment(p, a, b);
+            let (m, s) = (u * k, r.dist[j] + (r.dist[j + 1] - r.dist[j]) * t);
+            match here.last_mut().filter(|l| s - l.1 < 100.0) {
+                _ if m >= FAR => {}
+                Some(l) if m < l.0 => *l = (m, s),
+                Some(_) => {}
+                None => here.push((m, s)),
+            }
+        }
+        now.extend(here.iter().map(|&(m, s)| {
+            let (cost, from) = was.iter().enumerate().map(|(q, o)| {
+                let off = ((s - o.along - went).abs() - 10.0).max(0.0);
+                (o.cost + off.min(LEAP) + off * 0.02 + m * 0.1, q)
+            }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            Spot { along: s, cost, from, there: true }
+        }));
+        // Of those at the same place one is enough.
+        now.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        let mut keep: Vec<Spot> = vec![];
+        for s in now {
+            if keep.len() < 120 && !keep.iter().any(|o| (o.along - s.along).abs() < 20.0) {
+                keep.push(s);
+            }
+        }
+        all.push(keep);
+    }
+    let mut out = vec![None; v.len()];
+    let mut q = 0;
+    for n in (0..all.len()).rev() {
+        let s = all[n][q];
+        out[some[n]..some.get(n + 1).copied().unwrap_or(v.len())].fill(s.there.then_some(s.along));
+        q = s.from;
+    }
+    out
+}
+
 pub struct Told {
     pub km: f32,
     bad: Vec<String>,
-    /// Seconds on the route, and how many of them the unit called off it, the wrong way, or took for another place on it.
+    /// Seconds on the route, and how many of them the unit called off it, the wrong way, or took for another place on it, or
+    /// for another lap of a circuit.
     on: u32,
     off: u32,
     wrong: u32,
     place: u32,
+    lap: u32,
     /// And seconds on it in which it led them somewhere else, and how often it looked for a way.
     led: u32,
     ways: u32,
@@ -175,6 +247,7 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
     let library = Arc::new(Library::new(chip, |_| Some((4 << 30, 3 << 30))));
     let mut u = Unit::new(&library, Dice(seed | 1));
     let show = std::env::var("SHOW").is_ok_and(|v| v == "2");
+    let step = std::env::var("STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(5000.0f32);
     // Longer stops are only as long as it takes to see what the unit does then.
     let next = |v: &[Fix], i: usize| if i == 0 { 1000 } else { (clock(&v[i]) - clock(&v[i - 1])).min(20_000) * 1000 };
     // ---- the ride that goes into the history
@@ -199,13 +272,14 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
         return Err("no route".into());
     }
     let l = route.length();
-    let mut t = Told { km: l / 1000.0, bad: vec![], on: 0, off: 0, wrong: 0, place: 0, led: 0, ways: 0, turns: route.cues.iter().filter(|c| c.turn != Turn::Arrive).count() as u32, not_taken: 0, notes: vec![] };
+    let mut t = Told { km: l / 1000.0, bad: vec![], on: 0, off: 0, wrong: 0, place: 0, lap: 0, led: 0, ways: 0, turns: route.cues.iter().filter(|c| c.turn != Turn::Arrive).count() as u32, not_taken: 0, notes: vec![] };
     let d = metres(second);
     let all = d[d.len() - 1];
     let real = truth(&route, second, &d);
     // Whoever rides up and down the same hill, and another day more often, is on any of these parts of it.
     let on: Vec<f32> = real.iter().flatten().copied().collect();
     let in_order = on.windows(2).all(|w| w[1] > w[0] - 200.0);
+    let lap = if in_order { vec![] } else { laps(&route, second, &d) };
     for _ in 0..60 {
         u.stand(home, 1);
         if u.app.nav.is_none() || u.sounds.contains(&Sound::Arrived) {
@@ -216,15 +290,24 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
         }
     }
     u.ways = 0;
+    let saver = std::env::var("SAVER").is_ok();
+    u.app.set(velo_core::dev::Setting::Saver, saver);
+    // Seconds, those with light, since when it is light; and for each turn how long it had been when it was time to act.
+    let (mut seconds, mut light, mut lit, mut leads) = (0u32, 0u32, None::<u32>, vec![]);
     let mut arrived: Vec<f32> = vec![];
     // A loop begins where the rider came onto it: then the metres are counted from there.
-    let (mut renewed, mut shift) = (0, None::<f32>);
+    let (mut renewed, mut shift, mut turned_round) = (0, None::<f32>, None::<f32>);
     // Since when it says something else than what is true.
     let mut since: Option<(usize, &str)> = None;
     for (i, f) in second.iter().enumerate() {
         u.now += next(second, i);
         let ways = u.ways;
         u.feed(*f);
+        lit = if u.app.dark() { None } else { lit.or(Some(u.now)) };
+        (seconds, light) = (seconds + 1, light + u32::from(lit.is_some()));
+        if u.sounds.contains(&Sound::TurnNow) {
+            leads.push(lit.map_or(0, |t| (u.now - t) / 1000));
+        }
         if u.sounds.contains(&Sound::Arrived) {
             arrived.push(d[i]);
             // The ride may have gone on past the place where it began, or this rider began and ends somewhere else.
@@ -239,7 +322,7 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
         // On it without a break for 150 metres: whoever comes from somewhere else has to be found first.
         let sure = arrived.is_empty() && f.speed_mps > 2.0 && d[i] > 150.0 && real[d.partition_point(|x| *x < d[i] - 150.0)..=i].iter().all(|r| r.is_some());
         if n.renewed != renewed {
-            (renewed, shift) = (n.renewed, None);
+            (renewed, shift, turned_round) = (n.renewed, None, None);
         }
         let r = &n.route;
         let k = r.dist.partition_point(|x| *x < n.place()).min(r.pts.len() - 1);
@@ -248,17 +331,24 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
             shift = Some(if (n.place() - m).abs() < 400.0 { 0.0 } else { n.place() - m });
         }
         let elsewhere = |m: f32| shift.is_some_and(|x| in_order && { let e = (n.place() - m - x).rem_euclid(r.length()); e.min(r.length() - e) > 400.0 });
+        // Where they are found at first tells nothing then, unless the loop has been begun somewhere else.
+        if let Some(m) = lap.get(i).copied().flatten().filter(|_| turned_round.is_none() && n.begun()) {
+            turned_round = Some(if renewed == 0 { 0.0 } else { n.place() - m });
+        }
+        let another = |m: f32| turned_round.is_some_and(|x| { let e = n.place() - m - x; let e = if renewed == 0 { e.abs() } else { let e = e.rem_euclid(r.length()); e.min(r.length() - e) }; e > 600.0 });
         let is = match real[i].filter(|_| sure) {
             None => None,
             Some(_) if matches!(s.state, State::Off | State::Joining) => Some("off"),
             Some(_) if s.backwards => Some("wrong way"),
             Some(m) if n.begun() && elsewhere(m) => Some("elsewhere"),
+            Some(_) if n.begun() && lap.get(i).copied().flatten().is_some_and(another) => Some("in another lap"),
             _ => None,
         };
         t.on += u32::from(sure);
         t.off += u32::from(is == Some("off"));
         t.wrong += u32::from(is == Some("wrong way"));
         t.place += u32::from(is == Some("elsewhere"));
+        t.lap += u32::from(is == Some("in another lap"));
         t.led += u32::from(sure && u.app.on_a_way());
         t.ways += u32::from(sure && u.ways > ways);
         if s.off_by > 1e7 {
@@ -276,13 +366,17 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
             }
             since = is.map(|w| (i, w));
         }
-        if show && (d[i] / 5000.0) as u32 != (d[i.saturating_sub(1)] / 5000.0) as u32 || show && all - d[i] < 400.0 && i % 10 == 0 {
+        if show && (d[i] / step) as u32 != (d[i.saturating_sub(1)] / step) as u32 || show && all - d[i] < 400.0 && i % 10 == 0 {
             println!(
-                "      at {:.2} of {:.2} km: {:?} along {:.2}, really {:.2?}, to go {:.2} of {:.2}, begun {}, backwards {}, arrived {}",
-                d[i] / 1000.0, all / 1000.0, s.state, n.place() / 1000.0, real[i].map(|m| m / 1000.0), s.remaining / 1000.0, l / 1000.0,
+                "      at {:.2} of {:.2} km: {:?} along {:.2}, really {:.2?}, lap {:.2?}, to go {:.2} of {:.2}, begun {}, backwards {}, arrived {}",
+                d[i] / 1000.0, all / 1000.0, s.state, n.place() / 1000.0, real[i].map(|m| m / 1000.0), lap.get(i).copied().flatten().map(|m| m / 1000.0), s.remaining / 1000.0, l / 1000.0,
                 n.begun(), s.backwards, s.arrived
             );
         }
+    }
+    if saver {
+        leads.sort_unstable();
+        t.notes.push(format!("light for {light} of {seconds} s; at {} turns since {leads:?} s", leads.len()));
     }
     u.stand(at(&second[second.len() - 1]), 90);
     arrived.extend(u.sounds.iter().filter(|s| **s == Sound::Arrived).map(|_| all));
@@ -294,6 +388,9 @@ fn ride(first: &[Fix], second: &[Fix], chip: &Path, seed: u64) -> Result<Told, S
     // Later on they may have been there once more.
     if arrived.windows(2).any(|w| w[1] - w[0] < 1000.0) {
         t.say(format!("arrived more than once: at {:.2?} of {:.2} km", arrived.iter().map(|m| m / 1000.0).collect::<Vec<_>>(), all / 1000.0));
+    }
+    if t.lap > 60 {
+        t.say(format!("lost count of the laps: for {} of {} s", t.lap, t.on));
     }
     // Whether this rider turned there as the unit says.
     for c in &route.cues {

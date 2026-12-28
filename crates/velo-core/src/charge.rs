@@ -33,9 +33,7 @@ impl App<'_> {
     pub fn end_charge(&mut self) {
         if self.charge.take().is_some() {
             self.show_logo();
-            if self.wifi_wanted && self.wifi == Wifi::Off {
-                self.wifi_on();
-            }
+            self.wifi_as_before();
         }
     }
     /// Whether there is anything to see now. Asks for a new picture when the bar blinks.

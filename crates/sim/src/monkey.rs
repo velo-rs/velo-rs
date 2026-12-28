@@ -227,10 +227,10 @@ impl Monkey {
                 }
                 self.app.on_touch(&[], self.now);
             }
-            // From the very top: the control centre.
+            // From the very bottom: the control centre.
             35..=36 => {
                 self.note("pull".into());
-                (0..8).for_each(|i| self.app.on_touch(&[(120, 4 + i * 14)], self.now.wrapping_add(i as u32 * 20)));
+                (0..8).for_each(|i| self.app.on_touch(&[(120, 316 - i * 14)], self.now.wrapping_add(i as u32 * 20)));
                 self.now = self.now.wrapping_add(200);
                 self.app.on_touch(&[], self.now);
             }
@@ -741,6 +741,8 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
         rides: Rides { folder: folder.clone(), ..Rides::default() },
     };
     m.iphone.shy = seed % 9 == 1;
+    // Two of five ride with the battery saver, and find the screen dark at any moment.
+    m.app.set(velo_core::dev::Setting::Saver, seed % 5 < 2);
     m.desk.room = crate::memory::room;
     let mut px = vec![0u16; SCREEN_W * SCREEN_H];
     let mut worst = (0, String::new());

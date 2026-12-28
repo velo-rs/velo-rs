@@ -554,6 +554,16 @@ fn small_files_that_are_written_again_survive_as_well() {
         (2..4).for_each(|i| l.append_battery(&piece(START + i).line()).unwrap());
         assert_eq!(l.battery(1 << 20).last(), Some(&piece(START + 3)));
     });
+    // The rider's places: all that were there, with the new one or without it.
+    let place = |i: i32| (Pt::from_lat_lon(46.0 + i as f64, 7.0), format!("Place {i}"));
+    let keep = |l: &Arc<Library>, i| l.keep_place(place(i).0, Some(&place(i).1));
+    at_every_step("places", |l| (0..2).for_each(|i| _ = keep(l, i).unwrap()), |l| keep(l, 2).is_ok() as usize, |l, _, done| {
+        let names = |l: &Library| l.places().unwrap().into_iter().map(|p| p.1).collect::<Vec<_>>();
+        let there = names(l);
+        assert!(there == ["Place 0", "Place 1", "Place 2"] || there == ["Place 0", "Place 1"] && done == 0, "{there:?}");
+        l.keep_place(place(0).0, None).unwrap();
+        assert_eq!(names(l), there[1..]);
+    });
     // The log, when the older part of it goes.
     let long = |l: &Arc<Library>| {
         l.append_journal("old\n").unwrap();

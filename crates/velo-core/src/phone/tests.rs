@@ -364,9 +364,9 @@ fn the_music_of_the_iphone_has_a_page_and_buttons() {
     let shows = |b: &Both| b.a.phone.music.as_ref().map(|m| (b.a.playing(m), m.playing, m.volume));
     let words = |t: &str, by: &str, playing, volume| Some(((String::from(t), String::from(by)), playing, Some(volume)));
     assert_eq!((keys(&b), shows(&b)), (vec!["Play".into(), "Next track".into(), "Previous track".into(), "Louder".into(), "Quieter".into()], words("Morning on the pass", "The Lanterns", false, 50)));
-    b.a.open_page(Page::Tools);
     let now = b.now();
-    choose(&mut b.a, "Music", now);
+    b.a.open_control(now);
+    tile(&mut b.a, crate::control::Item::Music, now + 100);
     choose(&mut b.a, "Play", now + 1000);
     assert!(b.a.phone.pressed.is_some_and(|p| p.0 == Key::Play), "it can be seen at once");
     b.serve();

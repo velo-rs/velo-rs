@@ -61,15 +61,6 @@ pub enum Stage {
     Paused,
 }
 
-/// What is ridden while the unit itself has paused the ride, because the control centre is open. It counts once the ride
-/// goes on: neither a look at a switch nor a drop of rain that opens it may cost a part of the ride.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub struct Aside {
-    metres: f32,
-    moving_ms: u32,
-    elapsed_ms: u32,
-}
-
 /// What the graphs show, at one moment.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sample {
@@ -106,8 +97,6 @@ pub struct Ride {
     /// Since the first movement, with every stop; not while paused by hand.
     pub elapsed_ms: u32,
     pub stage: Stage,
-    /// Paused by the unit, not by hand.
-    pub aside: Option<Aside>,
     /// Heart, cadence and power now, and what they amount to so far.
     pub body: Body,
     pub effort: Effort,
@@ -157,27 +146,6 @@ impl Ride {
         self.metres += m;
         self.rest = m - (self.metres - was);
     }
-    /// It is on the way, whether or not the unit has paused it for a moment.
-    pub fn on(&self) -> bool {
-        self.stage == Stage::Going || self.aside.is_some()
-    }
-    /// The unit pauses it for a moment. Says whether there was anything to pause.
-    pub fn hold(&mut self) -> bool {
-        let going = self.stage == Stage::Going;
-        if going {
-            (self.stage, self.aside) = (Stage::Paused, Some(Aside::default()));
-        }
-        going
-    }
-    /// It goes on, whoever has paused it.
-    pub fn resume(&mut self) {
-        self.stage = Stage::Going;
-        if let Some(a) = self.aside.take() {
-            self.add_metres(a.metres);
-            self.moving_ms += a.moving_ms;
-            self.elapsed_ms += a.elapsed_ms;
-        }
-    }
     /// Takes over the totals of a ride that a restart has interrupted. `apart` is the distance between the points of its trail.
     pub fn go_on(&mut self, before: Lap, descended: f32, elapsed_ms: u32, laps: Vec<Lap>, trail: Vec<Pt>, apart: f32) {
         self.apart = self.apart.max(apart);
@@ -203,16 +171,6 @@ impl Ride {
         let gap = self.last.replace(now).map_or(0, |l| passed(now, l));
         // A gap in the reception is bridged, but not a pause in a tunnel or a café.
         let dt = gap.min(5000);
-        if let Some(a) = &mut self.aside {
-            if self.metres > 0.0 {
-                a.elapsed_ms += gap;
-            }
-            if f.speed_mps > RIDING_MPS {
-                a.metres += f.speed_mps * dt as f32 / 1000.0;
-                a.moving_ms += dt;
-            }
-            return;
-        }
         if self.stage != Stage::Going {
             // Whatever is done meanwhile is not part of the ride: no climbing, no jump at the end of it.
             (self.level, self.slope) = (None, Slope::Unknown);

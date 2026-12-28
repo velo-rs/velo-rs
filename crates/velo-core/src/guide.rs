@@ -651,7 +651,7 @@ impl<'a> App<'a> {
         (v * 4.0).max(25.0)
     }
     /// How near a turn is at this speed: 1 in time to think, 2 in time to act.
-    fn stage_of(&self, d: f32, v: f32) -> u8 {
+    pub(crate) fn stage_of(&self, d: f32, v: f32) -> u8 {
         if d < self.near(v) { 2 } else if d < (v * 16.0).max(110.0) { 1 } else { 0 }
     }
 
@@ -668,6 +668,7 @@ impl<'a> App<'a> {
         self.climbing = now;
         // A climb that begins or ends is more important than one that is looked at.
         self.peek = None;
+        self.saver.said |= now.is_some();
         self.lap_at_climb(now_ms);
         let page = self.find_page(Figure::ClimbView).filter(|_| self.look.is_none());
         if let (Some(_), Some(i), true) = (now, page, !self.page().has(Figure::ClimbView)) {

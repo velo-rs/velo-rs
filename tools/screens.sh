@@ -5,7 +5,7 @@
 #
 #   tools/screens.sh                       into docs/images/, all that the demo map is enough for. web.png also needs Chromium,
 #                                          or another browser of that family in BROWSER
-#   tools/screens.sh STORAGE GEO           overview.png, whereto.png and maps.png there, which show the country around Annecy
+#   tools/screens.sh STORAGE GEO           overview.png, whereto.png, saved.png and maps.png there, which show the country around Annecy
 #   ALL=1 tools/screens.sh STORAGE GEO     out/screens-all.png: every screen there is on one sheet, to look at after a change
 #
 # STORAGE is a folder that stands for the storage chip, with a map of Annecy; GEO is one with the region files. RIDES
@@ -50,7 +50,7 @@ unit() { # SCREEN OUT BUTTON   the unit around it, with the button to press in b
   fi
 }
 marked() { # PICTURE OUT SCALE ADD "SIDE X Y"...   numbers around it, each with a line to X,Y, times SCALE and plus ADD
-  local from=$1 out=$2 scale=$3 add=$4 n=0 w h lines=() numbers=() side x y ax ay
+  local from=$1 out=$2 scale=$3 add=$4 n=${FIRST:-0} w h lines=() numbers=() side x y ax ay
   read -r w h < <(identify -format '%w %h\n' "$from")
   shift 4
   for mark in "$@"; do
@@ -61,6 +61,7 @@ marked() { # PICTURE OUT SCALE ADD "SIDE X Y"...   numbers around it, each with 
       right) ax=$((w + 110)) ;;
       above) ay=26 ;;
       below) ay=$((h + 110)) ;;
+      on) ax=$x ay=$y ;;
     esac
     lines+=(-draw "line $ax,$ay $x,$y" -draw "circle $x,$y $((x + 5)),$y")
     numbers+=(-fill "$RED" -draw "circle $ax,$ay $((ax + 23)),$ay" -fill white -annotate "+$((ax - w / 2 - 68))+$((ay - h / 2 - 68))" "$n")
@@ -101,9 +102,14 @@ if [ $# = 0 ]; then
   screen riding --at 0.62 --ridden 0.4
   numbered riding "above 13 -1" "above 46 -1" "above 102 -1" "above 191 -1" "above 226 -1" "right 236 45" "right 236 116" \
     "right 238 207" "right 238 251" "left 118 224" "left 4 251" "left 34 317"
-  screen controls --at 3 --ridden 2 --control --online --phone --body
-  numbered controls "right 230 51" "left 10 95" "right 230 95" "left 10 148" "right 230 148" "left 10 194" "right 230 194" \
-    "left 10 242" "left 10 288" "right 230 288"
+  screen controls --at 3 --ridden 2 --idea 1 --control --phone --body
+  screen controls2 --at 3 --ridden 2 --idea 1 --control --act Pause --phone --body
+  numbered controls "left 14 232" "above 91 206" "above 149 206" "right 226 232" "left 14 291" "right 200 291"
+  FIRST=6 numbered controls2 "above 91 206"
+  screen controls3 --at 3 --ridden 2 --idea 1 --control --pulled --touched --phone --body
+  FIRST=7 numbered controls3 "on 12 164" "on 126 164" "on 183 164" "on 12 236" "on 69 236" "on 126 236" "on 183 236"
+  magick -background none \( "$OUT/controls.png" -gravity east -splice 24x0 \) \( "$OUT/controls2.png" -gravity east -splice 24x0 \) "$OUT/controls3.png" -gravity south +append -strip -depth 8 "$OUT/controls.png"
+  rm "$OUT/controls2.png" "$OUT/controls3.png"
   screen map --at 3 --ridden 2 --idea 1 --tap "120,180,128,150"
   numbered map "right 234 109" "left 6 204" "left 6 248" "right 234 204" "right 234 248"
   screen climb --at 6 --ridden 3 --idea 3
@@ -114,9 +120,10 @@ if [ $# = 0 ]; then
   unit riding "$T/unit.png" none
   marked "$T/unit.png" "$OUT/unit.png" 1 0 "above 181 11" "right 544 470" "below 136 1004" "below 492 1004"
 
-  screen finish1 --at 3 --ridden 2 --control
+  screen finish0 --at 3 --ridden 2 --idea 1 --control
+  screen finish1 --at 3 --ridden 2 --idea 1 --control --act Pause
   screen finish2 --at 3 --ridden 2 --page finish
-  row start-finish shown+ "home 123,46,232,116" riding "finish1 123,68,232,122" "finish2 8,79,232,123"
+  row start-finish shown+ "home 8,46,117,116" riding "finish0 8,200,60,264" "finish1 65,200,117,264" "finish2 8,79,232,123"
   screen home2 --waiting --pos 45.09,6.065 --route /dev/null --page menu --press left
   row buttons-start unit+ "home2 right" riding
   screen typing1 --at 3 --page name --press left
@@ -189,6 +196,14 @@ if [ -z "$ALL" ]; then
   annecy place3 --find talloires
   annecy place4 --find talloires --pick Talloires
   row whereto shown+ "place1 8,47,232,90" "place2 164,277,237,317" "place3 8,47,232,90" "place4 8,260,232,304"
+  # The same storage, with places of a rider who does not exist.
+  mkdir -p "$T/kept/VELO"
+  for f in "$STORE"/VELO/*; do [ "${f##*/}" = places.csv ] || ln -s "$(realpath "$f")" "$T/kept/VELO/"; done
+  printf 'latitude,longitude,name\n45.8992,6.1294,Home\n45.9160,6.1400,Work\n45.8630,6.1720,Swimming place\n' > "$T/kept/VELO/places.csv"
+  annecy saved1 --page place
+  annecy saved2 --page nameplace
+  "$SIM" shot "$ANNECY" "$T/saved3.png" --storage "$T/kept" --geo "$GEO" $HERE --route /dev/null --page whereto
+  row saved shown+ "saved1 8,192,232,235" "saved2 164,277,237,317" "saved3 8,72,232,116"
   annecy maps1 --page maps
   annecy maps2 --page addmaps --online
   annecy maps3 --page region --region rhone-alpes --online
@@ -255,12 +270,14 @@ one_logo "When it starts" 350
 one_logo "A moment later: Ferris, the crab of Rust" 1000
 one "Hold the power button: it asks first" $R --held
 one "In dark colours" $R --held --night
-section "Control centre: pull down from the top"
+section "Control centre: swipe up from the bottom"
 one "Before a ride: start it here" --at 3 --ridden 0.2 --waiting --control
-one "On a ride" $R --control
+one "On a ride: pause, new lap, dark, do not disturb, brightness" $R --control
+one "Paused by itself: it goes on when you ride off" --at 3 --ridden 0.6 --speed 2.6 --control
 one "Touch locked: hold lower right to unlock" $R --locked
 one "The menu opens all the same: hold lower left" $R --locked --menu
-one "Paused: go on, or finish and save" $R --control --act Pause
+one "Pulled up again: the map, sound, music, this place, tools" $R --control --pulled
+one "Paused by hand: go on, or finish and save" $R --control --act Pause
 one "In dark colours" $R --control --night --online
 one "Menu" $R --page menu
 one "This ride" $R --page ride
@@ -281,6 +298,9 @@ one "Routes on the unit" --at 3 --page routes
 one "One route" --at 3 --page routefile
 there "All of a saved route, to move and zoom" --page routemap
 one "Another name for it" --at 3 --page renameroute
+one "A saved place" --at 3 --page saved
+one "Its name" --at 3 --page nameplace
+one "Deleting it" --at 3 --page deleteplace
 one "Hold a finger on the map: go there" --at 3 --page place
 section "Where to? Places, found on the unit's own maps, without a network"
 there "Where to?" --page whereto

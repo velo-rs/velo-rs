@@ -145,6 +145,17 @@ impl Rider {
         self.step();
     }
 
+    /// Goes back with the power button, page by page.
+    fn back_to(&mut self, page: &str) {
+        for _ in 0..8 {
+            if self.app.where_now() == page {
+                return;
+            }
+            self.press(Power, Press::Click);
+        }
+        panic!("{page} not reached, but {}", self.app.where_now());
+    }
+
     fn buttons(&mut self, buttons: &[Button]) {
         for &b in buttons {
             self.press(b, Press::Click);
@@ -266,7 +277,7 @@ impl Rider {
     }
     /// Types with the letters on the screen, and then says that this is all.
     fn type_in(&mut self, text: &str) {
-        self.at("Find");
+        assert!(["Find", "NamePlace"].contains(&self.app.where_now().as_str()), "{}", self.app.where_now());
         const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
         for c in text.chars() {
             let key = ROWS.iter().enumerate().find_map(|(r, keys)| Some((r as i32, keys.find(c)? as i32, keys.len() as i32)));
@@ -303,15 +314,16 @@ fn save_after_fifty_metres_even_with_fewer_than_ten_fixes() {
     let mut r = Rider::new(|_| {});
     r.buttons(&[Right]);
     r.ride(7, 7.0);
-    r.buttons(&[Power, Left, Right]);
+    r.buttons(&[Power, Right, Right]);
     r.at("EndRide");
     assert_eq!(r.app.metres(), 49.0);
     assert!(r.app.place_of("Save ride").is_none());
     r.choose("Cancel");
+    r.buttons(&[Power, Right]); // It was paused by hand, so it goes on by hand.
     r.fix(0.0);
     r.fix(1.0);
     assert_eq!(r.app.metres(), 50.0);
-    r.buttons(&[Power, Left, Right]);
+    r.buttons(&[Power, Right, Right]);
     r.choose("Save ride");
     let s = r.story();
     assert_eq!((s.ridden.metres, s.ridden.moving_ms), (50.0, 8000));
@@ -324,7 +336,7 @@ fn one_button_to_start_four_to_save_and_one_to_dismiss_a_message() {
         r.buttons(&[Right]);
         assert_eq!(r.app.rows(&Page::Menu)[0].label, "Pause");
         r.ride(25, 8.0);
-        r.buttons(&[Power, Left, Right]);
+        r.buttons(&[Power, Right, Right]);
         r.at("EndRide");
         if interrupt {
             r.message();
@@ -352,7 +364,11 @@ fn first_ride_without_maps_pause_cancel_resume_and_find_it_again() {
     r.tap((120, 12));
     r.choose("Pause");
     r.fix(0.0);
-    r.tap((120, 12));
+    // The home screen stays open: the ride can be finished here, and on its own page.
+    r.choose("Finish");
+    r.at("EndRide");
+    r.choose("Cancel");
+    r.at("Menu");
     r.path(&["This ride", "Finish"]);
     r.at("EndRide");
     r.choose("Cancel");
@@ -383,7 +399,7 @@ fn ride_off_without_starting_then_answer_the_reminder() {
         r.buttons(&[if accept { Right } else { Left }]);
         r.ride(20, 5.0);
         if accept {
-            r.buttons(&[Power, Left, Right, Right]);
+            r.buttons(&[Power, Right, Right, Right]);
             assert_eq!(r.story().ridden.metres, 100.0);
         } else {
             assert_eq!(r.app.rows(&Page::Menu)[0].label, "Start");
@@ -402,7 +418,7 @@ fn power_loss_before_the_clocks_go_back_keeps_the_start_and_the_ride() {
     r.restart();
     assert_eq!(r.app.metres(), 45.0);
     r.ride(11, 5.0);
-    r.buttons(&[Power, Left, Right, Right]);
+    r.buttons(&[Power, Right, Right, Right]);
     let s = r.story();
     assert_eq!(r.library.rides()[0].name, "2027-10-31 02.59");
     assert_eq!((s.ridden.start, s.ridden.metres, s.ridden.moving_ms), (autumn - 13, 100.0, 20_000));
@@ -418,11 +434,11 @@ fn locked_in_the_rain_mark_a_lap_and_finish_with_gloves() {
     r.press(Right, Press::Held);
     r.tap((120, 12));
     r.at("Map page");
-    r.buttons(&[Power, Left, Left, Right, Right]);
+    r.buttons(&[Power, Left, Right]);
     r.buttons(&[Right]);
     assert_ne!(r.app.where_now(), "Map page");
     r.ride(20, 5.0);
-    r.buttons(&[Power, Left, Right]);
+    r.buttons(&[Power, Right, Right]);
     r.at("EndRide");
     r.choose("Discard ride"); // Rain on the locked screen.
     r.at("EndRide");
@@ -440,6 +456,8 @@ fn two_thumbs_instead_of_the_power_button() {
     r.fix(0.0);
     r.thumbs(60);
     r.at("control centre");
+    r.thumbs(60); // All of it.
+    r.at("control centre");
     r.thumbs(60);
     r.at("Map page");
     // In a menu they go back, one page at a time.
@@ -456,10 +474,47 @@ fn two_thumbs_instead_of_the_power_button() {
     r.press(Right, Press::Held);
     r.thumbs(90);
     r.at("control centre");
-    r.buttons(&[Left, Right]);
+    r.buttons(&[Right, Right]);
     r.at("EndRide");
     r.buttons(&[Right]);
     assert_eq!(r.story().ridden.metres, 100.0);
+}
+
+/// Home is saved with a finger on the map. After a restart one tap finds the way there, and the buttons do as well.
+#[test]
+fn save_home_on_the_map_and_go_there_after_a_restart() {
+    let mut r = Rider::new(|_| ());
+    r.fix(0.0);
+    r.choose("Start");
+    r.ride(10, 5.0);
+    for _ in 0..12 {
+        r.now += 100;
+        r.app.on_touch(&[(150, 110)], r.now);
+        r.step();
+    }
+    r.now += 100;
+    r.app.on_touch(&[], r.now);
+    r.at("Place");
+    r.path(&["Save place"]);
+    r.type_in("home");
+    r.at("Place");
+    r.picture("saved");
+    let there = r.library.places().unwrap();
+    assert!(there.len() == 1 && there[0].1.to_lowercase() == "home", "{there:?}");
+
+    r.restart();
+    r.fix(0.0);
+    r.menu();
+    r.path(&["Where to?", &there[0].1]);
+    r.at("Plan");
+    assert!(r.text(Page::Plan).contains("Saved place"));
+    r.path(&["Saved place", "Rename"]);
+    r.type_in("s");
+    r.at("Saved");
+    assert_eq!(r.library.places().unwrap()[0].1.to_lowercase(), "homes");
+    r.path(&["Delete place", "Delete place"]);
+    r.at("Plan");
+    assert!(r.library.places().unwrap().is_empty() && r.text(Page::Plan).contains("Save place"));
 }
 
 fn home_network(c: &mut Config) {
@@ -528,7 +583,7 @@ fn ride_through_midnight_then_switch_back_to_gps_for_summer_time() {
         r.choose("Start");
         let start = r.utc + 2;
         r.ride(20, 5.0);
-        r.buttons(&[Power, Left, Right, Right]);
+        r.buttons(&[Power, Right, Right, Right]);
         let name = &r.library.rides()[0].name;
         let s = r.library.story(name, 100).unwrap();
         assert_eq!((s.ridden.start, s.ridden.moving_ms, s.elapsed_ms), (start, 20_000, 20_000));
@@ -553,7 +608,7 @@ fn start_over_preserves_files_and_the_saved_setup_can_be_restored() {
     setup.keys = setup::key_set(1);
     r.choose("Start");
     r.ride(20, 5.0);
-    r.buttons(&[Power, Left, Right, Right]);
+    r.buttons(&[Power, Right, Right, Right]);
     let s = r.story();
     let route = r.library.ride_as_route(&r.library.rides()[0].name).unwrap();
     let (map, _) = save_piece(&r.library, &Plan::square((264, 181)), usize::MAX);
@@ -674,8 +729,7 @@ fn get_a_map_lose_wifi_stop_then_resume_a_square() {
     let total = plan.tiles.len();
     let done = total - 1;
     r.reply(NetEvent::Progress { done, total, bytes: 100_000 });
-    r.press(Left, Press::Held);
-    r.press(Left, Press::Held);
+    r.back_to("Menu");
     r.path(&["Maps", "Downloading"]);
     r.at("Download");
     r.choose("Stop download");
@@ -701,6 +755,5 @@ fn get_a_map_lose_wifi_stop_then_resume_a_square() {
     for m in r.library.storage().square(q) {
         assert!(r.library.open(&m.name).is_ok());
     }
-    r.press(Left, Press::Held);
-    r.at("Map page");
+    r.back_to("Map page");
 }

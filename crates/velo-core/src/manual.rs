@@ -3,6 +3,7 @@
 use crate::arrange::AREAS;
 use crate::climbs::{steepness, Climb};
 use crate::control::Item;
+use crate::sensors::{Sensor, SensorEvent, HEART};
 use crate::dev::{Setting, LAYER_SETS};
 use crate::faces::RANGES;
 use crate::figures::{Figure, Group};
@@ -156,6 +157,11 @@ fn every_button_function_is_in_it_and_works_on_every_button() {
             let power = x == Action::Control && slot == 4;
             if power || matches!(x, Action::Pause | Action::Lock | Action::Night | Action::NorthUp | Action::MapPage | Action::WholeRoute | Action::Wifi | Action::Quiet) {
                 press(&mut a, NOW + 3000);
+                if power {
+                    // In between it fills the screen.
+                    assert!(a.control && a.control_full);
+                    press(&mut a, NOW + 3050);
+                }
                 a.tick(NOW + 3100);
                 let now = was(&a);
                 assert!(now.0 == before.0 && now.2 == before.2 && now.3 == before.3 && now.5 == before.5 && now.7 == before.7 && now.9 == before.9 && now.10 == before.10, "{} twice on {on}", x.name());
@@ -209,13 +215,14 @@ fn every_path_in_it_leads_there() {
         if steps[0] == "Where to?" {
             a.drop_route();
         }
-        if steps[0] == "Ride tools" {
+        let from_control = steps[0] == "Browse map";
+        if from_control {
             a.act(Action::Control, NOW);
-            tile(&mut a, Item::Tools, NOW + 1000);
+            tile(&mut a, Item::Browse, NOW + 1000);
         } else {
             a.open_page(Page::Menu);
         }
-        for (i, s) in steps.iter().enumerate().skip((steps[0] == "Ride tools") as usize) {
+        for (i, s) in steps.iter().enumerate().skip(from_control as usize) {
             if *s == "Developer" && !crate::dev::ENABLED {
                 assert!(a.place_of(s).is_none());
                 break;
@@ -250,9 +257,12 @@ fn the_presses_in_it_do_what_it_says() {
             a.ride.stage = Stage::Waiting;
             a.open_page(Page::Menu);
         }
+        if r[0].contains("paused") {
+            a.ride.stage = Stage::Paused;
+        }
         requests(&mut a);
         let mut now = NOW;
-        // "To go on, press power again" is another sentence.
+        // What to do when it is paused already is another sentence.
         let keys = r[1].split(". ").next().unwrap();
         for k in bold(keys) {
             let b = match k {
@@ -268,14 +278,11 @@ fn the_presses_in_it_do_what_it_says() {
         let asked = requests(&mut a);
         let done = match r[0] {
             "Start a ride from the home screen" => a.ride.stage == Stage::Going && a.pages.is_empty(),
-            "Pause a ride" => {
-                let paused = a.ride.stage == Stage::Paused && a.control;
-                a.on_button(Button::Power, Press::Click, now);
-                a.tick(now + 100);
-                paused && a.ride.stage == Stage::Going && !a.control
-            }
+            "Pause a ride" => a.ride.stage == Stage::Paused && a.control,
+            "Go on with a paused ride" => a.ride.stage == Stage::Going && !a.control,
             "Finish and save a ride" => asked.iter().any(|r| matches!(r, Request::EndRide { keep: true, .. })),
             "Mark a lap" => a.ride.laps.len() == 1,
+            "Browse the map" => matches!(a.pages.last().map(|o| &o.page), Some(Page::Browse)),
             "Open the home screen" => matches!(a.pages.last().map(|o| &o.page), Some(Page::Menu)),
             x => panic!("{x} is new: how can one see that it works?"),
         };
@@ -375,6 +382,13 @@ fn the_symbols_of_the_status_bar_are_those_in_it() {
         px[..SCREEN_W * 19].iter().map(|c| ((c >> 11) as i32 * 255 / 31, (c >> 5 & 63) as i32 * 255 / 63, (c & 31) as i32 * 255 / 31)).collect()
     };
     let word = |a: &App| a.instead_of_the_time().unwrap_or_default();
+    // A heart rate strap that connects, or drops out.
+    let heart = |a: &mut App, up: bool| {
+        let addr = [1; 6];
+        a.sensors.known = vec![Sensor { addr, kind: 0, gives: HEART, wheel_mm: 0, name: "Strap".into() }];
+        a.sensors.on(if up { SensorEvent::Up(addr) } else { SensorEvent::Down(addr) }, NOW);
+        a.step_sensors(NOW);
+    };
     for r in rows(chapter("Symbols in the status bar")) {
         // On the way, with the ride being recorded by hand; what the symbol stands for is the only difference.
         let (mut off, mut on) = (ready(true), ready(true));
@@ -389,6 +403,10 @@ fn the_symbols_of_the_status_bar_are_those_in_it() {
         match name.as_str() {
             "Red dot beside the clock" => off.ride.stage = Stage::Waiting,
             "Two amber bars beside the clock" => on.ride.standing = true,
+            "AUTO-PAUSE" => {
+                (off.ride.standing, on.ride.standing, on.control) = (true, true, true);
+                seen = word(&on);
+            }
             "PAUSED" => {
                 on.ride.stage = Stage::Paused;
                 seen = word(&on);
@@ -413,6 +431,12 @@ fn the_symbols_of_the_status_bar_are_those_in_it() {
             "Dim arrow" => {
                 now = 80_000;
                 on.pos = None;
+            }
+            "Heart with a number" => heart(&mut on, true),
+            "Red heart" => {
+                heart(&mut off, true);
+                heart(&mut on, true);
+                heart(&mut on, false);
             }
             "Lock" => on.locked = true,
             "Circle with a bar" => on.settings.set(Setting::Quiet, true),
@@ -562,13 +586,12 @@ fn the_times_in_it_are_those_of_the_unit() {
         a.set_opt(Opt::Record, 0);
         Rider::new(a)
     };
-    let mut r = waiting();
-    r.a.open_control(NOW);
-    says("It also closes by itself after 20 seconds, unless a ride is waiting in it.", 20.0, 1.0, r.until(0.0, |r| !r.a.control));
-    let mut r = Rider::new(ready(false));
-    r.a.open_control(NOW);
-    assert!(r.until(0.0, |r| !r.a.control || r.now > NOW + 100_000) > 99.0 && r.a.ride.stage == Stage::Paused);
-    assert!(r.until(6.0, |r| !r.a.control && r.a.ride.stage == Stage::Going) < 5.0, "or ride off");
+    for speed in [0.0, 6.0] {
+        let mut r = Rider::new(ready(false));
+        r.a.open_control(NOW);
+        says("It also closes by itself after 20 seconds.", 20.0, 1.0, r.until(speed, |r| !r.a.control));
+        assert!(r.a.ride.stage == Stage::Going);
+    }
 
     let mut r = Rider::new(ready(false));
     r.a.go_to(0);
@@ -595,7 +618,7 @@ fn the_times_in_it_are_those_of_the_unit() {
     assert!(r.until(6.0, |r| r.asks(Ask::StartRide) || r.now > NOW + 400_000) > 300.0, "once");
     let mut r = Rider::new(ready(false));
     r.a.act(Action::Pause, NOW);
-    says("If you ride on without it, the unit asks once after 20 seconds: **Resume?**", 20.0, 3.0, r.until(6.0, |r| r.asks(Ask::GoOn)));
+    says("If you ride on without ending your own pause, the unit asks once after 20 seconds: **Resume?**", 20.0, 3.0, r.until(6.0, |r| r.asks(Ask::GoOn)));
     r.a.alert = None;
     assert!(r.until(6.0, |r| r.asks(Ask::GoOn) || r.now > NOW + 400_000) > 300.0, "once");
 
@@ -694,7 +717,7 @@ fn the_limits_of_a_ride_are_those_in_it() {
 /// How the unit keeps to these is tried where it does.
 #[test]
 fn its_other_numbers_are_those_of_the_unit() {
-    use crate::{arrive, behind, charge, climbs, consent, nav, pages, phone, record, ride, round, sensors};
+    use crate::{arrive, behind, charge, climbs, consent, nav, pages, phone, record, ride, round, saved, saver, sensors};
     let seconds = |ms: u32| ms as f32 / 1000.0;
     for (sentence, want, is) in [
         ("A message appears at the bottom of the page for eight seconds.", 8.0, seconds(phone::MESSAGE_MS)),
@@ -712,6 +735,12 @@ fn its_other_numbers_are_those_of_the_unit() {
         ("The two ends of a ride you recorded may be up to 150 metres apart.", 150.0, round::GAP_M),
         ("The unit looks for a way around the next 600 metres of the route.", 600.0, pages::CLOSED_M),
         ("a strip at the right edge shows the 150 metres behind you.", 150.0, behind::FAR_M),
+        ("You can save eight places. Each has its own name, and they are at least 30 metres apart.", 8.0, saved::MOST as f32),
+        ("You can save eight places. Each has its own name, and they are at least 30 metres apart.", 30.0, saved::SAME_M),
+        ("When the battery is down to 20 % on a ride, the unit offers it once.", 20.0, saver::LOW as f32),
+        ("for 30 seconds when you tap it or press a button.", 30.0, seconds(saver::USED_MS)),
+        ("Wi-Fi turns off ten seconds after the last download.", 10.0, seconds(crate::ui::SAVER_IDLE_MS)),
+        ("When the unit is charged to 80 %, the battery saver turns itself off.", 80.0, saver::FULL as f32),
         ("A climb is at least 500 metres long and at least 3 % steep on average.", 500.0, climbs::MIN_LENGTH),
         ("A climb is at least 500 metres long and at least 3 % steep on average.", 3.0, climbs::MIN_GRADE),
     ] {

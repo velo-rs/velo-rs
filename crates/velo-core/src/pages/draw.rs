@@ -7,10 +7,10 @@ impl App<'_> {
         if let Some(i) = self.arranging() {
             return self.draw_arrange(c, th, i);
         }
-        let lists = !matches!(o.page, Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_) | Page::Region(_)) || self.open_outline().is_none() && matches!(o.page, Page::Region(_));
+        let lists = !matches!(o.page, Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_) | Page::Region(_)) || self.open_outline().is_none() && matches!(o.page, Page::Region(_));
         let ground = if lists { th.page } else { th.panel };
         c.clear(ground);
-        if let Page::Password(k) | Page::Name(k) | Page::RenameRoute(_, k) | Page::Find(k) = &o.page {
+        if let Page::Password(k) | Page::Name(k) | Page::RenameRoute(_, k) | Page::NamePlace(_, k) | Page::Find(k) = &o.page {
             k.draw(c, f, th);
         }
         let outline = self.open_outline();
@@ -65,13 +65,9 @@ impl App<'_> {
             let t = if big { &f.title } else { &f.text };
             t.draw(c, 32, (TITLE_H - t.height) / 2 - 1, &t.fit(&title, 172), th.panel_text);
         }
-        let x = 218.0;
-        if self.locked {
-            // Nothing to tap: here one gets about with the buttons.
-            icons::draw(c, Icon::Lock, Size::Normal, x as i32, y as i32, th.panel_text);
-        } else {
-            c.line(P::new(x - 6.0, y - 6.0), P::new(x + 6.0, y + 6.0), 2.2, th.panel_dim, 32);
-            c.line(P::new(x - 6.0, y + 6.0), P::new(x + 6.0, y - 6.0), 2.2, th.panel_dim, 32);
+        // The home screen draws its own top.
+        if !matches!(o.page, Page::Menu) {
+            self.draw_corner(c, th);
         }
         if limit > 0.0 {
             let view = (320 - TITLE_H) as f32;
@@ -121,8 +117,8 @@ fn mix_line(th: &Theme) -> Color {
 fn gone(a: &Act) -> bool {
     matches!(a, Act::DeleteRegions(_) | Act::DeleteMap(_) | Act::DeleteRoute(_) | Act::DeleteRide(_) | Act::DeleteStockMap(_) | Act::DeleteSquare(_) | Act::DeleteLetters)
         || matches!(a, Act::DeleteProfile | Act::DropPage(_) | Act::Edit(_, _, crate::arrange::Edit::Remove) | Act::StartOver | Act::EndRide(false))
-        || matches!(a, Act::Forget | Act::ForgetSensor(_) | Act::ForgetPhone | Act::ForgetPlaces | Act::ForgetRegion(_) | Act::Mark(None))
-        || matches!(a, Act::Open(Page::DiscardRide | Page::DeleteMap(_) | Page::DeleteRoute(_) | Page::DeleteRide(_) | Page::DeleteStockMap(_) | Page::DeleteSquare(_)))
+        || matches!(a, Act::Forget | Act::ForgetSensor(_) | Act::ForgetPhone | Act::ForgetPlaces | Act::DeletePlace(_) | Act::ForgetRegion(_) | Act::Mark(None))
+        || matches!(a, Act::Open(Page::DiscardRide | Page::DeleteMap(_) | Page::DeleteRoute(_) | Page::DeletePlace(_) | Page::DeleteRide(_) | Page::DeleteStockMap(_) | Page::DeleteSquare(_)))
         || matches!(a, Act::Open(Page::PickRegions(_) | Page::DeleteRegions(_) | Page::DeleteProfile | Page::ForgetPhone | Page::StartOver))
 }
 

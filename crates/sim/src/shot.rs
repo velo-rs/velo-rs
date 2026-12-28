@@ -106,6 +106,10 @@ fn ride_there(a: &Args, u: &mut Unit, air: &mut Sensors) -> Result<u32, String> 
     }
     Ok(now)
 }
+/// The first of the rider's own places on the storage chip.
+fn saved(a: &Args) -> Option<velo_core::saved::Place> {
+    library::Library::new(a.get("--storage")?, |_| None).places().ok()?.into_iter().next()
+}
 /// The page to open, by its name for `--page`.
 fn page_named(a: &Args, app: &App) -> Option<Page> {
     match a.get("--page") {
@@ -162,6 +166,9 @@ fn page_named(a: &Args, app: &App) -> Option<Page> {
         Some("rides") => Some(Page::Rides),
         Some("endride") => Some(Page::EndRide),
         Some("place") => app.shown_place().map(Page::Place),
+        Some("saved") => saved(a).map(|p| Page::Saved(p.0)),
+        Some("deleteplace") => saved(a).map(|p| Page::DeletePlace(p.0)),
+        Some("nameplace") => Some(Page::NamePlace(Pt::default(), Box::new(velo_core::keyboard::Keyboard::place("Home")))),
         Some("route") => Some(Page::Route),
         Some("whereto") => Some(Page::WhereTo),
         Some("nearby") => Some(Page::Nearby),
@@ -239,7 +246,7 @@ fn state(a: &Args, app: &mut App, now: u32) {
             app.act(x, now);
         }
     }
-    app.on_battery(82, false);
+    app.on_battery(a.num("--left").unwrap_or(82.0) as u8, false);
     app.on_millivolts(3940);
     // Six hours on the battery: a ride, and an hour with Wi-Fi.
     if a.has("--used") {
@@ -381,10 +388,17 @@ fn fingers(a: &Args, app: &mut App, now: u32, air: &mut Sensors) {
         app.on_button(velo_core::nrf::Button::Power, velo_core::nrf::Press::Released, now + 1);
     }
     if a.has("--control") {
-        (0..8).for_each(|i| app.on_touch(&[(120, 5 + i * 15)], now + i as u32));
-        app.on_touch(&[], now + 9);
+        // Up from the bottom, on a riding page; elsewhere with the button.
+        app.act(velo_core::setup::Action::Control, now);
+        if a.has("--pulled") && a.has("--touched") {
+            // By a finger: nothing is marked.
+            [260, 220, 180, 150].into_iter().enumerate().for_each(|(i, y)| app.on_touch(&[(120, y)], now + 10 + i as u32 * 10));
+            app.on_touch(&[], now + 60);
+        } else if a.has("--pulled") {
+            app.on_button(velo_core::nrf::Button::Power, velo_core::nrf::Press::Click, now + 10);
+        }
         for i in 0..a.num("--tile").map_or(0, |n| n as u32 + 1) {
-            app.on_button(velo_core::nrf::Button::Left, velo_core::nrf::Press::Click, now + 10 + i);
+            app.on_button(velo_core::nrf::Button::Left, velo_core::nrf::Press::Click, now + 20 + i);
         }
     }
 }

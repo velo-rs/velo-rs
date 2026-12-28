@@ -48,7 +48,7 @@ impl Desk {
     /// Whether this is one of the things done here.
     pub fn takes(r: &Request) -> bool {
         use Request::*;
-        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters)
+        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | KeepPlace(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters)
     }
 
     fn library(&self) -> Result<Arc<Library>, String> {
@@ -96,6 +96,14 @@ impl Desk {
                 }
                 self.storage(&mut tell);
             }
+            Request::KeepPlace(at, name) => match self.library().and_then(|l| l.keep_place(at, name.as_deref())) {
+                Ok(l) => tell(NetEvent::Places(l)),
+                // What was shown already is not so.
+                Err(e) => {
+                    tell(NetEvent::Say(e));
+                    self.storage(&mut tell);
+                }
+            },
             Request::DeleteRide(n) => self.delete(Kind::Ride, &n, tell),
             Request::Log(lines) => match self.write_down(lines) {
                 // It is tried again with the next seconds, and mostly that is all.

@@ -39,9 +39,11 @@ pub(crate) fn free() -> App<'static> {
 
 /// Taps this button in the open control centre.
 pub(crate) fn tile(a: &mut App, x: Item, now: u32) {
-    let i = a.items().iter().position(|t| *t == x).unwrap();
-    let b = control::place(i, a.ride_items());
-    tap(a, b.0 + b.2 / 2, b.1 + b.3 / 2, now);
+    if a.middle_of(x).is_none() {
+        swipe(a, (120, 310), (120, 200), now - 200);
+    }
+    let (x, y) = a.middle_of(x).unwrap();
+    tap(a, x, y, now);
 }
 
 fn on_map(a: &App) -> bool {

@@ -55,11 +55,8 @@ fn the_faces_by_button_and_by_finger() {
     // A tap on the top edge is the menu, everywhere.
     tap(&mut a, 10, 8, 9000);
     assert!(matches!(a.pages.last().unwrap().page, Page::Menu));
-    a.on_button(Button::Left, Press::Held, 9500);
+    a.on_button(Button::Power, Press::Click, 9500);
     assert!(a.pages.is_empty());
-    a.on_button(Button::Left, Press::Held, 9800);
-    assert!(a.pages.is_empty(), "held on: still one press");
-    a.on_button(Button::Left, Press::Released, 9900);
     a.on_button(Button::Left, Press::Held, 10_000);
     assert!(!a.pages.is_empty());
 }
@@ -67,7 +64,7 @@ fn the_faces_by_button_and_by_finger() {
 fn all_pages() -> Vec<Page> {
     let s = DEMO_MAP.to_string();
     use alloc::string::ToString;
-    vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::WayMap, Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
+    vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Saved(Pt::from_lat_lon(45.0, 6.0)), Page::DeletePlace(Pt::from_lat_lon(45.0, 6.0)), Page::NamePlace(Pt::from_lat_lon(45.0, 6.0), Box::new(crate::keyboard::Keyboard::place("Home"))), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::WayMap, Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
 }
 
 #[test]
@@ -201,11 +198,12 @@ fn menus_by_touch_and_by_buttons() {
     assert!(a.pages.is_empty());
     // The same with the buttons only.
     a.on_button(Button::Left, Press::Held, 5000);
+    a.on_button(Button::Left, Press::Released, 5050);
     // Backwards from the first: settings, then about and developer.
     for (i, n) in [1, 2].into_iter().enumerate() {
         let t = 5100 + i as u32 * 200;
-        (0..n).for_each(|k| a.on_button(Button::Right, Press::Held, t + k * 10));
-        a.on_button(Button::Right, Press::Released, t + 100);
+        (0..n).for_each(|k| a.on_button(Button::Left, Press::Held, t + k * 10));
+        a.on_button(Button::Left, Press::Released, t + 100);
         a.on_button(Button::Right, Press::Click, t + 150);
     }
     assert!(matches!(a.pages.last().unwrap().page, Page::Developer));
@@ -214,32 +212,35 @@ fn menus_by_touch_and_by_buttons() {
 }
 
 #[test]
-fn the_control_centre_comes_down_and_goes_away() {
+fn the_control_centre_comes_up_and_goes_away() {
     let mut a = riding();
-    swipe(&mut a, (120, 10), (120, 120), 0);
+    swipe(&mut a, (120, 312), (120, 200), 0);
     assert!(a.control && a.look.is_none());
     let _ = requests(&mut a);
     tile(&mut a, Item::Dark, 1000);
     assert!(a.settings.on(Setting::Night));
-    a.on_touch(&[(60, 288)], 2000);
-    a.on_touch(&[(154, 288)], 2020);
+    a.on_touch(&[(60, 290)], 2000);
+    a.on_touch(&[(230, 290)], 2020);
     a.on_touch(&[], 2040);
     a.on_light(10, 2050);
     assert_eq!((a.brightness, a.backlight()), (100, 1000));
     tile(&mut a, Item::Auto, 3000);
     assert_eq!(a.backlight(), 100);
-    swipe(&mut a, (120, 200), (124, 130), 4000);
+    swipe(&mut a, (120, 230), (124, 300), 4000);
     assert!(!a.control);
     assert!(matches!(&requests(&mut a)[..], [Request::Save(c)] if c.brightness == 100));
     // Do not disturb: a switch once an iPhone is paired, and the way there before.
-    swipe(&mut a, (120, 10), (120, 120), 5000);
+    swipe(&mut a, (120, 312), (120, 200), 5000);
     tile(&mut a, Item::Quiet, 5200);
     assert!(!a.control && !a.settings.on(Setting::Quiet) && matches!(a.pages.last().unwrap().page, Page::Phone));
     a.on_button(Button::Power, Press::Click, 5400);
     a.trust_phone(crate::iphone::Pretend::known());
-    swipe(&mut a, (120, 10), (120, 120), 5500);
+    swipe(&mut a, (120, 312), (120, 200), 5500);
     tile(&mut a, Item::Quiet, 5700);
     assert!(a.control && a.settings.on(Setting::Quiet));
+    // Once more is all of it, and then it closes.
+    a.on_button(Button::Power, Press::Click, 5800);
+    assert!(a.control);
     a.on_button(Button::Power, Press::Click, 5900);
     // Lock: touch does nothing until the right button is held again. All others still do what they always do.
     a.on_button(Button::Right, Press::Held, 6000);
@@ -266,6 +267,7 @@ fn only_the_right_button_gives_the_touch_back() {
     // The other one opens the menu, where one gets about with the buttons.
     hold(&mut a, Button::Left, 10_000);
     assert!(a.locked && matches!(a.pages.last().map(|o| &o.page), Some(Page::Menu)));
+    assert_eq!(a.pages.last().and_then(|o| o.selected), Some(0), "the hold that opens it stays at its first item");
     tap(&mut a, 120, 262, 13_000);
     assert!(a.pages.len() == 1, "it was tapped with the touch locked");
     a.on_button(Button::Left, Press::Click, 14_000);
@@ -273,18 +275,22 @@ fn only_the_right_button_gives_the_touch_back() {
     assert_eq!(selected, Some(1));
     let mut px = vec![0; SCREEN_W * SCREEN_H];
     a.draw(&mut Canvas::new(&mut px, SCREEN_W, SCREEN_H), 14_600);
-    // Unlocking does not also go up in the list, neither at once nor while the button stays down.
+    // The left button goes back in the list, locked or not.
+    a.on_button(Button::Left, Press::Held, 15_000);
+    a.on_button(Button::Left, Press::Released, 15_200);
+    assert!(a.locked && a.pages.last().and_then(|o| o.selected) == Some(0));
+    a.on_button(Button::Left, Press::Click, 16_000);
+    // Unlocking does not also close the menu, neither at once nor while the button stays down.
     hold(&mut a, Button::Right, 20_000);
     assert!(!a.locked && a.pages.last().and_then(|o| o.selected) == selected);
-    a.on_button(Button::Right, Press::Held, 30_000);
-    assert_eq!(a.pages.last().and_then(|o| o.selected), Some(0));
-    a.on_button(Button::Right, Press::Released, 30_200);
-    a.on_button(Button::Power, Press::Click, 31_000);
-    hold(&mut a, Button::Right, 40_000);
-    assert!(a.locked);
-    // With another action on that button it unlocks all the same, and does nothing else.
+    // Nor does locking, whatever that button is set up to do on a riding page.
     a.setup.keys[3] = Action::Night;
     let dark = a.settings.on(Setting::Night);
+    hold(&mut a, Button::Right, 30_000);
+    assert!(a.locked && a.pages.last().and_then(|o| o.selected) == selected);
+    a.on_button(Button::Power, Press::Click, 40_000);
+    assert!(a.locked && a.pages.is_empty());
+    // On a riding page it then unlocks all the same, and does nothing else.
     hold(&mut a, Button::Right, 50_000);
     assert!(!a.locked && a.settings.on(Setting::Night) == dark);
     hold(&mut a, Button::Right, 60_000);

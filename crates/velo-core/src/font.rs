@@ -104,6 +104,10 @@ impl Font {
         }
         None
     }
+    /// The empty pixels before it.
+    pub(crate) fn before(&self, ch: char) -> i32 {
+        self.glyph(ch).map_or(0, |g| g.left)
+    }
     pub fn has(&self, ch: char) -> bool {
         self.glyph(ch).is_some()
     }

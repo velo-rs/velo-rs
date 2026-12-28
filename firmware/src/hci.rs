@@ -64,8 +64,12 @@ fn listen(s: &TcpStream) -> io::Result<()> {
     })
 }
 
+/// The emulated network loses a packet now and then, and sends it again after more than a second. Until then the host may wait
+/// for the answer to a command, and takes nothing else.
+const PATIENCE_MS: u64 = 4_000;
+
 fn give_acl(packet: &[u8], active: &AtomicBool) -> io::Result<()> {
-    for _ in 0..100 {
+    for _ in 0..PATIENCE_MS / 5 {
         if !active.load(Relaxed) { return Ok(()); }
         // SAFETY: the stack allocates the buffer. A successful handoff transfers ownership to it.
         unsafe {

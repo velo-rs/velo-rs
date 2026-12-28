@@ -6,7 +6,6 @@
 use crate::units::passed;
 use crate::log::{self, Point, Unfinished};
 use crate::net::Request;
-use crate::pages::Page;
 use crate::icons::Icon;
 use crate::ride::{Ride, Stage};
 use crate::setup::Opt;
@@ -74,7 +73,7 @@ impl<'a> App<'a> {
                 self.mark_begun(now);
             }
             Stage::Going => {
-                self.say("Recording paused", now);
+                self.say(RIDE_PAUSED, now);
                 // It may be the last thing for a while: what there is should be safe.
                 self.flush(now);
                 // Whoever forgets to go on is asked.
@@ -83,7 +82,7 @@ impl<'a> App<'a> {
             }
             Stage::Paused => {
                 self.say("Recording resumed", now);
-                self.ride.resume();
+                self.ride.stage = Stage::Going;
             }
         }
         self.play(if begins { crate::sound::Sound::Go } else { crate::sound::Sound::Tap });
@@ -93,24 +92,6 @@ impl<'a> App<'a> {
         if self.own_ride() && self.by_hand() && self.recording() && self.rec.answered && !self.rec.begun {
             (self.rec.begun, self.rec.sent) = (true, now);
             self.send(Request::Log(log::totals(self.fix.unix().unwrap_or(0), &self.ride).into()));
-        }
-    }
-    /// Who opens the control centre has mostly stopped: the ride is paused, so that it can be finished at once.
-    pub(crate) fn hold_ride(&mut self, now: u32) {
-        // One that begins by itself has nothing to pause yet.
-        if (self.by_hand() || self.ride.metres > 0.0) && self.ride.hold() {
-            self.flush(now);
-        }
-    }
-    /// It goes on by itself once the control centre is closed, and the question whether to finish it.
-    pub(crate) fn let_ride_go_on(&mut self, now: u32) {
-        let asks = matches!(self.pages.last().map(|o| &o.page), Some(Page::EndRide | Page::DiscardRide));
-        if self.ride.aside.is_some() && !self.control && !asks {
-            self.ride.resume();
-            self.dirty = true;
-            if self.pages.is_empty() {
-                self.say("Recording resumed", now);
-            }
         }
     }
     /// Finishes the ride and saves it, and says what it came to.
@@ -152,7 +133,7 @@ impl<'a> App<'a> {
                 if self.ride.metres > 0.0 {
                     // The ride of another day, still open since then; or the clock was wrong until now, and a file
                     // cannot go back in time.
-                    let on = self.ride.on();
+                    let on = self.ride.stage == Stage::Going;
                     self.end_ride(true, now);
                     if on {
                         self.ride.stage = Stage::Going;
@@ -248,9 +229,7 @@ impl<'a> App<'a> {
         ride.go_on(whole, down, elapsed, u.laps, trail, u.apart);
         ride.effort = u.effort.and(ride.effort);
         // It was started before the restart. Even if it was paused then: riding on unrecorded would be worse.
-        if ride.aside.is_none() {
-            ride.stage = Stage::Going;
-        }
+        ride.stage = Stage::Going;
         // The reminders go on from here, too.
         self.watch.remind = whole.moving_ms / 60_000;
         (self.rec.begun, self.rec.laps, self.rec.first) = (true, laps, u.start);
@@ -261,6 +240,7 @@ impl<'a> App<'a> {
 }
 
 pub(crate) const MIN_SAVE_M: f32 = 50.0;
+pub(crate) const RIDE_PAUSED: &str = "Recording paused";
 
 impl<'a> App<'a> {
     /// The storage chip is there: is there a ride on it that has not ended?

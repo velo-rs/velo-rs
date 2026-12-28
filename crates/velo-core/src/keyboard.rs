@@ -68,6 +68,9 @@ impl Keyboard {
     pub fn route(now: &str) -> Self {
         Self { what: "Name of the route", most: 40, ..Self::name(now) }
     }
+    pub fn place(now: &str) -> Self {
+        Self { what: "Name of the place", most: crate::goals::NAME, ..Self::name(now) }
+    }
     pub fn search() -> Self {
         Self { what: "A town, a street, a pass…", most: 48, seeking: true, ..Self::name("") }
     }

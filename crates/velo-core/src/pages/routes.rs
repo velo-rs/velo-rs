@@ -169,6 +169,7 @@ impl App<'_> {
                 v.push(button("Remove marker", true, Act::Mark(None)));
             }
         }
+        v.extend(self.save_row(p, ""));
         let s = square_at(p);
         v.push(go("Map here", if self.map.maps.covers(p) { "Downloaded".into() } else { "Missing".into() }, Page::Square(s)));
         v
@@ -242,6 +243,11 @@ impl App<'_> {
             Act::ForgetPlaces => {
                 self.goals.recent.clear();
                 self.save_soon();
+            }
+            Act::DeletePlace(p) => {
+                self.keep_place(p, None);
+                self.back(false);
+                self.back(false);
             }
             Act::AsDrawn => {
                 self.as_drawn(now);

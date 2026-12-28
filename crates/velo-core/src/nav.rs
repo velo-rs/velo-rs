@@ -16,6 +16,7 @@
 //!
 //! Maps, recorded routes and the satellites may each be some metres off. Whoever rides beside the line, always about as far
 //! from it, is on the road that it means. Whoever leaves it gets farther and farther away.
+use crate::laps::Laps;
 use crate::climbs::{steepness, Profile};
 use crate::geo::{bearing, closest_on_segment, norm360, turn, Pt};
 use crate::round::{begins, begun_at, closed, later, nearly, round, unclear, Round};
@@ -192,6 +193,8 @@ pub struct Navigator {
     alone: f32,
     start_was: f32,
     left: Option<Left>,
+    /// In which lap of a circuit they are.
+    laps: Laps,
     /// The rider is on the way to its start.
     pub guided: bool,
     /// How far from the line the rider has been lately, and whether they ride beside it.
@@ -252,6 +255,7 @@ impl Navigator {
             alone: 0.0,
             start_was: 0.0,
             left: None,
+            laps: Laps::default(),
             guided: false,
             usual: None,
             beside: false,
@@ -497,6 +501,7 @@ impl Navigator {
         m = self.watch_direction(m, pos, course);
         m = self.watch_start(m, pos, course, moved);
         m = self.watch_round(m, pos, course, speed);
+        m = self.watch_laps(m, pos, course, moved);
         let (a, b) = (self.route.pts[m.seg], self.route.pts[m.seg + 1]);
         let along = self.route.dist[m.seg] + (self.route.dist[m.seg + 1] - self.route.dist[m.seg]) * m.t;
         // A fix too far away to trust must not drag the progress along.
@@ -661,7 +666,43 @@ impl Navigator {
         (self.state, self.again, self.turned, self.backwards, self.arrived) = (State::On, 0, along, false, false);
         (self.began, self.streak) = (Some(0.0), 0);
         self.renewed += 1;
+        self.laps.forget();
         n
+    }
+
+    /// All laps of a circuit are on the same road, so the nearest line is any of them. The way there tells which it is.
+    fn watch_laps(&mut self, m: Match, pos: Pt, course: Option<f32>, moved: f32) -> Match {
+        if self.unsure.is_some() || self.window.is_some() {
+            self.laps.forget();
+            return m;
+        }
+        let there = matches!(self.state, State::On | State::Finished) && m.metres <= ON_M && !self.against(&m, course);
+        let along = self.along_of(&m);
+        let rather = if !self.laps.known() {
+            if !there || course.is_none() {
+                return m;
+            }
+            let alike = self.along_here(pos, course, f32::MAX).filter(|o| o.metres <= REJOIN_M.max(m.metres + ALIKE_M));
+            let places: alloc::vec::Vec<f32> = alike.map(|o| self.along_of(&o)).chain([along]).collect();
+            self.laps.begin(places.into_iter());
+            None
+        } else {
+            if self.laps.ride(moved) && course.is_some() {
+                let mut laps = core::mem::take(&mut self.laps);
+                laps.look(self.along_here(pos, course, f32::MAX).map(|o| (self.along_of(&o), o.metres)));
+                self.laps = laps;
+            }
+            // The end of a loop is its start.
+            let same = |a: f32| self.closed && a < 150.0 && self.route.length() - along < 150.0;
+            self.laps.rather(along).filter(|a| there && !same(*a))
+        };
+        let Some(a) = rather else { return m };
+        let o = self.search(pos, course, a - 60.0, a + 60.0, false);
+        if self.state == State::Finished {
+            self.state = State::On;
+        }
+        (self.turned, self.backwards, self.elsewhere) = (self.along_of(&o), false, 0);
+        o
     }
 
     fn along_of(&self, m: &Match) -> f32 {

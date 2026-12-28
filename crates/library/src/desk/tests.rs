@@ -410,6 +410,21 @@ fn maps_regions_and_the_rest_are_deleted_and_the_rider_hears_of_it() {
     // A line about the battery is not worth a word.
     let piece = velo_core::power::Piece { at: 1_784_014_380, secs: 300, from: 90, to: 89, ..Default::default() };
     assert!(ask(Request::Battery(piece.line())).is_empty() && l.battery(1000) == [piece]);
+    // The rider's own places. What is not known is not written over.
+    let home = Pt::from_lat_lon(46.0, 7.0);
+    let e = ask(Request::KeepPlace(home, Some("Home".into())));
+    assert!(matches!(&e[..], [NetEvent::Places(p)] if p.len() == 1 && p[0].1 == "Home"), "{e:?}");
+    assert!(matches!(&ask(Request::LookAtStorage)[..], [NetEvent::Storage(Some(s))] if s.places.as_ref().is_some_and(|p| p.len() == 1)));
+    let file = dir.join("VELO/places.csv");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "latitude,longitude,name\n46.000000,7.000000,Home\n");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let e = ask(Request::KeepPlace(home, Some("Work".into())));
+    assert!(matches!(&e[..], [NetEvent::Say(_), NetEvent::Storage(Some(s))] if s.places.is_none()), "{e:?}");
+    std::fs::remove_dir(&file).unwrap();
+    assert!((0..8).all(|i| matches!(&ask(Request::KeepPlace(Pt::from_lat_lon(40.0 + i as f64, 7.0), Some("x".into())))[..], [NetEvent::Places(_)])));
+    let e = ask(Request::KeepPlace(home, None));
+    assert!(matches!(&e[..], [NetEvent::Places(p)] if p.len() == 7), "{e:?}");
     // The time zone, from the borders that come with the web page. Without it there is no answer.
     let zurich = Pt::from_lat_lon(47.37, 8.54);
     assert!(ask(Request::Zone(zurich)).is_empty());
@@ -432,7 +447,7 @@ fn without_a_chip_everything_is_answered_all_the_same() {
     let n = || String::from("x");
     let region = || Region::known(n());
     for r in [Request::DeleteMaps(vec![n()]), Request::DeleteRoute(n()), Request::RenameRoute(n(), n()), Request::DeleteStockMap(n()), Request::ForgetRegion(n()), Request::DeleteRegions(vec![n()]),
-        Request::DeleteRide(n()), Request::TakeRides(0), Request::EndRide { keep: true, ahead: 0 }, Request::DeleteLetters] {
+        Request::DeleteRide(n()), Request::KeepPlace(Pt::default(), Some(n())), Request::TakeRides(0), Request::EndRide { keep: true, ahead: 0 }, Request::DeleteLetters] {
         let e = ask(r.clone());
         assert!(matches!(&e[..], [NetEvent::Say(t), NetEvent::Storage(None)] if t.contains(NO_CHIP)), "{r:?}: {e:?}");
     }

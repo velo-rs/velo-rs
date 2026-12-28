@@ -45,11 +45,15 @@ pub(crate) const STATUS_H: i32 = 20;
 
 /// A finger that moves less than this is a tap.
 const SLOP: f32 = 9.0;
+/// From here down is the bottom edge, 5 mm of it.
+const FOOT: f32 = 292.0;
 const TAP_MS: u32 = 450;
 const DOUBLE_TAP_MS: u32 = 350;
 const HOLD_MS: u32 = 650;
 /// With nothing going on, Wi-Fi goes off again after this long, to save the battery.
 const WIFI_IDLE_MS: u32 = 180_000;
+/// And with the battery saver.
+pub(crate) const SAVER_IDLE_MS: u32 = 10_000;
 /// How long another climb than one's own is shown after the last tap.
 pub(crate) const PEEK_MS: u32 = 15_000;
 /// How long settings have to stay as they are before they are written.
@@ -79,8 +83,10 @@ pub(crate) enum Zone {
     Map,
     /// The figures and the height profile: sideways to the next face.
     Swipe,
-    /// From the top edge: pulls the control centre down.
+    /// The top edge: sideways like the figures.
     Edge,
+    /// The bottom edge: up from here comes the control centre. All else is for what lies there.
+    Foot,
     /// On a page, which was scrolled this far.
     Page(f32),
     /// On the squares of a region.
@@ -91,6 +97,7 @@ pub(crate) enum Zone {
     Border(Border),
     Cell(usize),
     Keys,
+    /// On the control centre or beside it, and on the bar of its brightness.
     Control,
     Slider,
     /// It has done its work; the rest of the movement means nothing.
@@ -108,6 +115,14 @@ pub(crate) struct Gesture {
     /// How far apart they were at first.
     first_spread: f32,
     moved: bool,
+}
+
+impl Gesture {
+    /// This touch has done its work.
+    fn done(at: (i32, i32), now: u32) -> Self {
+        let mid = P::new(at.0 as f32, at.1 as f32);
+        Self { zone: Zone::Done, from: mid, began: now, mid, spread: 0.0, first_spread: 0.0, moved: true }
+    }
 }
 
 /// The map while it is held somewhere other than on the rider.
@@ -129,6 +144,7 @@ pub enum Ask {
     TurnRoute,
     Wifi,
     Web,
+    Saver,
 }
 impl Ask {
     pub(crate) fn yes(self) -> &'static str {
@@ -137,6 +153,7 @@ impl Ask {
             Ask::GoOn => "Resume",
             Ask::TurnRoute => "Reverse",
             Ask::Wifi | Ask::Web => "Wi-Fi",
+            Ask::Saver => "Turn on",
         }
     }
 }
@@ -215,6 +232,8 @@ pub struct App<'a> {
     /// The computer may change files next time. Not kept.
     pub(crate) cable_changes: bool,
     pub(crate) control: bool,
+    /// On the full screen.
+    pub(crate) control_full: bool,
     /// The tile of the control centre that the buttons are on.
     pub(crate) tile: Option<usize>,
     /// When it was last touched, or a button pressed for it.
@@ -223,11 +242,14 @@ pub struct App<'a> {
     pub(crate) held: Option<(Button, u32)>,
     /// The button that is being held gave the touch back; it does nothing else until it is let go.
     pub(crate) unlocking: bool,
+    /// The left button is held to go back in a list, not to open one.
+    pub(crate) going_back: bool,
     /// Since when it stands still and nobody touches it.
     pub(crate) stood: Option<u32>,
     /// Since when nothing at all moves, not even slowly; and whether the light is low for that.
     pub(crate) still: Option<u32>,
     pub(crate) resting: bool,
+    pub(crate) saver: crate::saver::Saver,
     /// Whether the last thing used was a button, not a finger; and when a button has opened the page that is open.
     pub by_button: bool,
     pub(crate) opened: Option<u32>,
@@ -389,11 +411,14 @@ impl<'a> App<'a> {
             control: false,
             tile: None,
             control_at: 0,
+            control_full: false,
             held: None,
             unlocking: false,
+            going_back: false,
             stood: None,
             still: None,
             resting: false,
+            saver: Default::default(),
             // It is turned on with one.
             by_button: true,
             opened: None,
@@ -475,6 +500,10 @@ impl<'a> App<'a> {
             self.ask_wifi(Ask::Web);
             return;
         }
+        if which == Setting::AutoLight {
+            // Switched off, the light stays as it is.
+            self.brightness = self.brightness_now();
+        }
         self.settings.toggle(which);
         if which == Setting::Sound {
             // So that one hears what it is about.
@@ -531,9 +560,8 @@ impl<'a> App<'a> {
         }
         self.saved = c;
         self.dirty = true;
-        if self.saved.wifi && self.known.is_some() {
-            self.wifi_on();
-        }
+        self.wifi_wanted = self.saved.wifi && self.known.is_some();
+        self.wifi_as_before();
     }
     /// The number of the firmware; this library has its own.
     pub fn set_version(&mut self, v: &str) {
@@ -788,6 +816,12 @@ impl<'a> App<'a> {
     pub fn wifi_demo(&mut self) {
         self.wifi = Wifi::Scanning;
     }
+    /// The unit comes on. With the battery saver Wi-Fi waits until somebody needs it.
+    pub(crate) fn wifi_as_before(&mut self) {
+        if self.wifi_wanted && self.wifi == Wifi::Off && !self.settings.on(Setting::Saver) {
+            self.wifi_on();
+        }
+    }
     pub(crate) fn wifi_on(&mut self) {
         self.wifi_wanted = true;
         self.wifi = Wifi::Scanning;
@@ -914,6 +948,7 @@ impl<'a> App<'a> {
                     self.send(Request::Demo);
                 }
             }
+            NetEvent::Places(l) => self.storage.iter_mut().for_each(|s| s.places = Some(l.clone())),
             NetEvent::Route(name, r) => self.on_route(name, r, now),
             NetEvent::Story(name, r) => self.on_story(name, r),
             // It may come too late.
@@ -988,7 +1023,7 @@ impl<'a> App<'a> {
             _ if self.consent.is_some() => "update confirmation".into(),
             _ if self.phone.compare.is_some() => "pairing question".into(),
             _ if self.leaving.is_some() => "switching off?".into(),
-            Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_)) => "keyboard".into(),
+            Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_)) => "keyboard".into(),
             Some(p) => kind(format!("{p:?}")),
             None if self.control => "control centre".into(),
             None => format!("riding page {} of {}", self.at + 1, self.setup.profile().pages.len()),
@@ -1179,7 +1214,15 @@ impl<'a> App<'a> {
     }
     pub fn on_battery(&mut self, percent: u8, charging: bool) {
         self.dirty |= self.battery != Some((percent, charging));
-        self.battery = Some((percent, charging));
+        let before = self.battery.replace((percent, charging));
+        if let Some((b, _)) = before.filter(|_| charging) {
+            self.charged(b, percent);
+        }
+    }
+    /// What is said on the page that is open. That the ride is paused, the top of the home screen shows by itself.
+    pub(crate) fn message_on_page(&self) -> Option<&str> {
+        let home = self.pages.last().is_some_and(|o| matches!(o.page, Page::Menu));
+        self.message.as_ref().map(|(m, _)| &m[..]).filter(|m| !home || *m != crate::record::RIDE_PAUSED)
     }
     /// A line of text over the map for a few seconds.
     pub fn say(&mut self, text: &str, now: u32) {
@@ -1213,18 +1256,21 @@ impl<'a> App<'a> {
         }
         if self.locked && !asked {
             self.gesture = None;
-            if !fingers.is_empty() {
+            // Rain does not bring the light back.
+            if !fingers.is_empty() && !self.dark() {
                 self.say(UNLOCK, now);
             }
             return;
         }
         if !fingers.is_empty() {
             self.stood = Some(now);
+            if self.wakes(now) {
+                self.gesture = Some(Gesture::done(fingers[0], now));
+            }
             self.by_button = false;
             let mid = P::new(fingers[0].0 as f32, fingers[0].1 as f32);
             let curtain = self.logo.is_some() || self.leaving.is_some() || asked;
             if self.gesture.is_none() && (curtain || self.on_alert(mid)) {
-                // This touch has done its work.
                 if self.consent.is_some() {
                     self.consent_touch(mid, now);
                 } else if self.phone.compare.is_some() {
@@ -1235,7 +1281,7 @@ impl<'a> App<'a> {
                     self.touch_alert(mid, now);
                 }
                 self.hide_logo();
-                self.gesture = Some(Gesture { zone: Zone::Done, from: mid, began: now, mid, spread: 0.0, first_spread: 0.0, moved: true });
+                self.gesture = Some(Gesture::done(fingers[0], now));
                 self.dirty = true;
                 return;
             }
@@ -1286,6 +1332,8 @@ impl<'a> App<'a> {
         let (was, was_spread) = (g.mid, g.spread);
         (g.mid, g.spread, g.moved) = (mid, spread, true);
         let (zone, from) = (g.zone, g.from);
+        let under = self.under(from);
+        let Some(g) = self.gesture.as_mut() else { return };
         let (dx, dy) = (mid.x - from.x, mid.y - from.y);
         let sideways = dx.abs() > 36.0 && dx.abs() > dy.abs() * 1.3;
         match zone {
@@ -1301,11 +1349,16 @@ impl<'a> App<'a> {
                 }
                 return;
             }
-            Zone::Edge | Zone::Swipe if sideways && self.pages.is_empty() => {
+            // Two fingers near the edge are about what lies there.
+            Zone::Foot if spread > 0.0 => {
+                g.zone = under;
+                return;
+            }
+            Zone::Edge | Zone::Foot | Zone::Swipe if sideways && self.pages.is_empty() => {
                 g.zone = Zone::Done;
                 return self.turn_page(if dx < 0.0 { 1 } else { -1 });
             }
-            Zone::Edge | Zone::Swipe if dy > 34.0 && from.y < 70.0 => {
+            Zone::Foot | Zone::Swipe if dy < -34.0 && from.y > 250.0 && self.pages.is_empty() => {
                 g.zone = Zone::Done;
                 return self.open_control(now);
             }
@@ -1320,10 +1373,15 @@ impl<'a> App<'a> {
                 self.dirty = true;
                 return;
             }
-            // Up and away closes it, from the slider too; sideways moves the slider.
-            Zone::Control | Zone::Slider if dy < -40.0 => {
-                g.zone = Zone::Done;
-                return self.close_control();
+            Zone::Slider if dx.abs() > dy.abs() => return self.slide(mid),
+            Zone::Control | Zone::Slider => {
+                self.control_at = now;
+                if self.drag_control(dy) {
+                    if let Some(g) = self.gesture.as_mut() {
+                        g.zone = Zone::Done;
+                    }
+                }
+                return;
             }
             Zone::Page(scrolled) => {
                 let to = (scrolled - dy).clamp(0.0, self.scroll_limit());
@@ -1335,7 +1393,6 @@ impl<'a> App<'a> {
             }
             Zone::Grid => return self.touch_grid(mid),
             Zone::Keys => return self.type_key(Some(mid), mid),
-            Zone::Slider if dx.abs() > dy.abs() => return self.slide(mid),
             _ => return,
         }
         let zoom = if spread > 0.0 { was_spread / spread } else { 1.0 };
@@ -1353,11 +1410,12 @@ impl<'a> App<'a> {
     /// A finger that stays where it came down.
     fn hold(&mut self, now: u32) {
         let v = self.view();
+        let under = self.gesture.as_ref().map_or(Zone::Done, |g| if g.zone == Zone::Foot { self.under(g.from) } else { g.zone });
         let Some(g) = self.gesture.as_mut() else { return };
         if g.moved || passed(now, g.began) < HOLD_MS || !self.pages.is_empty() || self.control {
             return;
         }
-        match g.zone {
+        match under {
             Zone::Map => {
                 g.zone = Zone::Done;
                 let at = v.to_world(g.from);
@@ -1380,10 +1438,10 @@ impl<'a> App<'a> {
 
     fn zone_at(&self, p: P, now: u32) -> Zone {
         if self.control {
-            return if matches!(control::hit(p, self.ride_items()), control::Hit::Brightness(_)) { Zone::Slider } else { Zone::Control };
+            return if matches!(self.hit_control(p), control::Hit::Brightness(_)) { Zone::Slider } else { Zone::Control };
         }
         match self.pages.last() {
-            Some(Open { page: Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::Find(_), .. }) => Zone::Keys,
+            Some(Open { page: Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_), .. }) => Zone::Keys,
             Some(Open { page: Page::Browse | Page::WayMap, .. }) if p.y < crate::buttons::BAR as f32 => Zone::Map,
             Some(Open { page: Page::Arrange(_), .. }) if p.y >= 30.0 => self.touch_arrange(p),
             Some(_) if p.y < 30.0 => Zone::Edge,
@@ -1391,9 +1449,13 @@ impl<'a> App<'a> {
             Some(o) => Zone::Page(o.scroll),
             None if p.y < STATUS_H as f32 => Zone::Edge,
             None if self.card(now).is_some_and(|k| inside(k.at, p)) => Zone::Card,
-            None if self.live_map().is_some_and(|b| inside(b, p)) => Zone::Map,
-            None => Zone::Swipe,
+            None if p.y >= FOOT => Zone::Foot,
+            None => self.under(p),
         }
+    }
+    /// What a finger is on in a riding page, wherever that is.
+    fn under(&self, p: P) -> Zone {
+        if self.live_map().is_some_and(|b| inside(b, p)) { Zone::Map } else { Zone::Swipe }
     }
 
     pub(crate) fn slide(&mut self, p: P) {
@@ -1414,6 +1476,7 @@ impl<'a> App<'a> {
         let Some(Open { page, .. }) = self.pages.last_mut() else { return };
         let naming = matches!(page, Page::Name(_));
         let route = if let Page::RenameRoute(n, _) = page { Some(n.clone()) } else { None };
+        let place = if let Page::NamePlace(p, _) = page { Some(*p) } else { None };
         let seeking = matches!(page, Page::Find(_));
         let Some(k) = page.keyboard() else { return };
         match typed {
@@ -1427,6 +1490,10 @@ impl<'a> App<'a> {
                 let to = k.text.trim().into();
                 self.back(false);
                 self.send(Request::RenameRoute(route.unwrap_or_default(), to));
+            }
+            Typed::Join if place.is_some() => {
+                let name = k.text.clone();
+                self.name_place(place.unwrap_or_default(), &name);
             }
             Typed::Join if naming => {
                 self.setup.profile_mut().name = crate::setup::cut(&k.text);
@@ -1554,8 +1621,11 @@ impl<'a> App<'a> {
         }
         if self.wifi == Wifi::Off || busy {
             self.wifi_used = now;
-        } else if passed(now, self.wifi_used) > if self.need_bluetooth() { WIFI_IDLE_MS / 3 } else { WIFI_IDLE_MS } {
-            self.wifi_off();
+        } else {
+            let idle = if self.settings.on(Setting::Saver) { SAVER_IDLE_MS } else if self.need_bluetooth() { WIFI_IDLE_MS / 3 } else { WIFI_IDLE_MS };
+            if passed(now, self.wifi_used) > idle {
+                self.wifi_off();
+            }
         }
         if let Some(since) = &mut self.unsaved {
             if passed(now, *since.get_or_insert(now)) > SAVE_MS {
@@ -1586,6 +1656,7 @@ impl<'a> App<'a> {
         self.watch_end(self.round_over(), now);
         self.step_by_itself(now);
         self.step_sensors(now);
+        self.step_saver(now);
         self.step_power(now);
         if self.gesture.is_none() && self.pages.is_empty() && self.cells().find(Figure::Map).is_some() {
             self.step_zoom(now);
@@ -1616,7 +1687,7 @@ impl<'a> App<'a> {
             let paper = th.paper();
             self.prepare_story(&paper);
             self.draw_page(c, &paper);
-            if let Some((m, _)) = &self.message {
+            if let Some(m) = self.message_on_page() {
                 // In place of the title: everything below it can be tapped.
                 let x = if self.pages.last().is_some_and(|o| matches!(o.page, Page::Menu)) { 6 } else { 34 };
                 let f = &self.fonts.small;

@@ -27,6 +27,9 @@ pub(crate) fn fill(a: &mut App, step: usize) {
     let ways = [Some(Ok(way(step as f32 * 10.0))), (!step.is_multiple_of(3)).then(|| Err(crate::sketch::GAP.into())), None];
     a.goals.choice = (!step.is_multiple_of(4)).then(|| Choice { name: "Rue de la Gare".into(), about: "Street, Annecy".into(), at: at(800.0, 900.0), from: a.here().map(|p| (p, None)), paved: false, picture: None, ascent: [None; 3], missing: [None; 3], ways, asked: (step.is_multiple_of(2)).then(|| Pending { id: 7, index: 2, owner: alloc::sync::Arc::new(()) }), chosen: step % 3 });
     a.goals.recent = vec![(at(10.0, 5000.0), "Lac".into()); step % (LATELY + 1)];
+    if let Some(s) = a.storage.as_mut() {
+        s.places = (!step.is_multiple_of(4)).then(|| (0..step % (crate::saved::MOST + 1)).map(|i| (at(i as f32 * 900.0, 900.0), format!("My {i}. place"))).collect());
+    }
 }
 fn app() -> App<'static> {
     let mut a = App::new(vec![], None);
@@ -247,6 +250,59 @@ fn the_last_places_are_few_and_fit_the_settings() {
     assert!(a.goals.recent.is_empty());
 }
 
+#[test]
+fn a_place_is_saved_renamed_and_deleted() {
+    let labels = |a: &App, p: &Page| a.rows(p).into_iter().map(|r| r.label).collect::<Vec<_>>();
+    let type_name = |a: &mut App, name: &str| {
+        let Some(Page::NamePlace(_, k)) = a.pages.last_mut().map(|o| &mut o.page) else { panic!("no keyboard") };
+        let before = core::mem::replace(&mut k.text, name.into());
+        a.finish_key(crate::keyboard::Typed::Join);
+        before
+    };
+    let mut a = app();
+    let (lac, home) = (at(10.0, 5000.0), at(800.0, 900.0));
+    a.remember(lac, "Lac");
+    // Before the chip has been read, nobody knows whether there is room.
+    a.open_page(Page::Place(lac));
+    assert!(!labels(&a, &Page::Place(lac)).iter().any(|l| l.starts_with("Save")));
+    a.storage = Some(crate::storage::Storage { places: Some(vec![]), ..Default::default() });
+    tap(&mut a, "Save place", 0);
+    assert_eq!(type_name(&mut a, " Lake "), "", "a place on the map has no name");
+    assert_eq!(asked(&mut a), [R::KeepPlace(lac, Some("Lake".into()))]);
+    assert!(matches!(a.pages.last().map(|o| &o.page), Some(Page::Place(_))) && labels(&a, &Page::Place(lac)).contains(&"Saved place".into()));
+    // It comes first, and is not among the last ones as well.
+    let l = labels(&a, &Page::WhereTo);
+    assert!(l[..2] == ["Saved", "Lake"] && !l.iter().any(|l| l == "Lac" || l == "Recent"), "{l:?}");
+    // One that was found has a name already.
+    a.back(true);
+    a.choose_way(home, "Rue de la Gare".into(), "Street".into(), 0);
+    asked(&mut a);
+    tap(&mut a, "Save place", 0);
+    assert_eq!(type_name(&mut a, "LAKE"), "Rue de la Gare");
+    assert!(asked(&mut a).is_empty() && a.message.as_ref().is_some_and(|m| m.0 == "Name already used"));
+    type_name(&mut a, "Home");
+    assert_eq!(asked(&mut a), [R::KeepPlace(home, Some("Home".into()))]);
+    assert_eq!(a.goals.choice.as_ref().unwrap().name, "Home");
+    // What the chip says counts.
+    a.on_net(NetEvent::Places(vec![(lac, "Lake".into()), (home, "Home".into())]), 0);
+    tap(&mut a, "Saved place", 0);
+    tap(&mut a, "Rename", 0);
+    assert_eq!(type_name(&mut a, "Work"), "Home");
+    tap(&mut a, "Delete place", 0);
+    assert_eq!(asked(&mut a), [R::KeepPlace(home, Some("Work".into()))]);
+    tap(&mut a, "Delete place", 0);
+    assert_eq!(asked(&mut a), [R::KeepPlace(home, None)]);
+    assert!(matches!(a.pages.last().map(|o| &o.page), Some(Page::Plan)) && labels(&a, &Page::Plan).contains(&"Save place".into()));
+    // No more than there is room for, and none of them in the demo.
+    a.storage.as_mut().unwrap().places = Some((0..crate::saved::MOST).map(|i| (at(i as f32 * 100.0, 0.0), format!("{i}"))).collect());
+    assert!(a.rows(&Page::Place(lac)).iter().any(|r| r.label == "Save place" && r.value == "8 of 8" && matches!(r.kind, Kind::Button(false))));
+    if crate::dev::ENABLED {
+        a.set(crate::dev::Setting::Demo, true);
+        a.keep_place(lac, None);
+        assert!(a.saved().is_none() && a.save_row(lac, "").is_none() && !asked(&mut a).iter().any(|r| matches!(r, R::KeepPlace(..))));
+    }
+}
+
 /// A square of 4 km with a turn in each corner, begun in the middle of its first side.
 fn square() -> Box<Route> {
     let c = [(0.0, 0.0), (0.0, 1000.0), (1000.0, 1000.0), (1000.0, 0.0), (0.0, 0.0)];
@@ -329,9 +385,10 @@ fn a_loop_the_other_way_round_is_offered_once() {
 fn it_draws_with_all_of_it() {
     let mut px = vec![0u16; SCREEN_W * SCREEN_H];
     let mut a = app();
+    a.storage = Some(Default::default());
     for i in 0..60 {
         fill(&mut a, i);
-        for p in [Page::WhereTo, Page::Nearby, Page::Found, Page::Plan] {
+        for p in [Page::WhereTo, Page::Nearby, Page::Found, Page::Plan, Page::Saved(at(0.0, 900.0)), Page::DeletePlace(at(0.0, 900.0))] {
             a.open_page(p);
             a.draw(&mut Canvas::new(&mut px, SCREEN_W, SCREEN_H), 0);
             a.back(true);

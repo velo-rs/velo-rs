@@ -131,6 +131,8 @@ pub struct Storage {
     pub bare: usize,
     /// Which of the files with more letters are here (see `letters::FACES`).
     pub letters: [bool; 2],
+    /// The rider's own places, or `None` if they cannot be read: then nothing may be written over them.
+    pub places: Option<Vec<crate::saved::Place>>,
 }
 /// The download of all of a region, as it is written down: it goes on after a restart.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]

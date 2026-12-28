@@ -9,6 +9,7 @@ use crate::net::{Request, WayTicket};
 use crate::pages::{button, go, head, info, main, row, text, Act, Kind, Mark, Page, Row};
 use crate::roads::{Goal, Lean, Rider, Taste, MIX_NAMES};
 use crate::route::Route;
+use crate::saved::same;
 use crate::search::{Found, What, STOPS, WANTED};
 use crate::ui::App;
 use crate::units::about;
@@ -17,8 +18,12 @@ use core::sync::atomic::Ordering::Relaxed;
 
 /// So many places that one has been to are kept.
 pub const LATELY: usize = 6;
-/// Their names may be this long, to fit into the settings.
-const NAME: usize = 40;
+/// The names of places may be so many bytes long: the last ones have to fit into the settings.
+pub(crate) const NAME: usize = 40;
+pub(crate) fn short(name: &str) -> String {
+    let end = name.char_indices().map(|(i, c)| i + c.len_utf8()).take_while(|e| *e <= NAME).last();
+    name[..end.unwrap_or(0)].into()
+}
 struct Pending {
     id: u32,
     index: usize,
@@ -81,7 +86,7 @@ pub(crate) struct Goals {
 
 impl<'a> App<'a> {
     /// Where ways begin: at the rider, or without a position in the middle of what the map shows.
-    fn here(&self) -> Option<Pt> {
+    pub(crate) fn here(&self) -> Option<Pt> {
         self.pos.or_else(|| self.centre())
     }
     fn question(&mut self) -> u32 {
@@ -239,11 +244,8 @@ impl<'a> App<'a> {
     }
     /// Keeps a place in the list of the last ones.
     fn remember(&mut self, at: Pt, name: &str) {
-        let k = at.metres_per_unit();
-        self.goals.recent.retain(|r| r.0.units_to(at) * k > 30.0);
-        let mut n = String::new();
-        name.chars().take_while(|c| n.len() + c.len_utf8() <= NAME && { n.push(*c); true }).for_each(drop);
-        self.goals.recent.insert(0, (at, n));
+        self.goals.recent.retain(|r| !same(r.0, at));
+        self.goals.recent.insert(0, (at, short(name)));
         self.goals.recent.truncate(LATELY);
     }
     /// Whether a way to a place is under way, to go on with after a restart.
@@ -269,7 +271,8 @@ impl<'a> App<'a> {
         match p {
             Page::WhereTo => {
                 let ok = self.here().is_some();
-                let mut v = vec![
+                let known = |(p, n): &(Pt, String)| row(n, away(*p), Kind::Go, Act::WayTo(*p, n.clone(), String::new()));
+                let mut v: Vec<Row> = vec![
                     row("Find a place", "", Kind::Go, Act::Open(Page::Find(Box::new(Keyboard::search())))).with(Mark::Icon(Icon::Search)),
                     go("Nearby", String::new(), Page::Nearby).with(Mark::Icon(Icon::Near)),
                     go("Routes", String::new(), Page::Routes).with(Mark::Icon(Icon::Route)),
@@ -280,6 +283,9 @@ impl<'a> App<'a> {
                     v.push(go("Maps", String::new(), Page::Maps).with(Mark::Icon(Icon::Map)));
                     return v;
                 }
+                if let Some(l) = self.saved().filter(|l| !l.is_empty()) {
+                    v.splice(..0, core::iter::once(head("Saved")).chain(l.iter().map(known)).chain([head("Elsewhere")]));
+                }
                 if let Some(p) = self.set_off_from() {
                     v.push(row("Back to start", away(p), Kind::Go, Act::Seek(Aim::Place(p, "Start".into()))).with(Mark::Icon(Icon::Navigate)));
                 }
@@ -287,9 +293,10 @@ impl<'a> App<'a> {
                     if let Some(p) = self.pin {
                         v.push(row("Marked place", away(p), Kind::Go, Act::WayTo(p, "Marked place".into(), String::new())).with(Mark::Icon(Icon::Pin)));
                     }
-                    if !self.goals.recent.is_empty() {
+                    let recent: Vec<_> = self.goals.recent.iter().filter(|r| self.saved_at(r.0).is_none()).map(known).collect();
+                    if !recent.is_empty() {
                         v.push(head("Recent"));
-                        v.extend(self.goals.recent.iter().map(|(p, n)| row(n, away(*p), Kind::Go, Act::WayTo(*p, n.clone(), String::new()))));
+                        v.extend(recent);
                         v.push(button("Clear recent places", true, Act::ForgetPlaces));
                     }
                 }
@@ -377,6 +384,7 @@ impl<'a> App<'a> {
                 v.push(row("Show destination", "", Kind::Button(true), Act::ShowPlace(c.at)));
                 if !self.in_demo() {
                     v.push(button("Mark location", self.pin != Some(c.at), Act::Mark(Some(c.at))));
+                    v.extend(self.save_row(c.at, &c.name));
                 }
                 v
             }

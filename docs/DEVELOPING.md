@@ -89,9 +89,10 @@ Every source file, apart from the tests, begins with a comment that says what it
 | The menu, settings, the control centre | `pages.rs`, `setup.rs`, `control.rs` |
 | Colours, sizes of letters and rows | `theme.rs` |
 | How the map looks | `render.rs`, and `overview.rs` for far away |
-| Guidance along a route | `nav.rs`, `guide.rs`, `arrive.rs`, `bends.rs` |
-| Finding places and ways | `search.rs`, `sketch.rs`, `roads.rs` |
+| Guidance along a route | `nav.rs`, `laps.rs`, `guide.rs`, `arrive.rs`, `bends.rs` |
+| Finding places and ways, saved places | `search.rs`, `sketch.rs`, `roads.rs`, `saved.rs` |
 | The current ride, its log and its file | `ride.rs`, `log.rs`, `fit.rs` |
+| Battery, battery saver | `power.rs`, `saver.rs` |
 | Sensors, iPhone | `sensors.rs`, `ant.rs`, `phone.rs`, `ancs.rs` |
 | Files on the storage chip | `crates/library` |
 | The web page and its server | `crates/web-page/src/page.html`, `lib.rs` |
@@ -146,6 +147,7 @@ Neither the map nor the receiver is exact, so no single position decides anythin
 | Arrived | Within 40 m of the end with no turn left, or within 80 m for somebody who stops there |
 
 - **Loops** ([round.rs](../crates/velo-core/src/round.rs)) may be begun anywhere, and are over where you came onto them. They cannot be over before you have ridden on them.
+- **Laps** ([laps.rs](../crates/velo-core/src/laps.rs)): all laps of a circuit are on the same road, and which line is nearest is chance. So the way there decides: each possible lap costs something for every metre that does not fit the metres ridden, and the cheapest one wins. Whoever goes aside comes back to the same lap. If somebody rides fewer laps than the route has, the unit can only guess until they leave the circuit.
 - **Arrival** ([arrive.rs](../crates/velo-core/src/arrive.rs)): near is near enough, because the map may have the end some metres beside the door.
 - **Without satellites** ([reckon.rs](../crates/velo-core/src/reckon.rs)) the position goes on along the route, at the speed of the wheel sensor or at the last speed, for a limited time. The motion sensor tells riding from standing, because the road shakes a bicycle that rolls.
 
@@ -219,6 +221,7 @@ Two things stay off on purpose. **Secure boot and flash encryption** would chang
 The light of the screen takes the most, then the processor and the radios. So whoever has nothing to do sleeps, and only news wakes them. Nothing is drawn if nothing has changed.
 
 - **Light:** it follows the light sensor. After two minutes without movement, a finger or a button, it goes down to a third, and it comes back at once. Turning cranks count as movement, so it stays bright on a trainer.
+- **Battery saver:** the light is off until there is something to see, and no picture is drawn meanwhile ([saver.rs](../crates/velo-core/src/saver.rs)). Whatever has a tone brings the light back, and so does a turn as soon as it is announced: 16 seconds or 110 metres ahead, whichever comes first. On 48 recorded rides along a route, the screen was light for 13 % of the time. It came less than five seconds before "turn now" only where the unit had just found a new way, or right after a break.
 - **Processor:** without work it runs at 80 MHz instead of 240. The clock of the system interrupts it 250 times a second, because each interruption brings it back to full speed.
 - **Serial lines, touch panel:** the tasks wait for the first byte instead of asking again and again. The panel is read about 60 times a second while somebody uses it, half as often after five seconds, and less when the screen is locked.
 - **Bluetooth:** the radio sleeps between two messages. Sensors that have told everything about themselves meet the unit about nine times a second, instead of 25.
@@ -269,7 +272,7 @@ target/release/sim shot MAP.vpak shot.png --at 1.2      # one screen, 1.2 km int
 | `--grid 2:Speed/4:Map` | A riding page of your own: the rows from the top, each with its height |
 | `--press left,right,hold-left` | Presses the buttons |
 | `--tap "120,200;60,150"` | Taps the screen. Four numbers, `120,200,90,150`, drag a finger from one place to the other. |
-| `--night`, `--control` | Dark colours, the control centre |
+| `--night`, `--control` | Dark colours, the control centre. With `--pulled` it fills the screen. |
 | `--body`, `--radar` | Sensors for heart rate, power and cadence, or a radar and gears |
 | `--phone` | A paired iPhone. With it: `--call NAME`, `--message "NAME\|TEXT"`, `--music "TITLE\|ARTIST"` |
 | `--set AutoLap=1` | Changes a setting |
@@ -347,7 +350,7 @@ target/release/sim far maps/VELO/MAPS/*.vpak --only 55 --seed 31 --n 12 --best -
 
 The same maps in the same order with the same seed give the same pairs.
 
-`sim real` needs rides of people who took the same way twice. In the folder RIDES, a file `pairs.tsv` names two of them on each line, and each ride is a file with `seconds latitude longitude metres` on every line. MAPS is a folder with `VELO/MAPS` in it. Where somebody rode is private: keep such files out of the repository, also if they are public.
+`sim real` needs rides of people who took the same way twice. In the folder RIDES, a file `pairs.tsv` names two of them on each line, and each ride is a file with `seconds latitude longitude metres` on every line. MAPS is a folder with `VELO/MAPS` in it. Where somebody rode is private: keep such files out of the repository, also if they are public. On rides that pass the same road several times, it compares the lap with the one that fits the whole ride best.
 
 ### Drawing the pictures
 
