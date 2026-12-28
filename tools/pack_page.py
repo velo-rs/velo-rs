@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Makes the web page a part of the program that is kept on the storage chip.
 
-usage: tools/pack_page.py crates/debug-page/src/page.html firmware/Cargo.toml out/velo-page.bin
+usage: tools/pack_page.py crates/web-page/src/page.html firmware/Cargo.toml out/velo-page.bin
 
 "VPRT", 1; the name and the version, each with its length before it; the borders of the time zones (u32 length, then
 tools/zones.bin); the page, compressed. `ota` adds the signature.

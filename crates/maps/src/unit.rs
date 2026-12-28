@@ -419,12 +419,12 @@ mod tests {
             l.save_heights(q, 20_000, &[const { None }; 4]).unwrap();
         }
 
-        let hub = std::sync::Arc::new(debug_page::Hub::default());
+        let hub = std::sync::Arc::new(web_page::Hub::default());
         hub.set_library(std::sync::Arc::new(unit.library()));
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let (at, stop) = (listener.local_addr().unwrap().to_string(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let (h, st) = (hub.clone(), stop.clone());
-        let server = std::thread::spawn(move || debug_page::serve(listener, "123456", h, st, || {}));
+        let server = std::thread::spawn(move || web_page::serve(listener, "123456", h, st, || {}));
 
         // Cut in the head of the first file, in the middle of another one, and shortly before the end.
         let ours = l.list();
@@ -455,7 +455,7 @@ mod tests {
         // What the rider hears: all of it, once, and then no more.
         assert_eq!((last, hub.arriving()), (whole, Some((whole as u32 / 1000, whole as u32 / 1000))));
         assert_eq!([hub.arriving_news(), hub.arriving_news(), hub.arriving_news()], [Some(Some((whole as u32 / 1000, whole as u32 / 1000))), Some(None), None]);
-        let notes: Vec<_> = std::iter::from_fn(|| hub.next_input()).filter_map(|i| if let debug_page::Input::Note(t) = i { Some(t) } else { None }).collect();
+        let notes: Vec<_> = std::iter::from_fn(|| hub.next_input()).filter_map(|i| if let web_page::Input::Note(t) = i { Some(t) } else { None }).collect();
         assert!(notes.len() == 1 && notes[0].contains(" from a computer, ") && notes[0].contains(" MB/s"), "{notes:?}");
         // The wrong code is not a reason to try again.
         let mut wrong = Web::new(&web.address().replace("123456", "654321")).unwrap();

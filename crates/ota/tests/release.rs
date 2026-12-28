@@ -1,7 +1,7 @@
 //! A release on its way from the key to the unit: signed by this program, sent with the commands of the manual, and taken in by
 //! the unit's own server.
 #![cfg(unix)]
-use debug_page::{Hub, Input};
+use web_page::{Hub, Input};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -84,7 +84,7 @@ impl Unit {
         let (asked, installed) = (Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![])));
         let server = std::thread::spawn({
             let (hub, stop) = (hub.clone(), stop.clone());
-            move || debug_page::serve(l, "123456", hub, stop, || {}).unwrap()
+            move || web_page::serve(l, "123456", hub, stop, || {}).unwrap()
         });
         let rider = std::thread::spawn({
             let (hub, stop, asked, installed) = (hub.clone(), stop.clone(), asked.clone(), installed.clone());

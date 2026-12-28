@@ -1,6 +1,6 @@
 //! Whole rides. Several things go wrong on the way, one after the other or all at once, and the ride has to come out right.
 use super::*;
-use debug_page::{serve, Hub, Input};
+use web_page::{serve, Hub, Input};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -369,7 +369,7 @@ impl Web {
         let (h, s) = (hub.clone(), stop.clone());
         let thread = Some(thread::spawn(move || serve(l, &code.to_string(), h, s, || {}).unwrap()));
         *web = Some(Web { hub, at, code, stop, thread });
-        app.on_net(NetEvent::DebugPage(Some(format!("http://{at}/{code}"))), now);
+        app.on_net(NetEvent::WebPage(Some(format!("http://{at}/{code}"))), now);
     }
 }
 

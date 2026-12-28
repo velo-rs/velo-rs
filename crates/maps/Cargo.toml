@@ -15,4 +15,4 @@ serde_json = "1"
 visit = { path = "../visit" }
 
 [dev-dependencies]
-debug-page = { path = "../debug-page" }
+web-page = { path = "../web-page" }

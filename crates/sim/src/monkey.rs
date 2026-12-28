@@ -274,7 +274,7 @@ impl Monkey {
             }
             68 => {
                 let on = d.roll(2) == 0;
-                let which = if d.roll(3) > 0 { Setting::Demo } else { Setting::DebugPage };
+                let which = if d.roll(3) > 0 { Setting::Demo } else { Setting::WebPage };
                 self.note(format!("{which:?} {on}"));
                 self.app.set(which, on);
             }
@@ -636,7 +636,7 @@ impl Monkey {
                         assert!(rows.iter().any(|x| x.label == r.name), "{} is missing in the list of routes", r.name);
                     }
                 }
-                Request::DebugPage(c) => self.app.on_net(NetEvent::DebugPage(c.map(|_| "10.0.0.2/1".into())), self.now),
+                Request::WebPage(c) => self.app.on_net(NetEvent::WebPage(c.map(|_| "10.0.0.2/1".into())), self.now),
                 Request::PhoneAnswer(same) => self.iphone.answer(same),
                 Request::PhoneCall { uid, answer } => self.iphone.act(uid, answer),
                 Request::PhoneKey(k) => self.iphone.key(k),

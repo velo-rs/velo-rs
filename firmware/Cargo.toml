@@ -1,6 +1,6 @@
 [package]
 name = "velo-fw"
-version = "1.0.3"
+version = "1.0.4"
 edition = "2021"
 license = "CC0-1.0"
 description = "Map and navigation firmware for the unit"
@@ -11,7 +11,7 @@ harness = false
 
 [dependencies]
 velo-core = { path = "../crates/velo-core", default-features = false }
-debug-page = { path = "../crates/debug-page" }
+web-page = { path = "../crates/web-page" }
 library = { path = "../crates/library" }
 esp-idf-sys = { version = "0.39", features = ["binstart"] }
 esp-idf-svc = "0.54"

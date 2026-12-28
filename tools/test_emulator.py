@@ -26,7 +26,7 @@ def run(*a, **k):
 
 
 shutil.copyfile(ROOT / "out/velo-emu.bin", IMAGE)
-run(sys.executable, "-I", ROOT / "tools/pack_page.py", ROOT / "crates/debug-page/src/page.html", ROOT / "firmware/Cargo.toml", PAGE)
+run(sys.executable, "-I", ROOT / "tools/pack_page.py", ROOT / "crates/web-page/src/page.html", ROOT / "firmware/Cargo.toml", PAGE)
 run(ROOT / "tools/blank_flash.py", BOOT, WORK / "blank.bin")
 run(ROOT / "tools/install_files.py", WORK / "blank.bin", WORK)
 # The synthetic app slot starts blank. The emulator saves its own test credential in its last two sectors.
@@ -196,7 +196,7 @@ try:
     other = [w for w, h in zip(want, have) if w != h]
     check("every screen is drawn as on the computer", want and want == have, f"{len(want)} screens" if want == have else f"{len(have)} of {len(want)}, not the same: {other[:4]}")
     check("a ride is recorded and read again", wait(r"ride: Some\(.*\) in \d+ ms", 60) and not re.search(r"ride: failed", log()))
-    code = wait(r"debug page code (\d+)", 90)
+    code = wait(r"web page code (\d+)", 90)
     page = f"https://127.0.0.1:{PORT}/{code[1] if code else 0}/"
     first = version()
     check("the web page answers", first, first)
@@ -259,7 +259,7 @@ try:
 
     def restarted(before, n):
         check("it starts anew after that", wait(r"running from 0x7f0000", 120, n))
-        code = wait(r"debug page code (\d+)", 240, n)
+        code = wait(r"web page code (\d+)", 240, n)
         check("and has the same address again", code and code[1] in page)
         check("and the same certificate, so that a browser does not ask again", version() and ssl.get_server_certificate(("127.0.0.1", int(PORT))) == certificate)
         # Behind the version stands a number that is another one after each start.
@@ -286,7 +286,7 @@ try:
     # A build of one's own: signed with the key in this folder.
     for file in UPDATE.glob("*.sig"):
         file.unlink()
-    run(sys.executable, "-I", ROOT / "tools/pack_page.py", ROOT / "crates/debug-page/src/page.html", ROOT / "firmware/Cargo.toml", PAGE)
+    run(sys.executable, "-I", ROOT / "tools/pack_page.py", ROOT / "crates/web-page/src/page.html", ROOT / "firmware/Cargo.toml", PAGE)
     n = len(log())
     ok, asked, said = push([2, 2, 2])
     check("with a yes its own update is taken", ok == 0 and asked, said)

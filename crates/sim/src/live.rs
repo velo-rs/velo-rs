@@ -1,7 +1,7 @@
 //! The unit in a browser window: `sim live`. The screen loop is the one the unit runs; the Wi-Fi networks are
 //! made up, the downloads are real, and a folder stands in for the storage chip. The settings are kept beside it,
 //! as the unit keeps them in flash.
-use debug_page::{serve, Hub, Input};
+use web_page::{serve, Hub, Input};
 use library::desk::Desk;
 use library::{Kind, Library};
 use std::net::TcpListener;
@@ -251,7 +251,7 @@ pub fn run(file: Option<&str>, online: bool, port: u16, folder: &str, gps: impl 
                     stop.store(false, Relaxed);
                     let (tx, stop, lib) = (tx.clone(), stop.clone(), lib.clone());
                     std::thread::spawn(move || {
-                        let r = crate::letters(&lib, &|done, total| {
+                        let r = crate::store::letters(&lib, &|done, total| {
                             let _ = tx.send(NetEvent::Progress { done, total, bytes: done * 1000 });
                             !stop.load(Relaxed)
                         });
@@ -273,7 +273,7 @@ pub fn run(file: Option<&str>, online: bool, port: u16, folder: &str, gps: impl 
                     }
                 }
                 Request::OpenMaps => app.set_maps(lib.atlas(), lib.heights()),
-                Request::DebugPage(code) => say(300, NetEvent::DebugPage(code.map(|_| format!("127.0.0.1:{port}/sim")))),
+                Request::WebPage(code) => say(300, NetEvent::WebPage(code.map(|_| format!("127.0.0.1:{port}/sim")))),
                 Request::PhoneAnswer(same) => iphone.answer(same),
                 Request::PhoneCall { uid, answer } => iphone.act(uid, answer),
                 Request::PhoneKey(k) => iphone.key(k),

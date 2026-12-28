@@ -1,4 +1,5 @@
 //! This ride: how far, how long, how much climbing, its laps, and the way ridden so far.
+use crate::climbs::Slope;
 use crate::units::passed;
 use crate::geo::Pt;
 use crate::nmea::Fix;
@@ -97,13 +98,10 @@ pub struct Ride {
     /// The last height used for the climbing: when, how high, and whether from the pressure.
     level: Option<(u32, f32, bool)>,
     offset: Option<f32>,
-    /// Lowest point since the last climb was counted.
-    low: Option<f32>,
+    slope: Slope,
     /// Distance and height of the last stretch, for the gradient.
     recent: VecDeque<(f32, f32)>,
     pub descended: f32,
-    /// Highest point since the last descent was counted.
-    high: Option<f32>,
     pub highest: Option<f32>,
     /// Since the first movement, with every stop; not while paused by hand.
     pub elapsed_ms: u32,
@@ -217,7 +215,7 @@ impl Ride {
         }
         if self.stage != Stage::Going {
             // Whatever is done meanwhile is not part of the ride: no climbing, no jump at the end of it.
-            (self.level, self.low, self.high) = (None, None, None);
+            (self.level, self.slope) = (None, Slope::Unknown);
             self.recent.clear();
             self.rise.clear();
             return;
@@ -253,13 +251,13 @@ impl Ride {
         // For the climbing the pressure alone, without the slow correction, which would add up.
         let Some(h) = self.pressure_height.or(self.height) else { return };
         let pressure = self.pressure_height.is_some();
-        let noise = if pressure { 2.0 } else { 6.0 };
+        // The height of the satellites wanders by several metres within minutes. With 6 m, that became 14 % too much climbing.
+        let noise = if pressure { 2.0 } else { 10.0 };
         // Nobody rides up faster than this. It is the satellites finding their feet, or the change from their
         // height to that of the pressure, which can be 200 m apart: go on from there without counting it.
         let jump = self.level.replace((now, h, pressure)).is_some_and(|(t, o, p)| p != pressure || (h - o).abs() > 10.0 + passed(now, t) as f32 * 0.004);
         if jump {
-            self.low = None;
-            self.high = None;
+            self.slope = Slope::Unknown;
             self.recent.clear();
             self.rise.clear();
         }
@@ -268,20 +266,8 @@ impl Ride {
         while self.rise.len() > 2 && passed(now, self.rise[1].0) > 60_000 {
             self.rise.pop_front();
         }
-        let high = self.high.get_or_insert(h);
-        if h > *high {
-            *high = h;
-        } else if *high - h > noise {
-            self.descended += *high - h;
-            *high = h;
-        }
-        let low = self.low.get_or_insert(h);
-        if h < *low {
-            *low = h;
-        } else if h - *low > noise {
-            self.climbed += h - *low;
-            *low = h;
-        }
+        let more = self.slope.go(h, noise);
+        if more > 0.0 { self.climbed += more } else { self.descended -= more }
         self.recent.push_back((self.metres, h));
         while self.recent.len() > 2 && self.metres - self.recent[1].0 > 80.0 {
             self.recent.pop_front();

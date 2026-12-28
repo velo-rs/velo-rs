@@ -161,7 +161,7 @@ impl App<'_> {
     }
     /// Somebody has tried one code after the other. The page stays off until it is wanted again.
     pub fn on_guessing(&mut self, now: u32) {
-        self.set(crate::dev::Setting::DebugPage, false);
+        self.set(crate::dev::Setting::WebPage, false);
         self.play(Sound::Note);
         self.say("Too many codes. Web page off.", now);
     }
@@ -307,13 +307,13 @@ mod tests {
     #[test]
     fn a_new_visitor_is_announced_once() {
         let mut a = App::new(vec![], None);
-        a.set(crate::dev::Setting::DebugPage, true);
+        a.set(crate::dev::Setting::WebPage, true);
         a.on_visitor("192.168.1.20", 0);
         assert!(a.message.as_ref().is_some_and(|m| m.0.contains("192.168.1.20")));
         a.message = None;
         a.on_visitor("192.168.1.20", 5000);
         assert!(a.message.is_none() && a.visitors.len() == 1);
         a.on_guessing(6000);
-        assert!(!a.debugging() && a.visitors.is_empty() && a.message.is_some());
+        assert!(!a.web_page_on() && a.visitors.is_empty() && a.message.is_some());
     }
 }

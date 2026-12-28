@@ -577,7 +577,7 @@ pub(crate) mod tests {
         // The time of arrival is now and the time that is left.
         for a in &metric {
             let minutes = |f| minutes(a, f);
-            assert!((10..60).contains(&minutes(TimeToGo)) && minutes(Arrival) == minutes(Clock) + minutes(TimeToGo));
+            assert!((5..60).contains(&minutes(TimeToGo)) && minutes(Arrival) == minutes(Clock) + minutes(TimeToGo));
             assert_eq!((reads(a, Arrival).1, reads(a, TimeToGo).1), ("ARRIVAL", "TIME LEFT"));
         }
         // Nothing was left out, and the others are no figures.

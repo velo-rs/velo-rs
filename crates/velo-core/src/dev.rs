@@ -28,7 +28,7 @@ pub enum Setting {
     /// What the map, the GPS and the touchscreen are doing.
     Details,
     /// The page for a browser on the same Wi-Fi.
-    DebugPage,
+    WebPage,
     /// Keep the log as a file on the storage chip.
     Log,
     /// A made-up ride instead of the GPS.
@@ -225,13 +225,13 @@ mod tests {
     #[test]
     fn only_harmless_switches_are_kept() {
         let mut s = Settings::default();
-        s.set(Setting::DebugPage, true);
+        s.set(Setting::WebPage, true);
         s.set(Setting::Night, true);
         let mut t = Settings::default();
         t.restore(s.kept());
-        assert!(t.on(Setting::Night) && !t.on(Setting::DebugPage) && t.on(Setting::AutoZoom));
+        assert!(t.on(Setting::Night) && !t.on(Setting::WebPage) && t.on(Setting::AutoZoom));
         t.restore(u32::MAX);
-        assert!(!t.on(Setting::DebugPage) && !t.on(Setting::Demo));
+        assert!(!t.on(Setting::WebPage) && !t.on(Setting::Demo));
     }
 
     #[test]

@@ -5,6 +5,8 @@ use esp_idf_svc::netif::{EspNetif, NetifStack};
 use esp_idf_svc::sys::*;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
+use crate::*;
+use velo_core::fake::DEMO_MAP;
 use velo_core::net::{Network, Secret};
 
 pub const NAME: &str = "Emulator";
@@ -52,6 +54,7 @@ pub fn trial() -> Result<String, String> {
     drop(a);
     let came = other.join().unwrap_or(false);
     drop(small);
+    // SAFETY: each of them comes from the same allocator, and is given back once.
     taken.into_iter().for_each(|p| unsafe { heap_caps_free(p) });
     crate::heap::short();
     let after = free(MALLOC_CAP_SPIRAM);
@@ -215,4 +218,110 @@ mod pretended {
             self.on = None;
         }
     }
+}
+
+/// What goes wrong when `tools/test_emulator.py` asks for it, by a drag that no finger makes: from the first corner to this row.
+pub fn trouble(row: i32, u: &mut Unit) -> bool {
+    match row {
+        319 => panic!("a crash, as asked for"),
+        318 => {
+            use_up(3300 << 10);
+            log!("memory used up, free {:?} KB", free_kb());
+        }
+        316 => {
+            use_up(0);
+            log!("nothing left, free {:?} KB", free_kb());
+            u.app.dirty = true;
+        }
+        314 | 313 => {
+            let most = in_pieces(if row == 314 { 64 << 10 } else { 0 });
+            log!("memory {}, free {:?} KB, largest piece {}", if row == 314 { "in pieces" } else { "whole again" }, free_kb(), most >> 10);
+        }
+        315 => {
+            log!("standing still, as asked for");
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+        // Ways in Innsbruck and around Annecy.
+        317 => {
+            use velo_core::{geo::Pt, roads::{Goal, Rider}};
+            for (a, b) in [((47.265, 11.39), (47.283, 11.505)), ((47.265, 11.39), (47.22, 11.38)), ((47.255, 11.33), (47.3, 11.49)), ((45.9, 6.13), (45.88, 6.32)), ((45.9, 6.13), (46.05, 6.32)), ((45.9, 6.13), (47.0, 6.13))] {
+                let who = Rider { at: Pt::from_lat_lon(a.0, a.1), course: None, taste: Default::default() };
+                u.net.send(Cmd::Desk(Request::FindWay(u32::MAX, who, Goal::To(Pt::from_lat_lon(b.0, b.1)), Default::default())));
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The wired card ignores the password. Saving a synthetic one exercises the flash settings on reboot.
+#[cfg(not(feature = "bluetooth"))]
+pub fn first_settings(u: &mut Unit, careful: bool) {
+    let c = velo_core::net::Config { network: Some((NAME.into(), Secret("emulator credential".into()))), brightness: 60, ..Default::default() };
+    if !careful {
+        if let Err(e) = u.settings.save(&c) {
+            log!("emulator settings: {e}");
+        }
+    }
+    u.app.restore(c);
+}
+
+/// The rehearsal, and then the web page: there is no other way in.
+pub fn begin(u: &mut Unit, mut frame: Frame, careful: bool) -> Frame {
+    if cfg!(feature = "bluetooth") {
+        return frame;
+    }
+    if !careful {
+        rehearse(u, &mut frame);
+    }
+    u.app.set(velo_core::dev::Setting::WebPage, true);
+    // There are no satellites in the emulator.
+    u.app.set(velo_core::dev::Setting::Demo, true);
+    frame
+}
+
+/// Draws the self-test and prints its checksums, to compare with the PC.
+#[inline(never)]
+fn rehearse(u: &mut Unit, frame: &mut Frame) {
+    // SAFETY: reads a pointer the system keeps valid.
+    let slot = unsafe { esp_ota_get_running_partition().as_ref() };
+    println!("running from {:#x}", slot.map_or(0, |p| p.address));
+    let Some(l) = u.library.clone() else { return };
+    let Some(name) = l.list().into_iter().map(|m| m.name).find(|n| n != DEMO_MAP) else { return println!("no map for the self-test") };
+    let (Ok(map), route) = (l.open(&name), l.route_in(&name)) else { return println!("the map does not open") };
+    let before = stack_left();
+    let mut app = new_app(Atlas::new(vec![map]), route);
+    velo_core::selftest::run(&mut app, frame.pixels_mut(), |n, crc| println!("screen {n:2} {crc:08x}"));
+    println!("stack never used: {} bytes before, {} after, an app has {}, free {:?} KB", before, stack_left(), std::mem::size_of::<App>(), free_kb());
+    println!("self-test finished");
+    if let Err(e) = rehearse_ride(&l) {
+        println!("ride: failed: {e}");
+    }
+}
+
+/// A ride from the first line of its log to the FIT file, on the real file system.
+#[inline(never)]
+fn rehearse_ride(l: &Library) -> Result<(), String> {
+    use velo_core::log::{point, totals, Point};
+    let start = 1_784_014_380;
+    let mut ride = velo_core::ride::Ride::default();
+    let mut slowest = 0;
+    for part in 0..20u32 {
+        let mut lines = Vec::new();
+        for i in part * 30..(part + 1) * 30 {
+            (ride.metres, ride.moving_ms, ride.elapsed_ms) = (i as f32 * 8.0, i * 1000, i * 1000);
+            lines.extend(point(&Point { at: start + i, pos: velo_core::geo::Pt::from_lat_lon(46.0 + i as f64 * 7e-5, 7.0), mps: 8.0, height: Some(500.0), celsius: Some(20), metres: ride.metres, ..Default::default() }));
+        }
+        lines.extend(totals(start + part * 30 + 29, &ride));
+        let t = now_ms();
+        l.append_log([&lines])?;
+        slowest = slowest.max(now_ms() - t);
+    }
+    let log = l.read_log().ok_or("no log")?;
+    let t = now_ms();
+    let name = l.end_log(true, 7200)?.ok_or("no file")?;
+    println!("ride: {} points, {} m, slowest line {slowest} ms, file {name} in {} ms, log gone {}", log.points, log.totals.lap.metres, now_ms() - t, l.read_log().is_none());
+    let t = now_ms();
+    println!("ride: {:?} in {} ms", l.rides().first(), now_ms() - t);
+    Ok(())
 }

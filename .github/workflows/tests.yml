@@ -38,7 +38,7 @@ jobs:
       # The firmware that most people install does without the developer options.
       - name: Tests of the standard build
         run: |
-          cargo test --locked --profile strict -p velo-core -p library -p debug-page --no-default-features
+          cargo test --locked --profile strict -p velo-core -p library -p web-page --no-default-features
           cargo test --locked --profile strict -p sim --no-default-features --test riders
 
   # Rides, random users, damaged files and searches on a small map from OpenStreetMap, with the program of the unit.

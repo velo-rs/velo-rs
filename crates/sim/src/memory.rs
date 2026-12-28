@@ -71,7 +71,7 @@ fn look(n: usize) {
         return;
     }
     let t = std::backtrace::Backtrace::force_capture().to_string();
-    let ours = |l: &&str| ["velo_core::", "library::", "debug_page::", "sim::"].iter().any(|c| l.contains(c)) && !l.contains("sim::memory") && !l.contains("alloc::");
+    let ours = |l: &&str| ["velo_core::", "library::", "web_page::", "sim::"].iter().any(|c| l.contains(c)) && !l.contains("sim::memory") && !l.contains("alloc::");
     let from: Vec<String> = t.lines().filter(ours).take(4).map(|l| l.trim().split_once(": ").map_or(l, |l| l.1).chars().take(110).collect()).collect();
     if from.first().is_some_and(|f| !f.contains("sim::")) {
         let mut s = SEEN.lock().unwrap();

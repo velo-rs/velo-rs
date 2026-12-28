@@ -1,6 +1,5 @@
-//! Where the processor spends its time. A thousand times a second the system's clock interrupts whatever runs on each core;
-//! while a profile is taken, every second time the place that was interrupted is noted, with the task it belongs to. For
-//! developers: `tools/profile.py` starts it over the web page and puts names to the places.
+//! Where the processor spends its time. 250 times a second the system's clock interrupts whatever runs on each core; while a
+//! profile is taken, the place that was interrupted is noted, with the task it belongs to. For developers: `tools/profile.py` starts it over the web page and puts names to the places.
 use esp_idf_svc::sys::*;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst};
@@ -8,13 +7,12 @@ use std::sync::Mutex;
 
 const TASKS: usize = 48;
 const NAME: usize = 12;
-/// Two cores for half a minute.
+/// Two cores for a minute.
 const MOST: usize = 30_000;
 
 /// Four words for each: the place and the task, and three levels of who called that.
 static TO: AtomicPtr<[u32; 4]> = AtomicPtr::new(null_mut());
 static COUNT: AtomicUsize = AtomicUsize::new(0);
-static TICKS: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 static SEEN: [AtomicPtr<tskTaskControlBlock>; TASKS] = [const { AtomicPtr::new(null_mut()) }; TASKS];
 static NAMES: [[AtomicU32; NAME / 4]; TASKS] = [const { [const { AtomicU32::new(0) }; NAME / 4] }; TASKS];
 static BUFFER: Mutex<Vec<[u32; 4]>> = Mutex::new(Vec::new());
@@ -23,7 +21,7 @@ static BUFFER: Mutex<Vec<[u32; 4]>> = Mutex::new(Vec::new());
 unsafe extern "C" fn tick() {
     let core = esp_idf_svc::hal::cpu::core() as usize & 1;
     let to = TO.load(Relaxed);
-    if to.is_null() || TICKS[core].fetch_add(1, Relaxed) % 2 == 1 {
+    if to.is_null() {
         return;
     }
     let task = xTaskGetCurrentTaskHandleForCore(core as i32);

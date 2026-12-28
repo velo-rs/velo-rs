@@ -895,7 +895,7 @@ Select **Settings > Preferences**. These settings are the same for all profiles.
 | **Clock** | 24 or 12 hours. |
 | **Time zone** | **Where I am** follows your position and summer time. You can also choose a city. |
 | **Ride start** | **Manual** waits for **Start**. **Automatic** records when you move. |
-| **Auto power-off** | Turns the unit off after 30 minutes or one hour without use. It stays on while charging. |
+| **Auto power-off** | Turns the unit off after 30 minutes or one hour without use. It stays on while charging, and while you pedal on a trainer. |
 
 ### Saving your setup
 
@@ -933,6 +933,7 @@ You can use the unit while it charges. If it is off, the charge appears for ten 
 **Settings > Battery** shows how much the unit uses, how long it will last, and what takes how much. It needs about an hour to know.
 
 - Lower the brightness, or leave **Auto** on.
+- Leave the unit alone during a break. After two minutes the light goes down to a third. It comes back when you ride on, touch the screen or press a button.
 - Keep Wi-Fi off while you ride.
 - Set **Auto power-off** if you tend to forget the unit.
 

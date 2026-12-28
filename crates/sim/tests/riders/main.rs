@@ -108,7 +108,7 @@ impl Rider {
                     let z = zones::find(include_bytes!("../../../../tools/zones.bin"), p).unwrap();
                     app.on_net(NetEvent::Zone(z), now);
                 }
-                Request::DebugPage(code) => rides::Web::switch(&mut self.web, code, &self.library, app, now),
+                Request::WebPage(code) => rides::Web::switch(&mut self.web, code, &self.library, app, now),
                 r if Desk::takes(&r) && !(self.slow && matches!(r, Request::FindWay(..))) => self.desk.answer(r, &mut |_| Err("offline".into()), |e| app.on_net(e, now)),
                 r => self.pending.push(r),
             }

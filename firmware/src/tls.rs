@@ -4,7 +4,7 @@
 //! warns about that the first time. It remembers the answer for as long as the certificate stays the same. Therefore the key
 //! comes from the one that seals the Wi-Fi password, and nothing in the certificate depends on when it is made: with the same
 //! number in the network it is the same after every start, and there is nothing more to keep.
-use debug_page::{Cipher, Lock};
+use web_page::{Cipher, Lock};
 use esp_idf_svc::sys::*;
 use std::ffi::{c_int, c_uchar, c_uint, c_void, CStr};
 use std::io::{Error, ErrorKind, Read, Result, Write};

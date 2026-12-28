@@ -586,7 +586,7 @@ fn the_ride_is_never_the_one_file_too_many() {
     for m in atlas.maps() {
         assert!(m.tile_bytes(0, m.levels[0].tx0 + 1, m.levels[0].ty0 + 1).is_some() || m.levels[0].cols > 0);
     }
-    assert_eq!(l.files.state.lock().unwrap().open.len(), OPEN_FILES);
+    assert_eq!(l.files.open_now(), OPEN_FILES);
     // A region is on its way, with the names of its peaks.
     let mut draft = l.create("new region").unwrap();
     draft.write_all(&[0; 9000]).unwrap();

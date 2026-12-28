@@ -39,6 +39,9 @@ pub(crate) struct Watch {
 
 /// So soon after a page has opened, nobody has read it.
 const HASTY_MS: u32 = 300;
+/// Two minutes without anything moving are a break and no traffic light. Then the light is low, but not below so many thousandths.
+const REST_MS: u32 = 120_000;
+const REST_LEAST: u16 = 80;
 /// What someone needs to know who touches the locked glass.
 pub(crate) const UNLOCK: &str = "Hold lower right to unlock";
 
@@ -480,7 +483,7 @@ impl<'a> App<'a> {
             Ask::Wifi | Ask::Web => {
                 self.wifi_on();
                 if a == Ask::Web {
-                    self.set(Setting::DebugPage, true);
+                    self.set(Setting::WebPage, true);
                 }
                 self.watch.radio = true;
                 self.save_soon();
@@ -545,10 +548,19 @@ impl<'a> App<'a> {
         self.step_phone(now);
         // The last speed says nothing once the receiver is silent, as it is in a garage.
         let fresh = self.fix_at.is_some_and(|t| passed(now, t) < 10_000);
-        let riding = fresh && self.pos.is_some() && self.fix.speed_mps > 1.5;
-        if riding || self.in_demo() || self.debugging() || self.progress.is_some() || self.charge.is_some() || self.battery.is_some_and(|b| b.1) {
+        let faster = |mps: f32| fresh && self.pos.is_some() && self.fix.speed_mps > mps;
+        // On a trainer only the sensors know.
+        let body = self.sensors.body(now);
+        let pedals = body.cadence.is_some_and(|c| c > 0) || body.watts.is_some_and(|w| w > 0) || self.sensors.speed(now).is_some_and(|v| v > 0.6);
+        // Whoever pushes the bike is slower than that.
+        if pedals || faster(0.6) {
+            self.still = Some(now);
+        }
+        if faster(1.5) || pedals || self.in_demo() || self.web_page_on() || self.progress.is_some() || self.charge.is_some() || self.battery.is_some_and(|b| b.1) {
             self.stood = Some(now);
         }
+        let still = (*self.still.get_or_insert(now)).max(self.stood.unwrap_or(0));
+        self.resting = passed(now, still) > REST_MS && self.alert.is_none() && self.message.is_none();
         // Dark colours after sunset.
         if self.opt(Opt::Colours) == 2 {
             if let Some(d) = self.dark_outside().filter(|d| *d != self.settings.on(Setting::Night)) {
@@ -567,6 +579,11 @@ impl<'a> App<'a> {
         }
     }
 
+    /// Fingers do nothing but show how to unlock it.
+    pub fn glass_locked(&self) -> bool {
+        self.locked
+    }
+
     /// What the light sensor asks for, in percent.
     pub fn on_light(&mut self, percent: u8, now: u32) {
         self.eye.see(percent, now);
@@ -574,6 +591,9 @@ impl<'a> App<'a> {
     /// The backlight to use, in thousandths. It may jump; the display glides there.
     pub fn backlight(&self) -> u16 {
         let by_itself = self.eye.level().filter(|_| self.settings.on(Setting::AutoLight));
-        by_itself.map_or(self.brightness as u16 * 10, |l| (l * 10.0) as u16)
+        let level = by_itself.map_or(self.brightness as u16 * 10, |l| (l * 10.0) as u16);
+        // The light takes more than all the rest. During a break a third of it is enough to find the unit and to read the time;
+        // it never goes out, and never below what can be read at night.
+        if self.resting { level.min((level / 3).max(REST_LEAST)) } else { level }
     }
 }

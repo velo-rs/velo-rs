@@ -83,7 +83,7 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           mkdir -p dist/licenses
           cp "$VELO_OUTPUT/velo-fw.bin" "$VELO_OUTPUT/velo-page.bin" "$VELO_OUTPUT/velo-fw-$version.elf" LICENSE README.md dist/
-          cp crates/velo-core/fonts/OFL*.txt crates/velo-core/icons/LICENSE-Material-Symbols.txt dist/licenses/
+          cp "$VELO_OUTPUT/LIBRARIES.txt" crates/velo-core/fonts/OFL*.txt crates/velo-core/icons/LICENSE-Material-Symbols.txt dist/licenses/
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.ref_type == 'tag'

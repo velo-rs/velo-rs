@@ -1,14 +1,25 @@
 //! Reads the touch panel about 60 times a second, on its own thread so that a tap during a slow frame is
-//! never missed.
+//! never missed. Less often while nobody touches it: the first finger then waits a moment that nobody feels.
 use crate::board::*;
 use crate::{now_ms, Event};
 use esp_idf_svc::sys::*;
 use library::post::Sender;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 use velo_core::touch::{fingers, REPORT};
+use velo_core::units::passed;
 use velo_core::{SCREEN_H, SCREEN_W};
 
 const TIMEOUT_MS: i32 = 50;
+
+/// Between two looks: while somebody uses it, some seconds after the last finger, and while a finger can do nothing.
+const LOOK_MS: [u64; 3] = [16, 32, 60];
+const USED_MS: u32 = 5000;
+static CALM: AtomicBool = AtomicBool::new(false);
+/// The glass is locked, or dark. A finger still counts, for the light and for the word on how to unlock it.
+pub fn calm(on: bool) {
+    CALM.store(on, Relaxed);
+}
 
 struct Panel(i2c_master_dev_handle_t);
 // SAFETY: the handle is used by one thread only, the one it is moved to.
@@ -71,8 +82,10 @@ pub fn start(tx: Sender<Event>) {
         let mut last = 0;
         let mut most = 0;
         let mut errors = 0u32;
+        let mut used = now_ms();
         loop {
-            std::thread::sleep(Duration::from_millis(16));
+            let pace = if CALM.load(Relaxed) { 2 } else { (passed(now_ms(), used) > USED_MS) as usize };
+            std::thread::sleep(Duration::from_millis(LOOK_MS[pace]));
             match panel.read() {
                 Ok(b) => {
                     let (p, n) = fingers(&b, SCREEN_W as i32, SCREEN_H as i32);
@@ -81,7 +94,7 @@ pub fn start(tx: Sender<Event>) {
                         crate::log!("touch: {n} finger(s) seen, report {b:02x?}");
                     }
                     if n > 0 || last > 0 {
-                        last = n;
+                        (last, used) = (n, now_ms());
                         if tx.send(Event::Touch(p, n, now_ms())).is_err() {
                             return;
                         }

@@ -298,8 +298,8 @@ fn convert<'a>(from: &Mutex<Receiver<Raw<'a>>>, to: &Sender<Ready<'a>>, work: &S
             break;
         }
         // The system's housekeeping runs only when nobody else wants to; a few times a second is enough for it.
-        if clock() - rested > 200_000 {
-            std::thread::sleep(Duration::from_millis(1));
+        if clock() - rested > 400_000 {
+            std::thread::sleep(Duration::from_millis(4));
             rested = clock();
         }
     }

@@ -2,7 +2,7 @@
 use crate::board::*;
 use esp_idf_svc::sys::*;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering::Relaxed};
 use velo_core::{SCREEN_H, SCREEN_W};
 
 /// Rows per transfer: 19,200 bytes, the size already proven on this panel.
@@ -18,10 +18,13 @@ static GOAL: AtomicU32 = AtomicU32::new(0);
 static LEVEL: AtomicU32 = AtomicU32::new(0);
 const GLIDE_US: u64 = 10_000;
 
-/// Runs a hundred times a second, however long a picture takes to draw, so that the light never jumps.
+/// Runs a hundred times a second while the light changes, however long a picture takes to draw, so that it never jumps.
+static TIMER: AtomicPtr<esp_timer> = AtomicPtr::new(null_mut());
 unsafe extern "C" fn glide(_: *mut core::ffi::c_void) {
     let (now, goal) = (LEVEL.load(Relaxed), GOAL.load(Relaxed));
-    if now != goal {
+    if now == goal {
+        esp_timer_stop(TIMER.load(Relaxed));
+    } else {
         let next = velo_core::light::glide(now, goal);
         LEVEL.store(next, Relaxed);
         ledc_set_duty(ledc_mode_t_LEDC_LOW_SPEED_MODE, ledc_channel_t_LEDC_CHANNEL_0, next);
@@ -63,7 +66,7 @@ impl Display {
             }))?;
             let mut timer: esp_timer_handle_t = null_mut();
             esp!(esp_timer_create(&esp_timer_create_args_t { callback: Some(glide), name: c"light".as_ptr(), skip_unhandled_events: true, ..Default::default() }, &mut timer))?;
-            esp!(esp_timer_start_periodic(timer, GLIDE_US))?;
+            TIMER.store(timer, Relaxed);
             let high = [LCD_AUX[0], LCD_AUX[1], LCD_RD];
             esp!(gpio_config(&gpio_config_t {
                 pin_bit_mask: high.iter().fold(0, |m, p| m | 1u64 << p),
@@ -116,9 +119,18 @@ impl Display {
         }
     }
 
-    /// 0 to 1000. The light gets there within half a second.
+    /// 0 to 1000. The light gets there within half a second. To be said again and again: should the timer stop in the very
+    /// moment in which there is a new goal, the next call starts it.
     pub fn backlight(&mut self, thousandths: u16) {
-        GOAL.store(thousandths.min(1000) as u32 * 1023 / 1000, Relaxed);
+        let goal = thousandths.min(1000) as u32 * 1023 / 1000;
+        GOAL.store(goal, Relaxed);
+        let timer = TIMER.load(Relaxed);
+        // SAFETY: `new` has made the timer, and nobody deletes it. Starting one that runs only gives an error.
+        unsafe {
+            if goal != LEVEL.load(Relaxed) && !esp_timer_is_active(timer) {
+                esp_timer_start_periodic(timer, GLIDE_US);
+            }
+        }
     }
 
     /// Sends a whole frame, and returns when the buffer may be drawn on again.
@@ -128,7 +140,7 @@ impl Display {
             // SAFETY: `rows` is DMA-capable memory and outlives the transfer, because this waits for it.
             unsafe {
                 if esp_lcd_panel_draw_bitmap(self.panel, 0, y0, SCREEN_W as i32, y1, rows.as_ptr() as *const _) == ESP_OK {
-                    xQueueSemaphoreTake(self.done, 1000);
+                    xQueueSemaphoreTake(self.done, configTICK_RATE_HZ);
                 }
             }
         }

@@ -163,7 +163,7 @@ impl ServerCertVerifier for Itself {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use debug_page::{Cipher, Door, Hub};
+    use web_page::{Cipher, Door, Hub};
     use rustls::{ServerConfig, ServerConnection};
     use std::mem::ManuallyDrop;
     use std::net::TcpListener;
@@ -251,7 +251,7 @@ mod tests {
         hub.version("velo-rs test".into());
         let t = std::thread::spawn({
             let stop = stop.clone();
-            move || debug_page::serve(door(l), "123456", hub, stop, || {}).unwrap()
+            move || web_page::serve(door(l), "123456", hub, stop, || {}).unwrap()
         });
         let to = |scheme: &str| Address::new(&format!("{scheme}127.0.0.1:{port}/123456")).unwrap();
         let says = |a: &Address, extra: &str| -> Result<String> {

@@ -626,7 +626,7 @@ fn the_times_in_it_are_those_of_the_unit() {
             r.a.set_opt(Opt::Sleep, choice);
             r.a.on_battery(80, charging);
             let off = r.until(0.0, |r| r.asked.contains(&Request::SwitchOff) || charging && r.now > NOW + 3_990_000);
-            says("Turns the unit off after 30 minutes or one hour without use. It stays on while charging.", if charging { 66.5 } else { minutes }, 0.6, off / 60.0);
+            says("Turns the unit off after 30 minutes or one hour without use. It stays on while charging, and while you pedal on a trainer.", if charging { 66.5 } else { minutes }, 0.6, off / 60.0);
         }
     }
 }

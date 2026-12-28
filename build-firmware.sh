@@ -22,7 +22,8 @@ docker run --rm -v "$PWD":/work -v velo-rs-registry:/opt/rust/cargo/registry -w 
     --min-rev-full 0 --max-rev-full 99 -o /work/$DEST/velo-fw.bin "$APP" &&
   xtensa-esp32s3-elf-nm --defined-only -j "$APP" | sort -u > /work/$DEST/velo-fw.symbols &&
   python3 -I /work/tools/atomics.py "$APP" >> /work/$DEST/velo-fw.symbols &&
+  python3 -I /work/tools/licenses.py "$APP" /work/$DEST/LIBRARIES.txt &&
   : kept to read crash reports of this version with &&
   cp "$APP" "/work/$DEST/velo-fw-$(sed -n "0,/^version = /s/^version = \"\(.*\)\"/\1/p" Cargo.toml).elf"'
-python3 -I tools/pack_page.py crates/debug-page/src/page.html firmware/Cargo.toml "$DEST/velo-page.bin"
+python3 -I tools/pack_page.py crates/web-page/src/page.html firmware/Cargo.toml "$DEST/velo-page.bin"
 python3 -I tools/check_image.py "$DEST/velo-fw.bin" firmware "$DEST/velo-fw.symbols" "$VARIANT" "firmware/$TARGET"

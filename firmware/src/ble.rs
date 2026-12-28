@@ -215,6 +215,24 @@ struct Driver {
     phone: Phone,
 }
 
+/// A sensor speaks once to four times a second, and each meeting keeps both radios awake: once it has answered everything, eight
+/// to ten of them a second are enough. One that has asked for fewer keeps what it has.
+fn calm(conn: u16) {
+    // SAFETY: the stack fills in the one, for which zeros are fine, and copies the other.
+    let r = undisturbed(|| unsafe {
+        let mut is: ble_gap_conn_desc = std::mem::zeroed();
+        if ble_gap_conn_find(conn, &mut is) != 0 || is.conn_itvl >= 80 {
+            return 0;
+        }
+        // In steps of 1.25 and 10 ms.
+        let p = ble_gap_upd_params { itvl_min: 80, itvl_max: 100, latency: is.conn_latency, supervision_timeout: is.supervision_timeout.max(600), min_ce_len: 0, max_ce_len: 0 };
+        ble_gap_update_params(conn, &p)
+    });
+    if r != 0 {
+        log!("bluetooth: a sensor stays at its pace ({r})");
+    }
+}
+
 impl Driver {
     fn tell(&self, e: SensorEvent) {
         let _ = self.events.send(Event::Sensor(e));
@@ -318,6 +336,7 @@ impl Driver {
         l.asked_at = clock();
         if l.asked.is_none() {
             log!("bluetooth: a sensor has answered everything after {} ms", (l.asked_at - l.since) / 1000);
+            calm(l.conn);
         }
         let (conn, null) = (l.conn, std::ptr::null_mut());
         // SAFETY: the stack copies what is written; the callbacks are plain functions.

@@ -106,7 +106,7 @@ The unit has room for two firmwares. vélo-rs writes only to the second one and 
 | Document | What it is about |
 | --- | --- |
 | [Manual](docs/MANUAL.md) | How to use the unit. |
-| [Developing](docs/DEVELOPING.md) | How the project is laid out, built, tested and released. |
+| [Developing](docs/DEVELOPING.md) | How it works, and how it is laid out, built, tested and released. |
 | [Demo maps](demo/README.md) | How to make a map to try it with. |
 | [Version history](docs/HISTORY.md) | What each version brought. |
 
@@ -126,7 +126,7 @@ The code of this project is dedicated to the public domain under [CC0 1.0 Univer
 | Text and figures | Inter and Barlow Condensed, in `crates/velo-core/fonts/` | SIL Open Font Licence |
 | Most icons | Google's [Material Symbols](https://fonts.google.com/icons), in [crates/velo-core/icons/](crates/velo-core/icons/README.md) | Apache License 2.0 |
 | Signs of apps in messages | [Simple Icons](https://simpleicons.org) 16.41.0 | CC0 1.0. App names and logos are trademarks of their owners. |
-| QR code of the web page's address | [QR Code generator library](https://www.nayuki.io/page/qr-code-generator-library), © Project Nayuki | MIT Licence |
+| Libraries in the firmware: Espressif's ESP-IDF with what it brings, Rust packages, and Project Nayuki's [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) | Their authors, each named in `licenses/LIBRARIES.txt` of a [release](docs/DEVELOPING.md#making-a-release) | MIT, Apache 2.0, BSD, Zlib and similar |
 | Ferris the crab | Drawn by Karen Rustad Tölva. The one on the start screen is drawn anew from the unit's own shapes. | CC0 |
 | Chinese, Japanese and Korean letters | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) 2.004. Not included: the unit downloads them if you want them. | SIL Open Font Licence |
 | Emoji | [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) 2.047. Not included either. | SIL Open Font Licence |

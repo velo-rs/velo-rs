@@ -14,7 +14,7 @@ developer = ["velo-core/developer"]
 
 [dependencies]
 velo-core = { path = "../velo-core", default-features = false }
-debug-page = { path = "../debug-page", features = ["page-inside"] }
+web-page = { path = "../web-page", features = ["page-inside"] }
 library = { path = "../library" }
 maps = { path = "../maps" }
 png = "0.17"

@@ -160,7 +160,7 @@ impl<'a> App<'a> {
                 v.push(head("Connections"));
                 v.push(go("Phone", self.phone_text(), Page::Phone).with(Mark::Icon(Icon::Phone)));
                 v.push(go("Wi-Fi", self.wifi_text(), Page::Wifi).with(Mark::Icon(Icon::Wifi)));
-                v.push(go("Web page", if self.debugging() { "On".into() } else { "Off".into() }, Page::Web).with(Mark::Icon(Icon::Web)));
+                v.push(go("Web page", if self.web_page_on() { "On".into() } else { "Off".into() }, Page::Web).with(Mark::Icon(Icon::Web)));
                 v.push(go("USB", String::new(), Page::Cable).with(Mark::Icon(Icon::Usb)));
                 v.push(head("System"));
                 v.push(button("Turn off", true, Act::SwitchOff).with(Mark::Icon(Icon::Power)));

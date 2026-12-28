@@ -47,9 +47,16 @@ fn open(port: u32, tx: i32, rx: i32, tx_buffer: i32) -> Result<(), EspError> {
     }
 }
 
+/// Waits for the first byte, and takes whatever has come with it. The driver itself would wait until the buffer is full, or
+/// nothing has come for the whole time: short waits, then, and a task that never sleeps.
 fn read(port: u32, buf: &mut [u8], wait_ms: u32) -> usize {
-    // SAFETY: the driver writes at most `buf.len()` bytes. One tick is one millisecond.
-    unsafe { uart_read_bytes(port, buf.as_mut_ptr() as *mut _, buf.len() as u32, wait_ms).max(0) as usize }
+    let ticks = (wait_ms * configTICK_RATE_HZ).div_ceil(1000);
+    // SAFETY: the driver writes at most as many bytes as it is told, and there is room for them.
+    let take = |b: &mut [u8], ticks| unsafe { uart_read_bytes(port, b.as_mut_ptr() as *mut _, b.len() as u32, ticks).max(0) as usize };
+    match take(&mut buf[..1], ticks) {
+        0 => 0,
+        n => n + take(&mut buf[n..], 0),
+    }
 }
 
 pub fn start(tx: Sender<Event>, asks: Receiver<Ask>) {
@@ -89,7 +96,7 @@ fn gps(tx: Sender<Event>) {
     // Its answers to what it has been told, for the log. They contain no places.
     let (mut line, mut answers, mut found) = (Vec::<u8>::new(), 0, false);
     loop {
-        let n = read(GPS_UART, &mut buf, 50);
+        let n = read(GPS_UART, &mut buf, 500);
         let now = now_ms();
         if n > 0 || !ON.load(Relaxed) {
             spoke = now;
@@ -153,7 +160,8 @@ fn nrf(tx: Sender<Event>, asks: Receiver<Ask>) {
     // In the emulator there is a co-processor only in the rehearsals that pretend to be one.
     while cfg!(feature = "emulator") && read(NRF_UART, &mut buf, 100) == 0 {}
     loop {
-        let n = read(NRF_UART, &mut buf, 10);
+        // What the co-processor says ends the wait. It is only for what this side has to do by itself.
+        let n = read(NRF_UART, &mut buf, if link.hurries() || !tones.is_empty() { 10 } else { 50 });
         let now = now_ms();
         if !told && now > 60_000 {
             told = true;

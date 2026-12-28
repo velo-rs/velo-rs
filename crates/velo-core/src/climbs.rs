@@ -6,6 +6,44 @@ use crate::raster::{rgb, Color};
 use crate::route::Route;
 use alloc::vec::Vec;
 
+/// Adds up climbing and descending, from each valley to the next peak. Heights are never quite steady, so a turn is one only
+/// when it has gone on for more than the noise. Up to there nothing is counted, and then all of it: small dips on the way up
+/// add nothing, however many there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Slope {
+    #[default]
+    Unknown,
+    /// Neither yet: the lowest and the highest so far.
+    Flat(f32, f32),
+    /// The highest point since it goes up, and the lowest since it goes down.
+    Up(f32),
+    Down(f32),
+}
+impl Slope {
+    /// The next height, in metres. What is to be added: climbed if it is more than nothing, descended if it is less.
+    pub fn go(&mut self, h: f32, noise: f32) -> f32 {
+        let (low, high) = match *self {
+            Slope::Unknown => (h, h),
+            Slope::Flat(low, high) => (low.min(h), high.max(h)),
+            Slope::Up(top) => (h.max(top), h.max(top)),
+            Slope::Down(bottom) => (h.min(bottom), h.min(bottom)),
+        };
+        let more = match *self {
+            Slope::Up(top) if h > top => h - top,
+            Slope::Down(bottom) if h < bottom => h - bottom,
+            _ if h - low >= noise => h - low,
+            _ if high - h >= noise => h - high,
+            Slope::Unknown | Slope::Flat(..) => {
+                *self = Slope::Flat(low, high);
+                return 0.0;
+            }
+            _ => return 0.0,
+        };
+        *self = if more > 0.0 { Slope::Up(h) } else { Slope::Down(h) };
+        more
+    }
+}
+
 pub(crate) const MIN_LENGTH: f32 = 500.0;
 pub(crate) const MIN_GRADE: f32 = 3.0;
 
@@ -155,6 +193,26 @@ pub(crate) mod tests {
             }
         }
         Route::new(String::new(), pts, ele, vec![])
+    }
+
+    #[test]
+    fn noise_on_a_climb_is_no_climbing() {
+        // 400 m up and 100 m down again, slowly, with a sensor that is up to 0.6 m off each time.
+        let (mut s, mut up, mut down, mut seed) = (Slope::default(), 0.0, 0.0, 7u32);
+        for i in 0..5000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 16) as f32 / 65_535.0 * 1.2 - 0.6;
+            let h = 300.0 + if i < 4000 { i as f32 * 0.1 } else { 400.0 - (i - 4000) as f32 * 0.1 };
+            let more = s.go(h + noise, 2.0);
+            if more > 0.0 { up += more } else { down -= more }
+        }
+        assert!((up - 400.0f32).abs() < 1.5 && (down - 100.0f32).abs() < 1.5, "{up} {down}");
+        // Smaller ups and downs are none at all, and a real dip counts on both sides.
+        let sum = |h: &[f32]| h.iter().fold((Slope::default(), 0.0, 0.0), |(mut s, up, down), h| {
+            let m = s.go(*h, 2.0);
+            (s, up + m.max(0.0), down - m.min(0.0))
+        });
+        assert_eq!((sum(&[10.0, 11.5, 10.0, 11.5, 10.0]).1, sum(&[10.0, 20.0, 17.0, 30.0, 29.0]).1, sum(&[10.0, 20.0, 17.0, 30.0, 29.0]).2), (0.0, 23.0, 3.0));
     }
 
     #[test]

@@ -231,7 +231,7 @@ class Unit:
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         asyncio.create_task(self.read(self.emulator.stdout))
         n = len(self.lines)
-        if not await self.says(r"debug page code", 90, n):
+        if not await self.says(r"web page code", 90, n):
             return False
         for _ in range(60):
             if self.emulator.returncode is not None:

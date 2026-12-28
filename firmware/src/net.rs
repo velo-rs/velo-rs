@@ -56,7 +56,7 @@ pub enum Cmd {
     /// The files with more letters.
     Letters,
     /// The code to use, 0 for a new one; `None` closes the page.
-    DebugPage(Option<u32>),
+    WebPage(Option<u32>),
     /// Something for `Desk`.
     Desk(Request),
     /// Answers once everything before it is done, so that the power can go.
@@ -78,7 +78,7 @@ impl Net {
             (desk.room, desk.small) = (crate::chip::room, crate::chip::small_room);
             desk.clock = Some(|| clock() as u32);
             let bluetooth = Bluetooth::new(events.clone());
-            let mut w = Worker { events, bluetooth, wanted: Task::default(), rx, later: VecDeque::new(), radio: Radio::new(sysloop), online: None, debug: None, page: None, secret, library, desk, lines: vec![], no_tops: false, used: 0, source: None };
+            let mut w = Worker { events, bluetooth, wanted: Task::default(), rx, later: VecDeque::new(), radio: Radio::new(sysloop), online: None, web: None, page: None, secret, library, desk, lines: vec![], no_tops: false, used: 0, source: None };
             #[cfg(feature = "bluetooth")]
             w.rehearse();
             loop {
@@ -130,7 +130,7 @@ pub struct Worker {
     online: Option<(String, String)>,
     /// What the web page's key is made from. It comes from the storage chip.
     secret: Option<[u8; 32]>,
-    debug: Option<u32>,
+    web: Option<u32>,
     /// Tells the running web page to stop.
     page: Option<Arc<AtomicBool>>,
     pub library: Option<Arc<Library>>,
@@ -177,7 +177,7 @@ impl Worker {
     #[cfg(feature = "bluetooth")]
     fn rehearse(&mut self) {
         match self.radio.join("", &Secret::default()) {
-            Ok(ip) => (self.online, self.debug) = (Some((crate::emulator::NAME.into(), ip)), Some(100_001)),
+            Ok(ip) => (self.online, self.web) = (Some((crate::emulator::NAME.into(), ip)), Some(100_001)),
             Err(e) => log!("net: {e}"),
         }
         self.open_page();
@@ -280,8 +280,8 @@ impl Worker {
                 let _ = done.try_send(());
             }
             Cmd::Desk(r) => self.desk(r, if self.online.is_some() { fetch } else { |_| Err("This needs Wi-Fi".into()) }),
-            Cmd::DebugPage(code) => {
-                self.debug = code;
+            Cmd::WebPage(code) => {
+                self.web = code;
                 self.close_page();
                 self.open_page();
             }
@@ -502,11 +502,11 @@ impl Worker {
     }
 
     fn open_page(&mut self) {
-        let (Some((_, ip)), Some(mut code)) = (self.online.clone(), self.debug) else { return };
+        let (Some((_, ip)), Some(mut code)) = (self.online.clone(), self.web) else { return };
         if code == 0 {
             // SAFETY: the hardware random number generator; the radio is on, so it is a true one.
             code = 100_000 + unsafe { esp_random() } % 900_000;
-            self.debug = Some(code);
+            self.web = Some(code);
             let _ = self.events.send(Event::Code(code));
         }
         let code = code.to_string();
@@ -523,27 +523,27 @@ impl Worker {
         let run = move || {
             let door = match door(&secret, &ip, &stop) {
                 Ok(d) => d,
-                Err(e) => return log!("debug page: {e}"),
+                Err(e) => return log!("web page: {e}"),
             };
             if stop.load(Relaxed) {
                 return;
             }
-            let _ = events.send(Event::Net(NetEvent::DebugPage(Some(format!("https://{ip}/{code}")))));
+            let _ = events.send(Event::Net(NetEvent::WebPage(Some(format!("https://{ip}/{code}")))));
             // The code goes on the screen only; the emulator has no screen to read.
             if cfg!(feature = "emulator") {
-                println!("debug page code {code}");
+                println!("web page code {code}");
             }
-            log!("debug page: open");
-            let _ = debug_page::serve(door, &code, HUB.clone(), stop.clone(), || crate::tell_stack("page"));
+            log!("web page: open");
+            let _ = web_page::serve(door, &code, HUB.clone(), stop.clone(), || crate::tell_stack("page"));
             if !stop.load(Relaxed) {
-                log!("debug page: closed after too many wrong codes");
+                log!("web page: closed after too many wrong codes");
                 let _ = events.send(Event::Guessing);
             }
         };
         const STACK: usize = 28 << 10;
         let _set = thread_outside(c"page", STACK, crate::SEARCH as u8, Some(Core::Core0));
         if let Err(e) = std::thread::Builder::new().stack_size(STACK).spawn(run) {
-            log!("debug page: {e}");
+            log!("web page: {e}");
         }
     }
     fn close_page(&mut self) {
@@ -556,7 +556,7 @@ impl Worker {
 }
 
 /// The ports of the web page and its encryption. The page before may still have to finish an answer.
-fn door(secret: &[u8; 32], ip: &str, stop: &Arc<AtomicBool>) -> std::io::Result<debug_page::Door> {
+fn door(secret: &[u8; 32], ip: &str, stop: &Arc<AtomicBool>) -> std::io::Result<web_page::Door> {
     let ip: Ipv4Addr = ip.parse().map_err(std::io::Error::other)?;
     let began = Instant::now();
     let listener = loop {
@@ -565,5 +565,5 @@ fn door(secret: &[u8; 32], ip: &str, stop: &Arc<AtomicBool>) -> std::io::Result<
             r => break r?,
         }
     };
-    Ok(debug_page::Door { listener, lock: Some(crate::tls::lock(secret, ip, stop.clone())?), old: TcpListener::bind("0.0.0.0:80").ok() })
+    Ok(web_page::Door { listener, lock: Some(crate::tls::lock(secret, ip, stop.clone())?), old: TcpListener::bind("0.0.0.0:80").ok() })
 }

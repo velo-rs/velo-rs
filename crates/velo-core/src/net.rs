@@ -123,7 +123,7 @@ pub enum Request {
     Drive(bool),
     Save(Config),
     /// Open the web page with this code, or close it. Code 0 asks for a new one.
-    DebugPage(Option<u32>),
+    WebPage(Option<u32>),
     /// Whether the iPhone shows the same number, for the Bluetooth radio.
     PhoneAnswer(bool),
     /// Answer this call, or decline it.
@@ -179,7 +179,7 @@ pub enum NetEvent {
     /// A route has got a new name: from, to.
     Renamed(String, String),
     /// The address of the web page, or `None` when it has stopped.
-    DebugPage(Option<String>),
+    WebPage(Option<String>),
     /// An update is arriving (percent) or being written (100).
     Update(Option<u8>),
 }
