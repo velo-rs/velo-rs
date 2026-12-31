@@ -4,12 +4,13 @@ use crate::online::Plan;
 use crate::pages::Page;
 use crate::storage::SquareState;
 use crate::ui::App;
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Auxiliary {
     Heights,
     Letters,
+    Release,
 }
 
 /// So many squares may wait for their turn. Each of them was asked for by hand.
@@ -131,7 +132,7 @@ impl App<'_> {
     pub(crate) fn on_arriving(&mut self, kb: Option<(u32, u32)>, now: u32) {
         let Some(kb) = kb else {
             if let Some(a) = self.arriving.take() {
-                self.say(&if a.kb.0 >= a.kb.1 { "All maps received".into() } else { format!("Maps stopped at {}%", a.percent()) }, now);
+                self.say(&if a.kb.0 >= a.kb.1 { "All maps received".into() } else { say!("Maps stopped at {}%", a.percent()) }, now);
                 // What has arrived is there, also if there is no more of it.
                 self.request_storage();
             }
@@ -168,14 +169,18 @@ impl App<'_> {
                 self.fetch_for_page();
             }
             self.say(result.as_ref().unwrap_or_else(|e| e), now);
-        } else if self.auxiliary.take().is_some() {
-            self.say(result.as_ref().unwrap_or_else(|e| e), now);
+        } else if let Some(what) = self.auxiliary.take() {
+            match &result {
+                // The next that happens is its installation.
+                Ok(_) if what == Auxiliary::Release => {}
+                r => self.say(r.as_ref().unwrap_or_else(|e| e), now),
+            }
         } else {
             match result {
                 Ok(name) => {
                     let percent = done * 100 / total.max(1);
                     let title = if crate::storage::square_of(&name).is_some() { name.rsplit_once(' ').map_or("", |n| n.0) } else { &name };
-                    let message = if done == total && total > 0 { format!("{title} is ready") } else { format!("{title}: {percent}% is here") };
+                    let message = if done == total && total > 0 { say!("{} is ready", title) } else { say!("{}: {}% is here", title, percent) };
                     self.say(&message, now);
                 }
                 Err(why) => {

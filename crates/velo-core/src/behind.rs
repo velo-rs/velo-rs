@@ -2,6 +2,7 @@
 //!
 //! The messages are those of the public ANT+ profile for bicycle radars: two pages of four cars each. A radar can only
 //! add to looking back; so when it falls silent that is said, and nothing here ever claims that the road is free.
+use crate::lang::num;
 use crate::ui::STATUS_H;
 use crate::icons::Icon;
 use crate::raster::{mix, Canvas, P};
@@ -71,7 +72,8 @@ impl Behind {
         let c = self.cars(now)?;
         Some(match c.first() {
             None => "no car".into(),
-            Some(n) => alloc::format!("{} car{}, {:.0} m", c.len(), if c.len() == 1 { "" } else { "s" }, n.metres),
+            Some(n) if c.len() == 1 => say!("1 car, {} m", num(n.metres, 0)),
+            Some(n) => say!("{} cars, {} m", c.len(), num(n.metres, 0)),
         })
     }
 }

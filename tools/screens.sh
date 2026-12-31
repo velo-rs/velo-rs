@@ -196,13 +196,18 @@ if [ -z "$ALL" ]; then
   annecy place3 --find talloires
   annecy place4 --find talloires --pick Talloires
   row whereto shown+ "place1 8,47,232,90" "place2 164,277,237,317" "place3 8,47,232,90" "place4 8,260,232,304"
-  # The same storage, with places of a rider who does not exist.
+  # The same storage, with places of a rider who does not exist, and none of their rides.
   mkdir -p "$T/kept/VELO"
-  for f in "$STORE"/VELO/*; do [ "${f##*/}" = places.csv ] || ln -s "$(realpath "$f")" "$T/kept/VELO/"; done
-  printf 'latitude,longitude,name\n45.8992,6.1294,Home\n45.9160,6.1400,Work\n45.8630,6.1720,Swimming place\n' > "$T/kept/VELO/places.csv"
+  for f in "$STORE"/VELO/*; do [[ ${f##*/} = @(places.csv|RIDES) ]] || ln -s "$(realpath "$f")" "$T/kept/VELO/"; done
+  printf 'latitude,longitude,name\n45.8992,6.1294,Home\n45.9160,6.1400,Work\n45.8598,6.1960,Swimming place\n' > "$T/kept/VELO/places.csv"
   annecy saved1 --page place
   annecy saved2 --page nameplace
   "$SIM" shot "$ANNECY" "$T/saved3.png" --storage "$T/kept" --geo "$GEO" $HERE --route /dev/null --page whereto
+  stops() { "$SIM" shot "$ANNECY" "$T/$1.png" --storage "$T/kept" --geo "$GEO" $HERE --route /dev/null --waiting --idea 1 --page whereto --pick "Work;Add stop;Swimming place;Add stop;Back here$2" "${@:3}"; }
+  stops stops1 "" --press left,left,left,left,left,left,left,left
+  stops stops2 ";Go"
+  stops stops3 ";Go;@ride"
+  row stops shown+ stops1 stops2 stops3
   row saved shown+ "saved1 8,192,232,235" "saved2 164,277,237,317" "saved3 8,72,232,116"
   annecy maps1 --page maps
   annecy maps2 --page addmaps --online

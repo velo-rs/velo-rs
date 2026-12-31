@@ -1,5 +1,6 @@
 //! The pages of the menu with which the rider arranges the unit: profiles, pages and their figures, buttons
 //! and options. The options themselves are lists in `AREAS`, which the web page shows as well.
+use crate::lang::tr;
 use crate::zones::{words, Choice, ZONES};
 use crate::dev::{Setting, LAYER_SETS};
 use crate::cells::{Border, COLS, ROWS};
@@ -7,10 +8,11 @@ use crate::faces::{inside, place_in, Box4};
 use crate::figures::{Figure, Group};
 use crate::icons::{self, Icon, Size};
 use crate::keyboard::Keyboard;
-use crate::pages::{answers, button, go, head, info, radio, row, switch, text, Act, Kind, Mark, Page, Row};
+use crate::pages::{answers, button, go, head, info, line, main, radio, row, switch, text, Act, Kind, Mark, Page, Row};
 use crate::raster::{mix, Canvas, Color, P};
-use crate::setup::{key_set, page_idea, profile_idea, Action, DataPage, Opt, KEY_SETS, MAX_PAGES, MAX_PROFILES, PAGE_IDEAS, PROFILE_IDEAS, SLOTS};
+use crate::setup::{key_set, page_idea, profile_idea, Action, DataPage, Opt, KEY_SETS, MAX_PAGES, MAX_PROFILES, PAGE_IDEAS, PROFILE_IDEAS, SLOTS, profile_name, slot_name};
 use crate::theme::Theme;
+use crate::training::Number;
 use crate::ui::{App, Zone};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
 
@@ -29,6 +31,8 @@ pub enum Item {
     Opt(Opt, Icon),
     Switch(&'static str, Setting, Icon),
     Zone,
+    /// What only the rider can know.
+    Number(Number, Icon),
     /// Sets of layers for one tap.
     Sets,
 }
@@ -75,6 +79,7 @@ pub const AREAS: [Area; 3] = {
                 S("Cycleways", Cycleways, Icon::Bicycle),
                 S("Road names", Names, Icon::Signpost),
                 S("Paths and tracks", Paths, Icon::Trail),
+                S("Ridden roads", Ridden, Icon::Rides),
                 H("Terrain"),
                 S("Passes and peaks", Passes, Icon::Peaks),
                 S("Relief, contours", Relief, Icon::Relief),
@@ -89,13 +94,17 @@ pub const AREAS: [Area; 3] = {
                 O(Opt::Colours, Icon::Theme),
                 S("Auto-brightness", AutoLight, Icon::Sun),
                 S("Sound", Sound, Icon::Sound),
-                H("Units and time"),
+                H("Language and units"),
+                O(Opt::Language, Icon::Language),
                 O(Opt::Units, Icon::Ruler),
                 O(Opt::Hours, Icon::Clock),
                 Item::Zone,
                 H("Recording and power"),
                 O(Opt::Record, Icon::Play),
                 O(Opt::Sleep, Icon::Power),
+                H("Heart and power"),
+                Item::Number(Number::Heart, Icon::Sensors),
+                Item::Number(Number::Power, Icon::Bolt),
             ],
         },
     ]
@@ -121,9 +130,35 @@ pub(crate) fn wrap(f: &crate::font::Font, s: &str, w: i32) -> Vec<String> {
 }
 
 impl<'a> App<'a> {
+    pub fn set_number(&mut self, n: Number, v: Option<u16>) {
+        self.setup.numbers.set(n, v);
+        self.save_soon();
+        self.dirty = true;
+    }
+    /// One of the two numbers: what it is, how to find it, and which zones come from it.
+    fn number_rows(&self, v: &mut Vec<Row>, n: Number) {
+        let now = self.setup.numbers.get(n);
+        let typing = |t: &str| Page::Enter(n, Box::new(Keyboard::number(t, n)));
+        match now {
+            Some(x) => {
+                v.push(go("Change", format!("{x} {}", n.unit()), typing(&format!("{x}"))));
+                v.push(button("Turn off", true, Act::DropNumber(n)));
+            }
+            None => v.push(main("Enter number", true, Act::Open(typing("")))),
+        }
+        self.paragraph(v, n.help());
+        let Some(x) = now else { return self.paragraph(v, "With this number, vélo-rs shows your zones. Without it, everything else still works.") };
+        v.push(head("Your zones"));
+        for (i, name) in n.zones().iter().enumerate() {
+            let mut all = (0..3000).filter(|w| n.zone(x, *w).0 == i);
+            let (a, b) = (all.next().unwrap_or(0), all.next_back().unwrap_or(0));
+            let from = if i == 0 { say!("up to {}", b) } else if i + 1 == n.zones().len() { say!("from {}", a) } else { say!("{} to {}", a, b) };
+            v.push(row(&format!("{} {}", i + 1, tr(name)), format!("{from} {}", n.unit()), Kind::Share(None), Act::None));
+        }
+    }
     pub(crate) fn paragraph(&self, v: &mut Vec<Row>, s: &str) {
         if !s.is_empty() {
-            v.extend(wrap(&self.fonts.small, s, 212).into_iter().map(text));
+            v.extend(wrap(&self.fonts.small, tr(s), 212).into_iter().map(line));
         }
     }
     fn button_preset(&self) -> &'static str {
@@ -134,6 +169,7 @@ impl<'a> App<'a> {
             Item::Opt(o, i) => go(o.name(), self.units().choice(o.choices()[self.opt(*o) as usize].trim_start_matches("Below ")), Page::Choice(*o)).with(Mark::Icon(*i)),
             Item::Switch(n, s, i) => switch(n, self.settings.on(*s), Act::Toggle(*s)).with(Mark::Icon(*i)),
             Item::Zone => go("Time zone", if self.zone.by_hand { words(self.ahead()) } else { "auto".into() }, Page::Zones).with(Mark::Icon(Icon::Globe)),
+            Item::Number(n, i) => go(n.name(), self.setup.numbers.get(*n).map_or("Off".into(), |v| format!("{v} {}", n.unit())), Page::Number(*n)).with(Mark::Icon(*i)),
             Item::Head(n) => head(n),
             Item::Sets => go("Layer preset", self.settings.layer_set().map_or("Custom", |i| LAYER_SETS[i].0).into(), Page::LayerSets).with(Mark::Icon(Icon::Layers)),
         }
@@ -147,7 +183,7 @@ impl<'a> App<'a> {
             Page::Settings => {
                 // Keep all five riding choices together above the fold.
                 v.push(head("Riding"));
-                v.push(go("Profile", mine.name.clone(), Page::Profiles).with(Mark::Icon(Icon::Rider)));
+                v.push(go("Profile", String::new(), Page::Profiles).reads(profile_name(&mine.name)).with(Mark::Icon(Icon::Rider)));
                 let area = |i: usize, value| go(AREAS[i].name, value, Page::Area(i)).with(Mark::Icon(AREAS[i].icon));
                 v.push(area(0, String::new()));
                 v.push(area(MAP, self.settings.layer_set().map_or("Custom", |i| LAYER_SETS[i].0).into()));
@@ -156,7 +192,7 @@ impl<'a> App<'a> {
                 v.push(head("General"));
                 v.push(area(MINE, if self.settings.on(Setting::Night) { "Dark" } else { "Light" }.into()));
                 v.push(row("Control centre", "", Kind::Go, Act::Do(Action::Control)).with(Mark::Icon(Icon::Controls)));
-                v.push(go("Battery", self.battery.map_or(String::new(), |b| format!("{}%", b.0)), Page::Battery).with(Mark::Icon(Icon::Battery)));
+                v.push(go("Battery", self.battery.map_or(String::new(), |b| crate::units::percent(b.0)), Page::Battery).with(Mark::Icon(Icon::Battery)));
                 v.push(head("Connections"));
                 v.push(go("Phone", self.phone_text(), Page::Phone).with(Mark::Icon(Icon::Phone)));
                 v.push(go("Wi-Fi", self.wifi_text(), Page::Wifi).with(Mark::Icon(Icon::Wifi)));
@@ -176,7 +212,7 @@ impl<'a> App<'a> {
                     self.paragraph(&mut v, "Zoom in to see places. Download elevation under Maps to see relief.");
                 }
                 if *i < MINE {
-                    self.paragraph(&mut v, &format!("Applies to {} only.", mine.name));
+                    self.paragraph(&mut v, &say!("Applies to {} only.", profile_name(&mine.name)));
                 }
             }
             Page::Choice(o) => {
@@ -185,6 +221,7 @@ impl<'a> App<'a> {
                 }
                 self.paragraph(&mut v, o.help());
             }
+            Page::Number(n) => self.number_rows(&mut v, *n),
             Page::Zones => {
                 let mut r = radio("Where I am", !self.zone.by_hand, Act::Zone(None));
                 if !self.zone.by_hand {
@@ -202,26 +239,27 @@ impl<'a> App<'a> {
             }
             Page::Profiles => {
                 for (i, p) in self.setup.profiles.iter().enumerate() {
-                    v.push(radio(&p.name, i == self.setup.used, Act::UseProfile(i)).with(Mark::Icon(Icon::Rider)));
+                    v.push(radio("", i == self.setup.used, Act::UseProfile(i)).named(profile_name(&p.name)).with(Mark::Icon(Icon::Rider)));
                 }
                 if self.setup.profiles.len() < MAX_PROFILES {
                     v.push(go("Add profile", String::new(), Page::NewProfile));
                 }
-                v.push(head(&mine.name));
-                v.push(go("Name", mine.name.clone(), Page::Name(Box::new(Keyboard::name(&mine.name)))));
+                v.push(head("").named(profile_name(&mine.name)));
+                let name = profile_name(&mine.name);
+                v.push(go("Name", String::new(), Page::Name(Box::new(Keyboard::name(profile_name(name))))).reads(profile_name(name)));
                 if self.setup.profiles.len() > 1 {
                     v.push(go("Delete profile", String::new(), Page::DeleteProfile));
                 }
             }
             Page::NewProfile => {
-                v.push(button(&format!("Copy {}", mine.name), true, Act::CopyProfile));
+                v.push(button("", true, Act::CopyProfile).named(&say!("Copy {}", profile_name(&mine.name))));
                 for (i, (n, what)) in PROFILE_IDEAS.iter().enumerate() {
-                    v.push(button(n, true, Act::NewProfile(i)));
+                    v.push(button("", true, Act::NewProfile(i)).named(profile_name(n)));
                     self.paragraph(&mut v, what);
                 }
             }
             Page::DeleteProfile => {
-                v.push(text(mine.name.clone()));
+                v.push(line(profile_name(&mine.name).into()));
                 v.push(text("With its pages and settings."));
                 answers(&mut v, "Cancel", "Delete profile", self.setup.profiles.len() > 1, Act::DeleteProfile);
             }
@@ -275,7 +313,7 @@ impl<'a> App<'a> {
                     Some(g) => {
                         let shown = p.cells.figures();
                         for f in Figure::ALL.iter().filter(|f| f.group() == *g) {
-                            let mark = if shown.contains(f) && *f != now { "Shown" } else { "" };
+                            let mark = if shown.contains(f) && *f != now { tr("Shown") } else { "" };
                             let value = if mark.is_empty() { self.now_reads(*f) } else { mark.into() };
                             v.push(Row { value, ..radio(f.name(), *f == now, Act::Put(*page, *i, *f)) });
                         }
@@ -285,11 +323,11 @@ impl<'a> App<'a> {
             Page::Buttons => {
                 v.push(go("Button preset", self.button_preset().into(), Page::ButtonSets));
                 for (slot, (name, a)) in SLOTS.iter().zip(self.setup.keys).enumerate() {
-                    v.push(go(name, if a == Action::Nothing { "None" } else { a.name() }.into(), Page::PickAction(slot)));
+                    v.push(go("", if a == Action::Nothing { "None" } else { a.name() }.into(), Page::PickAction(slot)).named(slot_name(name)));
                 }
                 v.push(head("In menus"));
                 for (key, action) in [("Left", "Next"), ("Right", "Select"), ("Power", "Back"), ("Hold left", "Previous"), ("Hold right", "Touch lock")] {
-                    v.push(info(key, action.into()));
+                    v.push(info("", action.into()).named(slot_name(key)));
                 }
             }
             Page::ButtonSets => {
@@ -335,6 +373,10 @@ impl<'a> App<'a> {
             }
             Act::Choose(o, v) => {
                 self.set_opt(o, v);
+                self.back(false);
+            }
+            Act::DropNumber(n) => {
+                self.set_number(n, None);
                 self.back(false);
             }
             Act::UseProfile(i) => {
@@ -601,11 +643,11 @@ impl<'a> App<'a> {
         c.rect(0, 0, 240, EDIT_TOP, paper.panel);
         let chosen = self.chosen_cell(i);
         let carried = self.carried_cell();
-        let hint = match (chosen, carried) {
+        let hint = tr(match (chosen, carried) {
             (_, Some(_)) => "Let go where it should be.",
             (Some(_), _) => "Right to edit · Power to finish",
             _ => "Choose a field or drag a divider",
-        };
+        });
         f.small.draw_centred(c, 120, 5, &f.small.fit(hint, 232), paper.panel_dim);
         let at = |c: &crate::cells::Cell| place_in(c, EDIT_TOP, 240, EDIT_BAR - EDIT_TOP);
         for (n, (cell, v)) in p.cells.all().iter().zip(self.values(&p.cells.figures())).enumerate() {
@@ -614,7 +656,7 @@ impl<'a> App<'a> {
                 // Not the map itself: only where it is.
                 c.round_rect(b.0 + 1, b.1 + 1, b.2 - 2, b.3 - 2, 5, th.land);
                 c.window(b.0 + 1, b.1 + 1, b.2 - 2, b.3 - 2, |c| draw_view(c, Figure::Map, (0, 0, b.2 - 2, b.3 - 2), th.route));
-                f.text.draw_centred(c, b.0 + b.2 / 2, b.1 + 5, "Map", th.label);
+                f.text.draw_centred(c, b.0 + b.2 / 2, b.1 + 5, tr("Map"), th.label);
             } else {
                 self.draw_cell(c, th, b, v);
             }
@@ -636,7 +678,7 @@ impl<'a> App<'a> {
             if let Some(t) = self.cell_under(i, to) {
                 frame(c, at(&p.cells.all()[t]), 3, th.card_accent);
             }
-            let name = p.cells.all()[n].shows.name();
+            let name = tr(p.cells.all()[n].shows.name());
             let w = f.text.width(name) + 24;
             let (x, y) = ((to.x as i32 - w / 2).clamp(2, 238 - w), (to.y as i32 - 44).max(EDIT_TOP));
             c.rect(x, y, w, 30, th.card_accent);
@@ -651,7 +693,7 @@ impl<'a> App<'a> {
             let ink = if done { paper.panel } else if can { paper.panel_text } else { mix(paper.panel, paper.panel_dim, 16) };
             let x = 6 + n as i32 * 77;
             c.rect(x, EDIT_BAR + 6, 74, 36, bg);
-            f.text.draw_centred(c, x + 37, EDIT_BAR + 24 - f.text.height / 2, name, ink);
+            f.text.draw_centred(c, x + 37, EDIT_BAR + 24 - f.text.height / 2, tr(name), ink);
         }
     }
 }

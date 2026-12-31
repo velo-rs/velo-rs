@@ -1,6 +1,7 @@
 //! A country or region on the screen: its outline, divided into the squares that can be downloaded.
 use crate::font::Fonts;
 use crate::geo::{Pt, Rect};
+use crate::lang::{num, tr};
 use crate::online::{square_at, square_bounds, SQUARE_ZOOM};
 use crate::pages::{Page, TITLE_H};
 use crate::raster::{mix, Canvas, P};
@@ -55,7 +56,7 @@ impl<'a> App<'a> {
         }
         let r = square_bounds(s);
         let (lat, lon) = Pt::new((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2).to_lat_lon();
-        format!("{:.1}°{} {:.1}°{}", lat.abs(), if lat < 0.0 { "S" } else { "N" }, lon.abs(), if lon < 0.0 { "W" } else { "E" })
+        format!("{}°{} {}°{}", num(lat.abs(), 1), if lat < 0.0 { "S" } else { "N" }, num(lon.abs(), 1), if lon < 0.0 { "W" } else { "E" })
     }
 
     /// The open region, once its outline is here.
@@ -178,10 +179,10 @@ impl<'a> App<'a> {
                 let part = g.w.kb.0 as f32 / g.w.kb.1.max(1) as f32;
                 // Keep the progress fill below the lettering.
                 c.rect(x, y + h - 4, ((w as f32 * part) as i32).clamp(0, w), 4, th.accent);
-                format!("Whole region: {}%", (part * 100.0) as u32)
+                say!("Whole region: {}%", (part * 100.0) as u32)
             }
-            None if done => "Region downloaded".into(),
-            None => "Download region".into(),
+            None if done => tr("Region downloaded").into(),
+            None => tr("Download region").into(),
         };
         let ink = if done || running.is_some() { th.panel_text } else { th.panel };
         f.text.draw_centred(c, 120, y + 8, &label, ink);
@@ -191,7 +192,7 @@ impl<'a> App<'a> {
     pub(crate) fn draw_grid_page(&self, c: &mut Canvas, f: &Fonts, th: &Theme, o: &Outline) {
         if o.squares.len() > MOST || o.squares.is_empty() {
             for (i, t) in ["This region is too large to show.", "Download it, or choose a part of it."].iter().enumerate() {
-                f.small.draw_centred(c, 120, 120 + i as i32 * 18, t, th.panel_dim);
+                f.small.draw_centred(c, 120, 120 + i as i32 * 18, tr(t), th.panel_dim);
             }
             self.draw_all(c, f, th, o);
             return;
@@ -238,14 +239,14 @@ impl<'a> App<'a> {
         f.text.draw(c, 12, FOOT_Y + 4, &f.text.fit(&self.square_title(s), 176), th.panel_text);
         let what: String = if self.loading(s) {
             let (d, t, _) = self.progress.unwrap_or((0, 1, 0));
-            format!("Downloading, {}%", d * 100 / t.max(1))
+            say!("Downloading, {}%", d * 100 / t.max(1))
         } else if self.queue.contains(&s) {
-            "Waiting".into()
+            tr("Waiting").into()
         } else {
             match self.state_in(o, s) {
-                SquareState::Here => "Downloaded · Options".into(),
-                SquareState::Part(_) => "Partial · Resume".into(),
-                SquareState::Missing => "Missing · Download".into(),
+                SquareState::Here => tr("Downloaded · Options").into(),
+                SquareState::Part(_) => tr("Partial · Resume").into(),
+                SquareState::Missing => tr("Missing · Download").into(),
             }
         };
         f.small.draw(c, 12, FOOT_Y + 25, &what, th.panel_dim);
@@ -257,5 +258,5 @@ pub(crate) fn extent(s: (u32, u32)) -> [String; 2] {
     let r: Rect = square_bounds(s);
     let (n, w) = Pt::new(r.x0, r.y0).to_lat_lon();
     let (b, e) = Pt::new(r.x1, r.y1).to_lat_lon();
-    [format!("{b:.2} to {n:.2}"), format!("{w:.2} to {e:.2}")]
+    [say!("{} to {}", num(b, 2), num(n, 2)), say!("{} to {}", num(w, 2), num(e, 2))]
 }

@@ -59,7 +59,7 @@ impl Both {
                 Request::PhoneCall { uid, answer } => self.phone.act(uid, answer),
                 Request::PhoneKey(k) => self.phone.key(k),
                 Request::Play(s) => heard.push(s),
-                Request::Save(c) => self.saved = Some(c),
+                Request::Save(c) => self.saved = Some(*c),
                 Request::Letters(s) => self.asked = s.0,
                 _ => {}
             }

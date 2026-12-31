@@ -4,6 +4,7 @@ use crate::units::passed;
 use crate::geo::Pt;
 use crate::nmea::Fix;
 use crate::sensors::{Body, Effort};
+use crate::training::Weighted;
 use alloc::{collections::VecDeque, vec::Vec};
 
 /// Slower than this is standing.
@@ -100,6 +101,9 @@ pub struct Ride {
     /// Heart, cadence and power now, and what they amount to so far.
     pub body: Body,
     pub effort: Effort,
+    /// The same for the present lap; and the even power that would have been as hard.
+    pub lap_effort: Effort,
+    pub weighted: Weighted,
     /// Standing, or slower than what counts as riding.
     pub standing: bool,
     /// Laps that are over, and the totals when the present one began.
@@ -139,6 +143,7 @@ impl Ride {
         self.laps.push(l);
         self.began = self.total();
         self.lap_fastest = 0.0;
+        self.lap_effort = Effort::default();
         Some(l)
     }
     fn add_metres(&mut self, m: f32) {
@@ -193,6 +198,8 @@ impl Ride {
             return;
         }
         self.effort.add(&self.body);
+        self.lap_effort.add(&self.body);
+        self.weighted.add(self.body.watts, ((dt + 500) / 1000).max(1));
         self.lap_fastest = self.lap_fastest.max(f.speed_mps);
         self.add_metres(f.speed_mps * dt as f32 / 1000.0);
         self.moving_ms += dt;

@@ -9,8 +9,9 @@ use crate::net::{Request, WayTicket};
 use crate::pages::{button, go, head, info, main, row, text, Act, Kind, Mark, Page, Row};
 use crate::roads::{Goal, Lean, Rider, Taste, MIX_NAMES};
 use crate::route::Route;
-use crate::saved::same;
+use crate::saved::{place_name, same, Place, BEGAN};
 use crate::search::{Found, What, STOPS, WANTED};
+use crate::trip::{arrives, Leg, Parts, Stop, MOST};
 use crate::ui::App;
 use crate::units::about;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
@@ -27,6 +28,8 @@ pub(crate) fn short(name: &str) -> String {
 struct Pending {
     id: u32,
     index: usize,
+    /// To the first place, or from there to the second and so on.
+    part: usize,
     owner: alloc::sync::Arc<()>,
 }
 
@@ -54,6 +57,8 @@ pub(crate) struct Choice {
     missing: [Option<(u32, u32)>; 3],
     pub picture: Option<crate::story::Picture>,
     pub(crate) ways: [Option<Result<Box<Route>, String>>; 3],
+    /// The places after this one.
+    pub parts: Parts,
     asked: Option<Pending>,
     pub chosen: usize,
 }
@@ -70,6 +75,58 @@ impl Choice {
         self.ways = [None, None, None];
         self.ascent = [None; 3];
         self.missing = [None; 3];
+        (self.parts.legs, self.parts.broken) = Default::default();
+    }
+
+    /// All places, in the order in which they are ridden to.
+    pub(crate) fn places(&self) -> Vec<Place> {
+        core::iter::once((self.at, self.name.clone())).chain(self.parts.more.iter().cloned()).collect()
+    }
+    /// Changes them. The ways between those that stay as they were at the beginning are still good.
+    pub(crate) fn change(&mut self, how: impl FnOnce(&mut Vec<Place>)) {
+        let was = self.places();
+        let mut l = was.clone();
+        how(&mut l);
+        let same = l.iter().zip(&was).take_while(|(a, b)| a.0 == b.0).count();
+        if same == 0 {
+            self.invalidate();
+        }
+        self.parts.legs.iter_mut().for_each(|v| v.truncate(same.saturating_sub(1)));
+        self.parts.broken = Default::default();
+        self.asked = self.asked.take().filter(|a| a.part < same);
+        self.picture = None;
+        (self.at, self.name) = l.remove(0);
+        self.parts.more = l;
+    }
+    /// The part of this kind of way that is to be looked for next.
+    fn wants(&self, i: usize) -> Option<usize> {
+        let p = &self.parts;
+        match &self.ways[i] {
+            None => Some(0),
+            Some(Ok(_)) if p.broken[i].is_none() && p.legs[i].len() < p.more.len() => Some(p.legs[i].len() + 1),
+            _ => None,
+        }
+    }
+    /// From where, and in which direction.
+    fn begins(&self, i: usize, part: usize) -> Option<(Pt, Option<f32>)> {
+        let way = self.ways[i].as_ref()?.as_ref().ok()?;
+        Some(match part {
+            0 => return None,
+            1 => (self.at, arrives(way)),
+            n => (self.parts.more[n - 2].0, self.parts.legs[i][n - 2].course),
+        })
+    }
+    /// All of it, once every part is known; or why there is none.
+    pub(crate) fn total(&self, i: usize) -> Option<Result<Leg, &String>> {
+        let first = match self.ways[i].as_ref()? {
+            Ok(r) => Leg { metres: r.length(), up: self.ascent[i], mix: r.mix, limited: r.coverage_limited, ..Leg::default() },
+            Err(e) => return Some(Err(e)),
+        };
+        if let Some(e) = &self.parts.broken[i] {
+            return Some(Err(e));
+        }
+        let all = &self.parts.legs[i];
+        (all.len() == self.parts.more.len()).then(|| Ok(all.iter().fold(first, |mut a, l| { a.add(l); a })))
     }
 }
 
@@ -79,8 +136,8 @@ pub(crate) struct Goals {
     pub choice: Option<Choice>,
     /// The last places somebody went to, the newest first.
     pub recent: Vec<(Pt, String)>,
-    /// The way to the newest of them was not at its end when the unit went off, and the ride goes on.
-    pub waiting: bool,
+    /// So many of them were still to come when the unit went off, the newest first, and the ride goes on.
+    pub waiting: u8,
     pub go_on: bool,
 }
 
@@ -133,7 +190,7 @@ impl<'a> App<'a> {
 
     pub(crate) fn choose_way(&mut self, at: Pt, name: String, about: String, now: u32) {
         let paved = self.taste().paved;
-        let mut choice = Choice { name, about, at, paved, from: None, ways: [None, None, None], ascent: [None; 3], missing: [None; 3], picture: None, asked: None, chosen: self.lean as usize };
+        let mut choice = Choice { name, about, at, paved, from: None, ways: [None, None, None], ascent: [None; 3], missing: [None; 3], picture: None, parts: Parts::default(), asked: None, chosen: self.lean as usize };
         if let Some(c) = self.goals.choice.take().filter(|c| c.at == at && c.paved == paved && c.from.zip(self.here()).is_some_and(|((a, _), b)| a.units_to(b) * a.metres_per_unit() < 50.0)) {
             choice.ways = c.ways.map(|w| w.filter(|w| w.is_ok()));
             if choice.ways.iter().any(Option::is_some) {
@@ -153,12 +210,10 @@ impl<'a> App<'a> {
     }
     /// The ways are looked for one after the other, the chosen one first, for as long as somebody looks at them.
     pub(crate) fn step_goals(&mut self, now: u32) {
-        if self.goals.waiting && self.goals.go_on && self.pos.is_some() && !self.in_demo() {
-            self.goals.waiting = false;
-            if let Some((p, name)) = self.goals.recent.first().cloned() {
-                self.seek(Aim::Place(p, name), now);
-            }
+        if self.goals.waiting > 0 && self.goals.go_on && self.pos.is_some() && !self.in_demo() {
+            self.go_on_to_places(now);
         }
+        self.step_stops(now);
         // Whoever has left the page does not need the answer.
         let looking = self.pages.iter().any(|o| matches!(o.page, Page::Found | Page::Plan));
         if !looking && WANTED.load(Relaxed) != 0 && self.goals.hunt.is_some() {
@@ -171,6 +226,7 @@ impl<'a> App<'a> {
             }
             return;
         }
+        let adding = self.adding_stop();
         let (here, paved, course) = (self.here(), self.taste().paved, self.course.filter(|_| self.fix.speed_mps > 1.5));
         let Some(c) = self.goals.choice.as_mut() else { return };
         if c.paved != paved {
@@ -178,12 +234,17 @@ impl<'a> App<'a> {
             c.paved = paved;
         }
         let (None, Some(at)) = (&c.asked, here) else { return };
-        let Some(i) = [c.chosen, 0, 1, 2].into_iter().find(|i| c.ways[*i].is_none()) else { return };
-        let (at, course) = *c.from.get_or_insert((at, course));
-        let goal = Goal::To(c.at);
+        // What is added on the way comes first, so all of it is looked for again.
+        if adding && c.parts.under_way {
+            return;
+        }
+        let Some((i, part)) = [c.chosen, 0, 1, 2].into_iter().find_map(|i| Some((i, c.wants(i)?))) else { return };
+        let from = *c.from.get_or_insert((at, course));
+        let (at, course) = c.begins(i, part).unwrap_or(from);
+        let goal = Goal::To(if part == 0 { c.at } else { c.parts.more[part - 1].0 });
         self.finder.last_id += 1;
         let id = self.finder.last_id;
-        let pending = Pending { id, index: i, owner: alloc::sync::Arc::new(()) };
+        let pending = Pending { id, index: i, part, owner: alloc::sync::Arc::new(()) };
         let ticket = WayTicket::new(&pending.owner);
         c.missing[i] = None;
         c.asked = Some(pending);
@@ -198,11 +259,30 @@ impl<'a> App<'a> {
     /// Whether the answer was for this page. If not it comes back.
     pub(crate) fn on_way_there(&mut self, id: u32, found: Result<Box<Route>, String>, now: u32) -> Option<Result<Box<Route>, String>> {
         let Some(c) = self.goals.choice.as_mut().filter(|c| c.asked.as_ref().is_some_and(|a| a.id == id)) else { return Some(found) };
-        let i = c.asked.take()?.index;
-        c.ascent[i] = found.as_ref().ok().filter(|r| r.has_heights()).map(|r| r.climbing());
-        c.ways[i] = Some(found);
+        let Pending { index: i, part, .. } = c.asked.take()?;
+        match found {
+            _ if part == 0 => {
+                c.ascent[i] = found.as_ref().ok().filter(|r| r.has_heights()).map(|r| r.climbing());
+                c.ways[i] = Some(found);
+            }
+            Ok(r) => c.parts.legs[i].push(Leg::of(&r)),
+            // The next stop is across the street.
+            Err(e) if e == crate::roads::THERE => c.parts.legs[i].push(Leg { up: Some(0.0), ..Leg::default() }),
+            Err(e) => c.parts.broken[i] = Some(format!("{}: {e}", c.parts.more[part - 1].1)),
+        }
+        if part > 0 {
+            c.picture = None;
+        }
         self.step_goals(now);
         None
+    }
+    /// Straight to a place, without the page that shows the ways. For the simulated riders.
+    pub fn set_off_to(&mut self, at: Pt, name: &str, now: u32) {
+        self.seek_only(at, name.into(), now);
+    }
+    /// The way that is ridden at present, if it is not the route itself.
+    pub fn way(&self) -> Option<&Navigator> {
+        self.finder.way.as_ref().map(|w| &w.nav)
     }
     pub(crate) fn pick_way(&mut self, i: usize) {
         if let Some(c) = self.goals.choice.as_mut() {
@@ -211,46 +291,46 @@ impl<'a> App<'a> {
         }
     }
     /// Sets off on the way that was chosen.
-    pub(crate) fn start_way(&mut self, now: u32) {
+    pub fn start_way(&mut self, now: u32) {
         let paved = self.taste().paved;
         let Some(c) = self.goals.choice.as_mut().filter(|c| c.paved == paved) else { return };
         let i = c.chosen;
+        if !c.total(i).is_some_and(|t| t.is_ok()) {
+            return;
+        }
         let Some(Ok(r)) = c.ways[i].take() else { return };
+        let legs = core::mem::take(&mut c.parts.legs[i]);
+        let ahead = core::mem::take(&mut c.parts.more).into_iter().zip(legs).map(|((at, name), l)| Stop { at, name, leg: Some(l) }).collect();
         let (at, name) = (c.at, c.name.clone());
         self.goals.choice = None;
         self.lean = Lean::ALL[i];
         let mut nav = Navigator::new(*r);
         if let Some(p) = self.pos {
-            nav.update(p, None, 0.0);
-            nav.update(p, None, 0.0);
+            nav.begin_here(p);
         }
         self.stop_preview();
         self.drop_round();
         let left_at = self.finder.left_at;
         self.finder.forget();
-        self.finder.left_at = left_at;
+        (self.finder.left_at, self.finder.set_off) = (left_at, self.pos);
         self.finder.way = Some(Way { nav, aim: Aim::Place(at, name.clone()), joins: 0.0, began: 0.0 });
+        self.finder.trip.ahead = ahead;
+        self.goals.waiting = 0;
         (self.beeped, self.hint) = (None, None);
         if let Some(f) = self.fake.as_mut() {
             f.way = Default::default();
         }
-        if !self.in_demo() {
-            self.remember(at, &name);
-        }
+        self.remember_stops();
         self.back(true);
         self.overview(now);
         self.say(&name, now);
         self.save_settings();
     }
     /// Keeps a place in the list of the last ones.
-    fn remember(&mut self, at: Pt, name: &str) {
+    pub(crate) fn remember(&mut self, at: Pt, name: &str) {
         self.goals.recent.retain(|r| !same(r.0, at));
         self.goals.recent.insert(0, (at, short(name)));
         self.goals.recent.truncate(LATELY);
-    }
-    /// Whether a way to a place is under way, to go on with after a restart.
-    pub(crate) fn heading_somewhere(&self) -> bool {
-        self.goals.waiting || !self.in_demo() && matches!(&self.finder.way, Some(Way { aim: Aim::Place(p, _), .. }) if self.goals.recent.first().is_some_and(|r| r.0 == *p))
     }
 
     // ---- what is on the pages ----
@@ -258,6 +338,18 @@ impl<'a> App<'a> {
     /// Where this ride began, if one can be led back there.
     pub(crate) fn set_off_from(&self) -> Option<Pt> {
         self.ride.trail.first().copied().filter(|_| self.ride.trail.len() > 3 && self.pos.is_some())
+    }
+    /// The places of a plan, if there are several, and one more.
+    fn stops(&self, v: &mut Vec<Row>, c: &Choice) {
+        let all = c.places();
+        if all.len() > 1 {
+            v.push(head("Stops"));
+            // Each with how far it is from the one before.
+            let far = |i: usize| if i == 0 { c.ways[c.chosen].as_ref()?.as_ref().ok().map(|r| r.length()) } else { c.parts.legs[c.chosen].get(i - 1).map(|l| l.metres) };
+            let u = self.units();
+            v.extend(all.iter().enumerate().map(|(i, p)| go(&format!("{}  {}", i + 1, p.1), far(i).map_or(String::new(), |m| u.distance(m)), Page::Stop(i))));
+        }
+        v.push(row("Add stop", if all.len() < MOST { String::new() } else { say!("{} of {}", MOST, MOST) }, if all.len() < MOST { Kind::Go } else { Kind::Button(false) }, Act::Open(Page::AddStop)));
     }
     fn no_gps(&self, v: &mut Vec<Row>) {
         if self.pos.is_none() && self.here().is_some() {
@@ -267,15 +359,16 @@ impl<'a> App<'a> {
     pub(crate) fn goal_rows(&self, p: &Page) -> Vec<Row> {
         let u = self.units();
         let away = |p: Pt| self.here().map_or(String::new(), |q| u.distance(q.units_to(p) * q.metres_per_unit()));
-        let place = |name: &str, about: &str, at: Pt| Row { kind: Kind::Two(about.into()), ..row(name, away(at), Kind::Go, Act::WayTo(at, name.into(), about.into())) };
+        let place = |name: &str, about: &str, at: Pt| Row { kind: Kind::Two(about.into()), ..row("", away(at), Kind::Go, Act::WayTo(at, name.into(), about.into())).named(place_name(name)) };
         match p {
-            Page::WhereTo => {
+            Page::WhereTo | Page::AddStop => {
+                let adding = matches!(p, Page::AddStop);
                 let ok = self.here().is_some();
-                let known = |(p, n): &(Pt, String)| row(n, away(*p), Kind::Go, Act::WayTo(*p, n.clone(), String::new()));
+                let known = |(p, n): &(Pt, String)| row("", away(*p), Kind::Go, Act::WayTo(*p, n.clone(), String::new())).named(place_name(n));
                 let mut v: Vec<Row> = vec![
                     row("Find a place", "", Kind::Go, Act::Open(Page::Find(Box::new(Keyboard::search())))).with(Mark::Icon(Icon::Search)),
                     go("Nearby", String::new(), Page::Nearby).with(Mark::Icon(Icon::Near)),
-                    go("Routes", String::new(), Page::Routes).with(Mark::Icon(Icon::Route)),
+                    if adding { go("Point on the map", String::new(), Page::Browse).with(Mark::Icon(Icon::Map)) } else { go("Routes", String::new(), Page::Routes).with(Mark::Icon(Icon::Route)) },
                 ];
                 if !ok {
                     v = vec![go("Routes", String::new(), Page::Routes).with(Mark::Icon(Icon::Route))];
@@ -286,8 +379,11 @@ impl<'a> App<'a> {
                 if let Some(l) = self.saved().filter(|l| !l.is_empty()) {
                     v.splice(..0, core::iter::once(head("Saved")).chain(l.iter().map(known)).chain([head("Elsewhere")]));
                 }
-                if let Some(p) = self.set_off_from() {
-                    v.push(row("Back to start", away(p), Kind::Go, Act::Seek(Aim::Place(p, "Start".into()))).with(Mark::Icon(Icon::Navigate)));
+                if let Some(p) = self.round_ends().filter(|_| adding) {
+                    let name = if self.set_off_from().is_some() { "Back to start" } else { "Back here" };
+                    v.push(row(name, "", Kind::Go, Act::WayTo(p, BEGAN.into(), String::new())).with(Mark::Icon(Icon::Navigate)));
+                } else if let Some(p) = self.set_off_from() {
+                    v.push(row("Back to start", away(p), Kind::Go, Act::Seek(Aim::Place(p, BEGAN.into()))).with(Mark::Icon(Icon::Navigate)));
                 }
                 if !self.in_demo() {
                     if let Some(p) = self.pin {
@@ -297,10 +393,14 @@ impl<'a> App<'a> {
                     if !recent.is_empty() {
                         v.push(head("Recent"));
                         v.extend(recent);
-                        v.push(button("Clear recent places", true, Act::ForgetPlaces));
+                        if !adding {
+                            v.push(button("Clear recent places", true, Act::ForgetPlaces));
+                        }
                     }
                 }
-                self.paragraph(&mut v, "Or press and hold on the map.");
+                if !adding {
+                    self.paragraph(&mut v, "Or press and hold on the map.");
+                }
                 v
             }
             Page::Nearby => STOPS.iter().map(|(c, n)| row(n, "", Kind::Go, Act::Look(What::Stop(*c), (*n).into())).with(Mark::Icon((*c).into()))).collect(),
@@ -314,7 +414,7 @@ impl<'a> App<'a> {
                             v.push(button("Try again", true, Act::Look(h.what.clone(), h.label.clone())));
                             return v;
                         }
-                        self.paragraph(&mut v, &format!("\"{}\" is not on the maps here. Only maps on the unit are searched.", h.label));
+                        self.paragraph(&mut v, &say!("\"{}\" is not on the maps here. Only maps on the unit are searched.", h.label));
                         v.push(row("Search again", "", Kind::Go, Act::Open(Page::Find(Box::new(Keyboard::search())))));
                         v.push(go("Add maps", String::new(), Page::AddMaps));
                     } else {
@@ -333,14 +433,15 @@ impl<'a> App<'a> {
             Page::Plan => {
                 let Some(c) = &self.goals.choice else { return vec![text("No place selected.")] };
                 let mut v = vec![];
-                if !c.about.is_empty() {
+                let several = !c.parts.more.is_empty();
+                if !c.about.is_empty() && !several {
                     v.push(text(c.about.clone()));
                 }
                 self.no_gps(&mut v);
                 for (i, l) in Lean::ALL.iter().enumerate() {
                     let on = c.chosen == i;
-                    let (value, mix) = match &c.ways[i] {
-                        Some(Ok(r)) => (format!("{}, {}", u.distance(r.length()), about(self.pace.flat(r.length()))), r.mix),
+                    let (value, mix) = match c.total(i) {
+                        Some(Ok(t)) => (format!("{}, {}", u.distance(t.metres), about(self.pace.flat(t.metres))), t.mix),
                         Some(Err(_)) => ("None".into(), Default::default()),
                         None if c.asked.as_ref().is_some_and(|a| a.index == i) => ("Searching…".into(), Default::default()),
                         None => ("…".into(), Default::default()),
@@ -352,21 +453,22 @@ impl<'a> App<'a> {
                         v.push(go("Check missing map", String::new(), Page::Square(s)));
                     }
                 };
-                match &c.ways[c.chosen] {
-                    Some(Ok(r)) => {
-                        if r.coverage_limited {
+                match c.total(c.chosen) {
+                    Some(Ok(t)) => {
+                        if t.limited {
                             self.paragraph(&mut v, "Long detour. Check nearby maps for gaps.");
                             check_map(&mut v);
                         }
-                        if let Some(up) = c.ascent[c.chosen] {
+                        if let Some(up) = t.up {
                             v.push(info("Climbing", u.height(up)));
                         }
                         v.push(main("Go", true, Act::StartWay));
+                        self.stops(&mut v, c);
                         if c.picture.is_some() {
                             v.push(row("Map", "", Kind::Picture(crate::pages::PICTURE_H), Act::Open(Page::WayMap)));
                         }
-                        let all = r.mix.iter().sum::<f32>().max(1.0);
-                        for (i, m) in r.mix.iter().enumerate().filter(|(i, m)| **m / all > 0.02 || c.paved && *i == 4 && **m > 0.0) {
+                        let all = t.mix.iter().sum::<f32>().max(1.0);
+                        for (i, m) in t.mix.iter().enumerate().filter(|(i, m)| **m / all > 0.02 || c.paved && *i == 4 && **m > 0.0) {
                             v.push(row(MIX_NAMES[i], u.distance(*m), Kind::Key(i), Act::None));
                         }
                         v.push(text("Times are for flat roads."));
@@ -377,8 +479,15 @@ impl<'a> App<'a> {
                     Some(Err(e)) => {
                         self.paragraph(&mut v, e);
                         check_map(&mut v);
+                        if several {
+                            self.stops(&mut v, c);
+                        }
                     }
+                    None if several => self.stops(&mut v, c),
                     None => {}
+                }
+                if several {
+                    return v;
                 }
                 v.push(info("Direct distance", away(c.at)));
                 v.push(row("Show destination", "", Kind::Button(true), Act::ShowPlace(c.at)));

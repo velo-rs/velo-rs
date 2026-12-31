@@ -16,6 +16,8 @@ mod maps;
 mod open;
 pub mod parcel;
 pub mod post;
+mod program;
+mod ridden;
 mod rides;
 pub mod whole;
 
@@ -65,6 +67,8 @@ pub enum Kind {
     Ride,
     /// How high the ground is, a file for each square of the map.
     Height,
+    /// The roads that were ridden, a file for each square of the map.
+    Ridden,
     /// Parts of the program that are loaded when they are needed.
     Program,
     /// Fonts with the letters that the program does not have.
@@ -72,7 +76,7 @@ pub enum Kind {
 }
 use Kind::*;
 impl Kind {
-    const ALL: [Kind; 7] = [Map, Route, Region, Ride, Height, Program, Letters];
+    const ALL: [Kind; 8] = [Map, Route, Region, Ride, Height, Ridden, Program, Letters];
     fn folder(self) -> &'static str {
         match self {
             Map => "MAPS",
@@ -80,6 +84,7 @@ impl Kind {
             Region => "REGIONS",
             Ride => "RIDES",
             Height => "HEIGHTS",
+            Ridden => "RIDDEN",
             Program => "PROGRAM",
             Letters => "LETTERS",
         }
@@ -91,6 +96,7 @@ impl Kind {
             Region => "vrgn",
             Ride => "fit",
             Height => "vhgt",
+            Ridden => "vrdn",
             Program => "vprt",
             Letters => "font",
         }
@@ -340,7 +346,8 @@ impl Library {
         if kind == Region {
             self.outlines.fetch_add(1, Relaxed);
         }
-        self.files.change(&p, || fs::remove_file(&p)).map_err(text)
+        self.files.change(&p, || fs::remove_file(&p)).map_err(text)?;
+        if kind == Ride { self.ridden_without(name) } else { Ok(()) }
     }
 
     /// Writes a small file in one go: beside the old one first, so that a power cut leaves one of the two.

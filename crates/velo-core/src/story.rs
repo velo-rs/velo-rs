@@ -5,12 +5,14 @@ use crate::dev::Settings;
 use crate::faces::chart;
 use crate::fit::{Both, Story};
 use crate::geo::{Pt, Rect};
+use crate::lang::{num, tr};
 use crate::net::Request;
 use crate::pages::{head, row, Act, Kind, Open, Page, Row};
 use crate::raster::{Canvas, Color, P};
-use crate::render::{draw_story, Extras, View};
+use crate::render::{draw_stops, draw_story, draw_thin, Extras, View};
 use crate::route::Route;
 use crate::theme::Theme;
+use crate::training::{Number, Numbers};
 use crate::ui::{App, Look};
 use crate::units::{span, Units};
 use alloc::{format, string::String, vec, vec::Vec};
@@ -73,10 +75,31 @@ impl App<'_> {
         self.heights_row(v);
         v.push(again);
         v.extend(grid(rest));
+        self.effort_rows(v, s);
         if s.laps.len() > 1 {
             v.push(head("Laps"));
             v.push(row("Lap", "", Kind::Lap(lap_heads(&u)), Act::None));
             v.extend(laps(s, &u).into_iter().take(60).map(|[n, more @ ..]| row(&n, "", Kind::Lap(more), Act::None)));
+            let bodies = lap_bodies(s);
+            if !bodies.is_empty() {
+                v.push(head("Laps: heart and power"));
+                v.push(row("Lap", "", Kind::Lap([lap_heads(&u)[0].clone(), LAP_BODY[0].into(), LAP_BODY[1].into(), LAP_BODY[2].into()]), Act::None));
+                let far = laps(s, &u).into_iter().map(|[n, far, ..]| (n, far));
+                v.extend(far.zip(bodies).take(60).map(|((n, far), [a, b, c])| row(&n, "", Kind::Lap([far, a, b, c]), Act::None)));
+            }
+        }
+    }
+    /// How long the ride was in each zone, and what a climb tells without a power meter.
+    fn effort_rows(&self, v: &mut Vec<Row>, s: &Story) {
+        for (name, zones) in zones(s, &self.setup.numbers) {
+            v.push(head(name));
+            v.extend(zones.into_iter().map(|(n, t, part)| row(&n, t, Kind::Share(Some(part)), Act::None)));
+        }
+        let climbs = climbs(s);
+        if !climbs.is_empty() {
+            v.push(head(CLIMBS));
+            v.extend(grid(&climbs));
+            self.paragraph(v, CLIMBS_HELP);
         }
     }
     /// The way on the map; it opens a larger one.
@@ -96,17 +119,20 @@ impl App<'_> {
     /// All of the way that the open map is about, or of the one that is being followed. The scale to go back to is the one before.
     pub(crate) fn see_way(&mut self) {
         let (_, _, w, h) = self.map_area();
-        let Some((centre, mpp)) = self.whole_way().map(|p| fit(p, (w - 30).max(40), (h - 40).max(40))) else { return };
+        let Some((centre, mpp)) = self.fit_way((w - 30).max(40), (h - 40).max(40)) else { return };
         self.whole = Some(self.whole.unwrap_or(self.mpp));
         self.set_scale(mpp);
         self.look = Some(Look { centre, up: 0.0, touched: self.now, whole: true });
     }
-    fn whole_way(&self) -> Option<&[Pt]> {
-        subject(&self.pages, &self.story, &self.goals).or_else(|| self.followed().map(|n| &n.route.pts[..]))
+    /// With all stops, if there are several.
+    fn fit_way(&self, w: i32, h: i32) -> Option<(Pt, f32)> {
+        let way = subject(&self.pages, &self.story, &self.goals).or_else(|| self.followed().map(|n| &n.route.pts[..]))?;
+        let (lines, stops) = crate::trip::shown(&self.pages, &self.goals, &self.finder);
+        Some(fit(way.iter().chain(lines.into_iter().flatten()).chain(&stops), w, h))
     }
     /// A map can be zoomed out until all of the way is on it.
     pub(crate) fn widest(&self) -> f32 {
-        let all = self.whole.and_then(|_| self.whole_way()).map(|p| fit(p, 200, 200).1);
+        let all = self.whole.and_then(|_| self.fit_way(200, 200)).map(|f| f.1);
         all.unwrap_or(0.0).max(crate::ui::WIDEST)
     }
     pub(crate) fn on_way_map(&self) -> bool {
@@ -125,34 +151,48 @@ impl App<'_> {
         };
         let night = self.settings.on(crate::dev::Setting::Night);
         let key = (h, night, self.maps_of);
-        let (picture, pts) = if matches!(o.page, Page::Plan) {
-            let Some(choice) = &mut self.goals.choice else { return };
-            let Some(Ok(r)) = &choice.ways[choice.chosen] else { return };
-            (&mut choice.picture, &r.pts)
+        let plan = matches!(o.page, Page::Plan);
+        let kept = if plan { self.goals.choice.as_mut().map(|c| &mut c.picture) } else { self.story.as_mut().map(|t| &mut t.picture) };
+        let Some(kept) = kept else { return };
+        if kept.as_ref().is_some_and(|p| p.0 == key) {
+            return;
+        }
+        *kept = None;
+        let (mut more, mut stops) = (Vec::new(), Vec::new());
+        let pts = if plan {
+            (more, stops) = crate::trip::shown(&self.pages, &self.goals, &self.finder);
+            let Some(Ok(r)) = self.goals.choice.as_ref().and_then(|c| c.ways[c.chosen].as_ref()) else { return };
+            &r.pts
         } else {
-            let Some(t) = &mut self.story else { return };
-            let Some(s) = t.what.as_ref().ok() else { return };
-            (&mut t.picture, &s.ridden.pts)
+            let Some(s) = self.story.as_ref().and_then(|t| t.what.as_ref().ok()) else { return };
+            &s.ridden.pts
         };
-        if pts.len() < 2 || picture.as_ref().is_some_and(|p| p.0 == key) {
+        if pts.len() < 2 {
             return;
         }
         let mut px = Vec::new();
-        *picture = None;
         if crate::memory::exactly(&mut px, (w * h) as usize).is_err() {
             return;
         }
         px.resize((w * h) as usize, th.land);
-        let v = whole(pts, w, h);
+        let v = whole(pts.iter().chain(more.iter().copied().flatten()).chain(&stops), w, h);
         {
             let mut c = Canvas::new(&mut px, w as usize, h as usize);
             let extras = Extras { labels: true, on: Settings::none() };
-            let line = |c: &mut Canvas| draw_story(c, &v, th, pts);
+            let line = |c: &mut Canvas| {
+                more.iter().for_each(|l| draw_thin(c, &v, th, l));
+                draw_story(c, &v, th, pts);
+                draw_stops(c, &v, th, &self.fonts.small, &stops);
+            };
             let mut avoid = Vec::new();
             clear_of(&v, pts, &mut avoid);
             if v.mpp < WIDEST { self.map.draw(&mut c, &v, th, &self.fonts, &avoid, extras, line) } else { line(&mut c) }
         }
-        *picture = Some((key, px));
+        let mut picture = Some((key, px));
+        match &mut self.goals.choice {
+            Some(c) if plan => c.picture = picture,
+            _ => self.story.iter_mut().for_each(|t| t.picture = core::mem::take(&mut picture)),
+        }
     }
     pub(crate) fn draw_way(&self, c: &mut Canvas, th: &Theme, (y, h): (i32, i32), selected: bool) {
         let picture = if self.pages.last().is_some_and(|o| matches!(o.page, Page::Plan)) {
@@ -185,7 +225,7 @@ impl App<'_> {
 
 /// The figures of a ride, those that belong together side by side: first what it was, then how, then the rider.
 pub fn figures(s: &Story, u: &Units) -> Vec<Vec<(&'static str, String)>> {
-    let r = &s.ridden;
+    let (r, t) = (&s.ridden, &s.training);
     let some = |name, on: bool, t: String| on.then_some((name, t));
     let high = s.heights.map(|h| h.1);
     let both = |v: Both, unit: &str, names: [&'static str; 2]| {
@@ -194,7 +234,7 @@ pub fn figures(s: &Story, u: &Units) -> Vec<Vec<(&'static str, String)>> {
     };
     let warm = s.celsius.map(|(a, b)| {
         let (a, b) = (u.degrees(a as f32), u.degrees(b as f32));
-        ("Temperature", if a == b { format!("{a:.0}°") } else { format!("{a:.0}° to {b:.0}°") })
+        ("Temperature", if a == b { format!("{a:.0}°") } else { say!("{}° to {}°", num(a, 0), num(b, 0)) })
     });
     let all = [
         [Some(("Distance", u.length(r.metres))), Some(("Riding time", span(r.moving_ms)))],
@@ -203,9 +243,33 @@ pub fn figures(s: &Story, u: &Units) -> Vec<Vec<(&'static str, String)>> {
         [high.map(|h| ("Highest point", u.height(h))), some("Descended", s.descended > 0.0, u.height(s.descended))],
         both(s.heart, "bpm", ["Heart rate", "Max heart rate"]),
         both(s.watts, "W", ["Power", "Max power"]),
+        [t.weighted.map(|w| ("Weighted power", format!("{w} W"))), t.kilojoules.filter(|k| *k > 0).map(|k| ("Work", format!("{k} kJ")))],
+        [t.best[0].map(|w| ("Best 5 min", format!("{w:.0} W"))), t.best[1].map(|w| ("Best 20 min", format!("{w:.0} W")))],
         both(s.cadence, "rpm", ["Cadence", "Max cadence"]),
-        [some("Energy", s.kcal > 0, format!("{} kcal", s.kcal)), warm],
+        [some("Energy", s.kcal > 0, say!("{} kcal", s.kcal)), warm],
     ];
+    all.into_iter().map(|g| g.into_iter().flatten().collect::<Vec<_>>()).filter(|g| !g.is_empty()).collect()
+}
+/// The zones with their names, the time in each, and that as a part of the longest one.
+pub fn zones(s: &Story, numbers: &Numbers) -> Vec<(&'static str, Vec<(String, String, f32)>)> {
+    let one = |n: Number| {
+        let all = s.training.zones(n, numbers.get(n)?)?;
+        let most = all.iter().copied().max().unwrap_or(0).max(1) as f32;
+        let line = |(i, t): (usize, &u32)| (format!("{} {}", i + 1, tr(n.zones()[i])), span(t * 1000), *t as f32 / most);
+        Some((if n == Number::Heart { "Heart rate zones" } else { "Power zones" }, all.iter().enumerate().map(line).collect()))
+    };
+    Number::ALL.into_iter().filter_map(one).collect()
+}
+pub const CLIMBS: &str = "Estimated from the climbs";
+pub const CLIMBS_HELP: &str = "For each kilogram of rider and bike. Wind and drafting change it.";
+/// How strong the rider was uphill, if no power meter says it better.
+pub fn climbs(s: &Story) -> Vec<Vec<(&'static str, String)>> {
+    let t = &s.training;
+    let kilo = |name, w: Option<f32>| w.map(|w| (name, format!("{} W/kg", num(w, 1))));
+    if s.watts.is_some() {
+        return vec![];
+    }
+    let all = [[kilo("Best 5 min", t.uphill[0]), kilo("Best 20 min", t.uphill[1])], [kilo("Threshold power", t.threshold()), None]];
     all.into_iter().map(|g| g.into_iter().flatten().collect::<Vec<_>>()).filter(|g| !g.is_empty()).collect()
 }
 /// The same as rows of a page, two in each.
@@ -220,13 +284,21 @@ pub(crate) fn grid(all: &[Vec<(&'static str, String)>]) -> Vec<Row> {
 /// What the columns of the laps mean: how far, how long, how fast, and how much uphill.
 pub fn lap_heads(u: &Units) -> [String; 4] {
     let (far, up) = if u.miles { ("mi", "ft") } else { ("km", "m") };
-    [far.into(), "Time".into(), u.kmh().into(), format!("Up {up}")]
+    [far.into(), tr("Time").into(), u.kmh().into(), say!("Up {}", up)]
 }
 /// The laps: the number of each, and these four.
 pub fn laps(s: &Story, u: &Units) -> Vec<[String; 5]> {
     let bare = |t: String| t.split(' ').next().unwrap_or_default().into();
-    let far = |m: f32| format!("{:.1}", m / if u.miles { 1609.344 } else { 1000.0 });
+    let far = |m: f32| num(m / if u.miles { 1609.344 } else { 1000.0 }, 1);
     s.laps.iter().enumerate().map(|(i, l)| [format!("{}", i + 1), far(l.metres), span(l.moving_ms), bare(u.speed(l.metres / seconds(l.moving_ms))), bare(u.height(l.climbed))]).collect()
+}
+pub const LAP_BODY: [&str; 3] = ["bpm", "W", "rpm"];
+/// Mean heart rate, power and cadence of each lap, if anything was measured.
+pub fn lap_bodies(s: &Story) -> Vec<[String; 3]> {
+    if s.bodies.iter().flatten().all(|v| *v == 0) {
+        return vec![];
+    }
+    s.bodies.iter().map(|b| b.map(|v| if v == 0 { "–".into() } else { format!("{v}") })).collect()
 }
 fn seconds(ms: u32) -> f32 {
     (ms as f32 / 1000.0).max(1.0)
@@ -244,15 +316,15 @@ pub(crate) fn subject<'a>(pages: &[Open], story: &'a Option<Told>, goals: &'a cr
     (pts.len() > 1).then_some(pts)
 }
 /// The middle of these points, and the scale at which all of them have room.
-pub(crate) fn fit(pts: &[Pt], w: i32, h: i32) -> (Pt, f32) {
+pub(crate) fn fit<'a>(pts: impl Iterator<Item = &'a Pt>, w: i32, h: i32) -> (Pt, f32) {
     let mut r = Rect::EMPTY;
-    pts.iter().for_each(|p| r.add(*p));
+    pts.for_each(|p| r.add(*p));
     let centre = Pt::new(((r.x0 as i64 + r.x1 as i64) / 2) as i32, ((r.y0 as i64 + r.y1 as i64) / 2) as i32);
     let k = centre.metres_per_unit();
     (centre, ((r.x1 as f32 - r.x0 as f32) * k / w as f32).max((r.y1 as f32 - r.y0 as f32) * k / h as f32).max(1.5))
 }
 /// All of the way, with some room around it.
-fn whole(pts: &[Pt], w: i32, h: i32) -> View {
+fn whole<'a>(pts: impl Iterator<Item = &'a Pt>, w: i32, h: i32) -> View {
     let (centre, mpp) = fit(pts, w - 36, h - 36);
     View { centre, mpp, up: 0.0, anchor: P::new(w as f32 / 2.0, h as f32 / 2.0) }
 }
@@ -270,7 +342,7 @@ pub fn day_of(name: &str) -> String {
         return name.into();
     }
     let (Some(y), Some(m @ 1..=12), Some(d @ 1..=31), Some(h), Some(min)) = (n(0, 4), n(5, 7), n(8, 10), n(11, 13), n(14, 16)) else { return name.into() };
-    format!("{d} {} {y}, {h}:{min:02}{}", crate::pages::MONTHS[m as usize - 1], &name[16..])
+    say!("{} {}", d, format!("{} {y}, {h}:{min:02}{}", tr(crate::pages::MONTHS[m as usize - 1]), &name[16..]))
 }
 
 #[cfg(test)]
@@ -427,5 +499,37 @@ mod tests {
         assert!(few.ridden.pts.len() <= 100 && few.ridden.ele.len() == few.ridden.pts.len());
         assert!(few.ridden.pts[0] == all.ridden.pts[0] && few.ridden.pts.last() == all.ridden.pts.last());
         assert!((few.ridden.metres - 120_000.0).abs() < 1500.0 && few.ridden.climbed > 300.0);
+    }
+
+    /// With a power meter the page shows what it measured, without one what the climbs say; and zones only for the numbers it knows.
+    #[test]
+    fn a_ride_shows_what_the_sensors_and_the_climbs_say() {
+        let with = |watts: bool| {
+            let mut s = told(3.0);
+            (s.heart, s.watts) = (Some((150.0, 170.0)), watts.then_some((200.0, 400.0)));
+            s.bodies = vec![[150, 200 * watts as u16, 0]; s.laps.len()];
+            s.training.beats = vec![0; 256];
+            s.training.beats[150] = 1200;
+            s.training.beats[165] = 600;
+            s.training.watts = if watts { let mut w = vec![0; 2000]; w[200] = 1800; w } else { vec![] };
+            s.training.uphill = [Some(3.4), Some(3.0)];
+            s
+        };
+        for (watts, numbers) in [(false, 0), (true, 0), (false, 187), (true, 187)] {
+            let mut a = looking(3.0);
+            a.set_number(Number::Heart, Some(numbers));
+            a.set_number(Number::Power, Some(numbers));
+            a.on_net(NetEvent::Story("2026-07-14 09.31".into(), Ok(alloc::boxed::Box::new(with(watts)))), 100);
+            let v = a.rows(&Page::RideFile("2026-07-14 09.31".into()));
+            let there = |n: &str| v.iter().any(|r| r.label == n);
+            assert_eq!((there("Heart rate zones"), there("Power zones"), there(CLIMBS)), (numbers > 0, numbers > 0 && watts, !watts));
+            assert!(there("Laps: heart and power"));
+            if numbers > 0 {
+                let r = v.iter().find(|r| r.label == "5 Very hard").unwrap();
+                assert!(r.value == "0:00" && matches!(r.kind, Kind::Share(Some(p)) if p == 0.0));
+                let r = v.iter().find(|r| r.label == "4 Hard").unwrap();
+                assert!(r.value == "30:00" && matches!(r.kind, Kind::Share(Some(p)) if p == 1.0));
+            }
+        }
     }
 }

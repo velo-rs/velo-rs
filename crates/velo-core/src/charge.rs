@@ -2,6 +2,7 @@
 //! plugged in, and again when somebody touches the screen or a button. Then it goes dark, for the unit may lie beside a
 //! bed. Nothing else happens meanwhile: the radios rest. Holding the power button switches the unit on, as always.
 use crate::curtain::BACK;
+use crate::lang::tr;
 use crate::net::Wifi;
 use crate::raster::{mix, rgb, Canvas, Color};
 use crate::theme::NIGHT;
@@ -48,7 +49,7 @@ impl App<'_> {
         (self.dirty, self.charge_drawn) = (false, now);
         let f = &self.fonts;
         c.clear(BACK);
-        f.small.draw_centred(c, 120, 292, "Hold power to turn on", DIM);
+        f.small.draw_centred(c, 120, 292, tr("Hold power to turn on"), DIM);
         let Some((percent, charging)) = self.battery else { return };
         // Ten bars, and the one that is being filled.
         let (x, y, w, h) = (30, 40, 172, 72);
@@ -68,7 +69,7 @@ impl App<'_> {
         d.draw(c, left, 134, &n, INK);
         sign.draw(c, left + wide + gap, 134 + d.height - sign.height, "%", DIM);
         let state = if charging && percent < 100 { "Charging" } else if percent >= FULL { "Full" } else { "Not charging" };
-        f.text.draw_centred(c, 120, 246, state, INK);
+        f.text.draw_centred(c, 120, 246, tr(state), INK);
     }
 }
 

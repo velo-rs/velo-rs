@@ -17,9 +17,9 @@ For the GEOID CC700 Pro with vélo-rs. The [README](../README.md#install) explai
 - **[Navigation](#navigation)**: [Navigating to a place](#navigating-to-a-place) · [Choosing a way](#choosing-a-way) · [Saving a place](#saving-a-place) · [Finding something nearby](#finding-something-nearby) · [Choosing a point on the map](#choosing-a-point-on-the-map) · [Following a saved route](#following-a-saved-route) · [Adding routes](#adding-routes) · [Reading turn prompts](#reading-turn-prompts) · [Going off course](#going-off-course) · [Avoiding a closed road](#avoiding-a-closed-road) · [Riding a loop](#riding-a-loop) · [Riding back](#riding-back) · [Previewing a route](#previewing-a-route) · [Stopping navigation](#stopping-navigation) · [Riding climbs](#riding-climbs) · [Slowing down for sharp bends](#slowing-down-for-sharp-bends) · [Riding without satellites](#riding-without-satellites) · [Planning a long ride](#planning-a-long-ride)
 - **[Maps](#maps)**: [Three ways to get maps](#three-ways-to-get-maps) · [Downloading maps over Wi-Fi](#downloading-maps-over-wi-fi) · [Sending maps from a computer](#sending-maps-from-a-computer) · [Copying maps by USB cable](#copying-maps-by-usb-cable) · [Updating maps](#updating-maps) · [Deleting maps](#deleting-maps) · [Choosing what the map shows](#choosing-what-the-map-shows)
 - **[Connected features](#connected-features)**: [Connecting to Wi-Fi](#connecting-to-wi-fi) · [Using the web page](#using-the-web-page) · [Pairing your iPhone](#pairing-your-iphone) · [Calls and messages](#calls-and-messages) · [Do not disturb](#do-not-disturb) · [Chinese, Japanese, Korean and emoji](#chinese-japanese-korean-and-emoji) · [Music](#music)
-- **[Sensors](#sensors)**: [Pairing a sensor](#pairing-a-sensor) · [Choosing ANT+ or Bluetooth](#choosing-ant-or-bluetooth) · [Setting the wheel size](#setting-the-wheel-size) · [Using a radar](#using-a-radar) · [Removing a sensor](#removing-a-sensor)
-- **[History](#history)**: [Viewing a ride](#viewing-a-ride) · [Riding a ride again](#riding-a-ride-again) · [Saving rides on a computer](#saving-rides-on-a-computer) · [Deleting a ride](#deleting-a-ride) · [Copying the rides of the stock firmware](#copying-the-rides-of-the-stock-firmware)
-- **[Customizing](#customizing)**: [Profiles](#profiles) · [Changing the pages](#changing-the-pages) · [Arranging the fields of a page](#arranging-the-fields-of-a-page) · [Changing the buttons](#changing-the-buttons) · [Ride settings](#ride-settings) · [Preferences](#preferences) · [Saving your setup](#saving-your-setup) · [Starting over](#starting-over)
+- **[Sensors](#sensors)**: [Pairing a sensor](#pairing-a-sensor) · [Choosing ANT+ or Bluetooth](#choosing-ant-or-bluetooth) · [Setting the wheel size](#setting-the-wheel-size) · [Setting your zones](#setting-your-zones) · [Using a radar](#using-a-radar) · [Removing a sensor](#removing-a-sensor)
+- **[History](#history)**: [Viewing a ride](#viewing-a-ride) · [Seeing your totals and records](#seeing-your-totals-and-records) · [Riding a ride again](#riding-a-ride-again) · [Saving rides on a computer](#saving-rides-on-a-computer) · [Deleting a ride](#deleting-a-ride) · [Copying the rides of the stock firmware](#copying-the-rides-of-the-stock-firmware)
+- **[Customizing](#customizing)**: [Profiles](#profiles) · [Changing the pages](#changing-the-pages) · [Arranging the fields of a page](#arranging-the-fields-of-a-page) · [Changing the buttons](#changing-the-buttons) · [Ride settings](#ride-settings) · [Preferences](#preferences) · [Changing the language](#changing-the-language) · [Saving your setup](#saving-your-setup) · [Starting over](#starting-over)
 - **[About the unit](#about-the-unit)**: [Turning the unit on and off](#turning-the-unit-on-and-off) · [Charging the unit](#charging-the-unit) · [Making the battery last longer](#making-the-battery-last-longer) · [Using the battery saver](#using-the-battery-saver) · [Updating vélo-rs](#updating-vélo-rs) · [Connecting the unit as a USB drive](#connecting-the-unit-as-a-usb-drive) · [What vélo-rs changes on the unit](#what-vélo-rs-changes-on-the-unit) · [Network and privacy](#network-and-privacy) · [Specifications](#specifications)
 - **[Troubleshooting](#troubleshooting)**: [The unit does not respond](#the-unit-does-not-respond) · [The unit starts with the stock firmware](#the-unit-starts-with-the-stock-firmware) · ["Safe start after crashes" appears](#safe-start-after-crashes-appears) · [There is no position](#there-is-no-position) · [The map is grey](#the-map-is-grey) · [A place is not found](#a-place-is-not-found) · [No way is found](#no-way-is-found) · [A sensor does not connect](#a-sensor-does-not-connect) · [The iPhone does not connect](#the-iphone-does-not-connect) · [The web page does not open](#the-web-page-does-not-open) · [An upload is refused](#an-upload-is-refused) · [The clock is wrong](#the-clock-is-wrong) · [Going back to the stock firmware](#going-back-to-the-stock-firmware)
 - **[Appendix](#appendix)**: [Data fields](#data-fields) · [Climb categories](#climb-categories) · [Tones](#tones) · [Symbols in the status bar](#symbols-in-the-status-bar) · [Button functions](#button-functions) · [Developer build](#developer-build)
@@ -376,6 +376,7 @@ The bar under each way shows what you ride on: cycleways (dark green), quiet str
 
 - You can select **Go** as soon as your way is there. You do not have to wait for the others.
 - The times are for flat roads.
+- The way may go against a one-way street where the map data says that bicycles may do so. Follow the signs on the street.
 - To avoid unpaved roads, turn on **Settings > Ride settings > Prefer paved**. A short unpaved piece can remain if the way around is much longer.
 
 ### Saving a place
@@ -458,6 +459,29 @@ A small arrow at the right of the prompt shows a turn that follows at once.
 - To dismiss the prompt, swipe it up or sideways.
 
 A road that only bends is not announced.
+
+### Riding to several places
+
+![1: a plan with three stops, and Add stop below them. 2: the map with the numbers of the stops. 3: Stop reached](images/stops.png)
+
+One ride can lead to up to six places, one after the other: the baker, the lake and back home.
+
+1. Choose the first place as in [Navigating to a place](#navigating-to-a-place), but do not select **Go** yet.
+2. Select **Add stop** below it.
+3. Choose the next place. You can pick a saved or recent one, look for one, or select **Point on the map**. **Back here** leads back to where you are now.
+4. Add more in the same way, then select **Go**.
+
+The distance and the times at the top of the plan are for the whole ride. During the ride, the distance left and the time of arrival are for the next stop.
+
+**To change the order or remove a stop,** select it in the list, and then **Ride to it earlier** or **Remove stop**.
+
+On the way:
+
+- At each stop, the unit shows **Stop reached** with its name. The way to the next one is there at once, so you can ride on or rest as long as you like.
+- A stop counts when you come past it, even on another road up to 50 metres away. The unit does not send you back.
+- **To add a stop,** select the name of the place on the home screen and then **Add stop**. It becomes the next one, and all others follow.
+- **To leave one out,** select **Skip stop** on the same page or under **Tools** in the control centre. If you ride somewhere else for a while, the unit asks once: **Skip stop?** Press the right button for yes.
+- If the unit restarts, the stops that are left are still there.
 
 ### Going off course
 
@@ -602,6 +626,7 @@ In the picture of a region, green squares are on the unit, blue ones are being d
 - You can leave the page and ride while the maps arrive. Bluetooth sensors pause meanwhile, ANT+ sensors do not.
 - If the connection is lost or the unit restarts, the download of a region goes on by itself.
 - Heights for climbs and relief come with the maps.
+- If you see **Some map details are missing** or **Downloaded, some details missing**, a server was busy. The map works, but it lacks names of peaks, or one-way streets that are open to bicycles. For a region, select **Check for updates** later ([Updating maps](#updating-maps)). A single map gets them when you delete it and download it again.
 
 **TIP:** For a large region, connect the charger.
 
@@ -677,6 +702,14 @@ Your routes and rides stay. A map that another region on your list needs stays, 
 | **Everything** | The same, with paths, tracks, relief and contour lines. |
 
 Every profile has its own layers. Signs for places appear when you zoom in.
+
+#### Showing the roads you have ridden
+
+Turn on **Ridden roads** under **Settings > Map layers**. The map then has a thin line on every road of your saved rides, black by day and white at night, also when you zoom out.
+
+- The first time, the unit reads all your rides, the latest first. You can use it meanwhile, and the lines appear bit by bit.
+- A new ride is added when you save it. If you delete a ride, its roads go too, unless you rode them another time.
+- The lines are the same for all profiles and are off at first. They stay on the unit. Whoever looks at the map can see where you ride, and perhaps where you live.
 
 ## Connected features
 
@@ -803,6 +836,42 @@ A Bluetooth sensor often talks to only one device at a time. If yours is missing
 
 A speed sensor needs the size of your wheel. The unit measures it with GPS over the first 500 metres. Until then it says **Calibrating** under **Wheel size**. Ride these metres outdoors with a clear sky.
 
+### Setting your zones
+
+With a heart rate strap or a power meter, the unit can show how hard you ride: in a zone from 1, very easy, upwards. It needs one number from you for each. Without the numbers, everything else still works.
+
+1. Select **Settings > Preferences**, and **Highest heart rate** or **Threshold power**.
+2. Select **Enter number**, type it, and select **Save**.
+
+- **Highest heart rate:** The most beats a minute your heart reaches. A hard climb with a sprint at its end shows it. 208 minus 0.7 times your age is a rough guess, and can be wrong by 10 beats or more.
+- **Threshold power:** The watts you can just hold for an hour, also called FTP. Ride as hard as you can for 20 minutes, and take 95% of the average.
+
+The page now lists your zones. To change the number, select **Change**. To go without zones again, select **Turn off**.
+
+| Heart rate zone | Of your highest heart rate |
+| --- | --- |
+| 1 Very easy | Below 60% |
+| 2 Easy | From 60% |
+| 3 Moderate | From 70% |
+| 4 Hard | From 80% |
+| 5 Very hard | From 90% |
+
+| Power zone | Of your threshold power |
+| --- | --- |
+| 1 Recovery | Up to 55% |
+| 2 Endurance | Up to 75% |
+| 3 Tempo | Up to 90% |
+| 4 Threshold | Up to 105% |
+| 5 VO2 max | Up to 120% |
+| 6 Anaerobic | Up to 150% |
+| 7 Sprint | Above 150% |
+
+To see the zone while you ride, add the field **Heart rate zone** or **Power zone** to a page ([Changing the pages](#changing-the-pages)). The small digit behind the point shows how far you are in the zone. After the ride, see how long you were in each zone ([Viewing a ride](#viewing-a-ride)).
+
+> **CAUTION**
+>
+> Ask a doctor before you ride as hard as you can, if you have a heart condition or have not trained for a long time.
+
 ### Using a radar
 
 When the radar is connected, a strip at the right edge shows the 150 metres behind you.
@@ -835,6 +904,22 @@ Select **Sensors**, the sensor, and **Forget sensor**.
 <p><img src="images/ride.png" width="50%" alt="1: a ride with its map and its figures. 2: the same map over the whole screen, zoomed in"></p>
 
 The page begins with the map and the four main figures. Farther down are the heights, all other figures with the values of your sensors, and a table of the laps. Tap the map to move and zoom it ([Moving and zooming the map](#moving-and-zooming-the-map)).
+
+With sensors, the page shows more:
+
+- **Heart rate zones** and **Power zones:** how long you were in each zone, if you have set your numbers ([Setting your zones](#setting-your-zones)).
+- **Weighted power:** the even power that would have been as hard as this ride. Climbs and sprints count more than in the average.
+- **Best 5 min** and **Best 20 min:** your highest average power over that time.
+- **Work** and **Energy:** what you did at the pedals, and about how much your body used for it. For energy you need a power meter.
+- **Laps: heart and power:** the averages of each lap.
+
+Without a power meter, long climbs still say something about your power. After a climb of five minutes or more, **Estimated from the climbs** shows the watts for each kilogram of you and your bike together. The estimate leaves out wind, and it is too high if you rode behind others. For a threshold power in watts, multiply the last figure by the weight of you, your bike and your luggage in kilograms.
+
+### Seeing your totals and records
+
+Select **Rides**, and **Totals**. The table shows the distance, the time, the metres climbed and the number of rides of this week, this month, this year, and of all rides on the unit. A week begins on Monday. Below are your longest ride, the one with the most climbing, and the one that took longest. Select one to open it.
+
+Rides that you copied from the stock firmware or added on the web page count too. Rides that you delete no longer count.
 
 ### Riding a ride again
 
@@ -950,15 +1035,27 @@ Select **Settings > Preferences**. These settings are the same for all profiles.
 | **Theme** | Light or dark colours, or dark from sunset to sunrise. |
 | **Auto-brightness** | Adjusts the screen to the light around you. |
 | **Sound** | Turns the tones on or off. |
+| **Language** | English, German, French or Italian, on the unit and on the web page. The names of places, routes and profiles stay as they are. |
 | **Units** | Kilometres and metres, or miles and feet. |
 | **Clock** | 24 or 12 hours. |
 | **Time zone** | **Where I am** follows your position and summer time. You can also choose a city. |
 | **Ride start** | **Manual** waits for **Start**. **Automatic** records when you move. |
 | **Auto power-off** | Turns the unit off after 30 minutes or one hour without use. It stays on while charging, and while you pedal on a trainer. |
+| **Highest heart rate** | For your heart rate zones ([Setting your zones](#setting-your-zones)). |
+| **Threshold power** | For your power zones. |
+
+### Changing the language
+
+1. Select **Settings > Preferences > Language**.
+2. Select **English**, **Deutsch**, **Français** or **Italiano**.
+
+The screens and the web page change at once. Numbers get a decimal comma. Names stay as they are: places, streets, routes, map regions, and what you have named yourself. The pages for developers, the log and the tools on a computer are always in English.
+
+This manual uses the English names. If the unit is in a language that you cannot read, select the gear on the home screen, scroll down to the symbol with the three sliders, and then select the fourth item. It has the symbol with two letters, and each language is listed under its own name.
 
 ### Saving your setup
 
-The setup file holds your profiles, pages, buttons, colours, units, clock format, ride start and auto power-off. Save it before you start over, or to bring your setup to another unit. Each unit keeps its own saved places, and its own settings for sound, auto-brightness, battery saver and time zone.
+The setup file holds your profiles, pages, buttons, colours, units, clock format, ride start, auto power-off, and your numbers for the zones. Save it before you start over, or to bring your setup to another unit. Each unit keeps its own saved places, and its own settings for sound, auto-brightness, battery saver and time zone.
 
 1. Open the web page of the unit, and select **Settings**.
 2. Select **Save setup file**. The browser saves the file `velo-setup.vset`.
@@ -969,7 +1066,7 @@ The setup file holds your profiles, pages, buttons, colours, units, clock format
 1. Select **Settings > About > Start over**.
 2. Select **Start over** to confirm.
 
-This resets profiles, pages, buttons and preferences. Sound and auto-brightness come back on, and the time zone returns to **Where I am**. Maps, routes, rides, saved places and the Wi-Fi password stay.
+This resets profiles, pages, buttons and preferences, and removes your numbers for the zones. Sound and auto-brightness come back on, and the time zone returns to **Where I am**. Maps, routes, rides, saved places and the Wi-Fi password stay.
 
 ## About the unit
 
@@ -1014,9 +1111,22 @@ With the battery saver on, Wi-Fi turns off ten seconds after the last download. 
 
 ### Updating vélo-rs
 
-A new version comes over Wi-Fi, from a computer in the same network. The unit accepts only files that are signed with the key that belongs to the firmware on it: a release accepts releases, and your own build accepts what you signed. To change from one to the other, install it by cable, as described in the [README](../README.md#install).
+A new version comes over Wi-Fi: the unit gets the newest release by itself, or a computer in the same network sends one. The unit accepts only files that are signed with the key that belongs to the firmware on it: a release accepts releases, and your own build accepts what you signed. To change from one to the other, install it by cable, as described in the [README](../README.md#install).
 
-**To update to a new release:**
+**To update to the newest release:**
+
+1. Finish your ride, and charge the unit to at least 15 %.
+2. Select **Settings > About > Check for update**. The unit turns Wi-Fi on if it knows a network, and asks GitHub for the newest release.
+3. If there is a newer one, select **Install**, and **Install** once more to confirm.
+4. Wait until the unit has restarted. The download is about 4 MB. The web page comes with it.
+
+> **NOTICE**
+>
+> Do not turn off the unit while it shows **Installing…**
+
+The unit never looks for updates by itself. If you built vélo-rs yourself, **About** shows **From your computer** instead.
+
+**To send a release from a computer,** for example to go back to an older one:
 
 1. Download the file that ends in `standard.zip` from the [releases](../../../releases), and unpack it. Open a terminal in its folder.
 2. On the unit, select **Settings > Web page**, and turn it on. Use the address that it shows in the commands below. If it shows one without `https://`, write `http://` before it. On Windows, write `curl.exe` instead of `curl`.
@@ -1078,15 +1188,16 @@ If the power fails during an update, the stock firmware starts. Install vélo-rs
 
 **What the unit sends**
 
-The unit connects to the internet only for maps and letters, and only after you ask for them. It has no account and sends no statistics.
+The unit connects to the internet only for maps, letters and updates, and only after you ask for them. It has no account and sends no statistics.
 
 | For | It asks | They learn |
 | --- | --- | --- |
 | Single maps | OpenFreeMap | Which area you want |
 | Regions | Geofabrik | Which region you want |
-| Names of peaks and passes | An Overpass server | Which area you want |
+| Peaks, passes, and one-way roads open to bicycles | An Overpass server | Which area you want |
 | Heights | Terrain Tiles on AWS | Which area you want |
 | Letters and emoji | jsDelivr | That you want them |
+| Updates | GitHub | That your network looks for a new vélo-rs, and for which of the two builds |
 
 These connections are encrypted, and the unit checks who answers.
 
@@ -1094,7 +1205,7 @@ These connections are encrypted, and the unit checks who answers.
 
 - The Wi-Fi name and password are encrypted. The key is on the storage in `VELO/PROGRAM/wifi.key`. It also protects the connection to the web page. Do not give this file away, also not with a backup.
 - Of your iPhone, it keeps the pairing and the list of apps. It keeps no messages, names or titles.
-- Rides, recent places and saved places are not encrypted. Whoever has the unit can see them.
+- Rides, ridden roads, recent places and saved places are not encrypted. Whoever has the unit can see them.
 - The log has no positions, network names or passwords.
 - Old backups and the stock firmware can hold their own copy of your Wi-Fi password.
 
@@ -1268,6 +1379,9 @@ The label is what stands above the number, here with metric units.
 | Lap: average speed | LAP KM/H | The average of this lap. |
 | Lap: climbed | LAP UP M | The metres climbed in this lap. |
 | Last lap: time | LAST LAP | The time of the lap before. |
+| Lap: heart rate | LAP HEART | The average of this lap. |
+| Lap: power | LAP W | The average of this lap. |
+| Lap: cadence | LAP RPM | The average of this lap. |
 
 **Heart and power**
 
@@ -1279,6 +1393,13 @@ The label is what stands above the number, here with metric units.
 | Power | WATTS | The mean of the last three seconds. |
 | Average power | AVG W | The average of this ride. |
 | Gear | GEAR | The gear in use, from electronic gears. |
+| Heart rate zone | HR ZONE | 3.5 is the middle of zone 3 ([Setting your zones](#setting-your-zones)). |
+| Power zone | PWR ZONE | 3.5 is the middle of zone 3. |
+| Max heart rate | MAX HEART | The highest of this ride. |
+| Max power | MAX W | The highest of this ride. |
+| Weighted power | WEIGHTED | The even power that would have been as hard as this ride. |
+| Work | WORK KJ | What you did at the pedals, from the power meter. |
+| Energy | KCAL | About what your body used for that work. |
 
 **Graphs**
 

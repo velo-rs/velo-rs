@@ -632,3 +632,67 @@ fn the_climb_page_opens_at_the_foot_and_closes_at_the_top() {
     }
     assert!(matches!(&open[..], [(true, x), (false, y)] if (800..1150).contains(x) && (2350..2650).contains(y)), "{open:?}");
 }
+
+/// On the way to a place 3 km north, by a road that begins 400 m east of the rider.
+fn to_a_place() -> (App<'static>, u32) {
+    let mut a = by_itself(App::new(vec![], None));
+    let t = along(&mut a, &[(-60.0, 0.0), (0.0, 0.0)], 0);
+    a.set_off_to(at(0.0, 3000.0), "The place", t);
+    let q = asked(&mut a);
+    assert!(matches!(q[..], [(_, Goal::To(_))]), "{q:?}");
+    a.on_way(q[0].0, Ok(Box::new(drawn(&EAST))), t);
+    assert!(a.on_a_way());
+    (a, t)
+}
+const EAST: [(f32, f32); 4] = [(0.0, 0.0), (400.0, 0.0), (400.0, 3000.0), (0.0, 3000.0)];
+
+#[test]
+fn whoever_never_takes_the_way_gets_another_one_but_not_at_every_crossing() {
+    let (mut a, mut t) = to_a_place();
+    // They ride west and then north on a road of their own, and each answer leads back to the east.
+    let mut found: Vec<f32> = vec![];
+    for i in 0..90 {
+        let p = |i: u32| (-300.0f32.min(i as f32 * 60.0), (i as f32 * 60.0 - 300.0).max(0.0) * 0.5);
+        t = along(&mut a, &[p(i), p(i + 1)], t);
+        for (id, _) in asked(&mut a) {
+            found.push(i as f32 * 60.0);
+            let here = p(i + 1);
+            a.on_way(id, Ok(Box::new(drawn(&[here, (here.0 + 30.0, here.1), (400.0, here.1), EAST[2], EAST[3]]))), t);
+        }
+    }
+    assert!(found.first().is_some_and(|m| *m < 400.0), "the first one soon: {found:?}");
+    assert!((3..=8).contains(&found.len()), "{found:?}");
+    let apart: Vec<f32> = found.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(apart.last().unwrap() > &900.0, "and then more and more seldom: {found:?}");
+}
+
+#[test]
+fn whoever_goes_past_the_place_on_another_road_has_been_there() {
+    // They go straight to it. The map does not know their road, and every answer begins beside it and leads round.
+    let (mut a, mut t) = to_a_place();
+    let (mut arrived, mut ways) = (None, 0);
+    for i in 0..60 {
+        let n = i as f32 * 60.0;
+        t = along(&mut a, &[(-15.0, n), (-15.0, n + 60.0)], t);
+        for (id, _) in asked(&mut a) {
+            ways += 1;
+            a.on_way(id, Ok(Box::new(drawn(&[(60.0, n), (400.0, n), (400.0, 4000.0), (0.0, 4000.0), (0.0, 3000.0)]))), t);
+        }
+        if !a.on_a_way() && arrived.is_none() {
+            arrived = Some(n + 60.0);
+        }
+    }
+    assert!(ways >= 3 && arrived.is_some_and(|m| (2900.0..3200.0).contains(&m)), "{arrived:?} after {ways} ways");
+}
+
+#[test]
+fn only_who_comes_from_farther_away_goes_past_a_place() {
+    let after = |m: &[f32]| { let mut p = Passing::default(); m.iter().for_each(|m| p.step(*m, false)); p };
+    assert_eq!(after(&[20.0, 60.0, 10.0]), Passing::Near, "they set off beside it");
+    assert_eq!(after(&[20.0, 160.0, 40.0]), Passing::Away);
+    assert_eq!(after(&[160.0, 20.0, 300.0]), Passing::Past);
+    assert_eq!(after(&[160.0, 20.0, 600.0]), Passing::Away, "it was not where they wanted to go after all");
+    let stop = |m: &[f32]| { let mut p = Passing::default(); m.iter().for_each(|m| p.step(*m, true)); p };
+    assert_eq!(stop(&[20.0, 55.0, 10.0]), Passing::Near, "they set off beside it");
+    assert_eq!(stop(&[70.0, 40.0, 80.0]), Passing::Past, "two stops may be close together");
+}

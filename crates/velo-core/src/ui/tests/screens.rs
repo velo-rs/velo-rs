@@ -64,7 +64,8 @@ fn the_faces_by_button_and_by_finger() {
 fn all_pages() -> Vec<Page> {
     let s = DEMO_MAP.to_string();
     use alloc::string::ToString;
-    vec![Page::Tools, Page::Browse, Page::WhereTo, Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Saved(Pt::from_lat_lon(45.0, 6.0)), Page::DeletePlace(Pt::from_lat_lon(45.0, 6.0)), Page::NamePlace(Pt::from_lat_lon(45.0, 6.0), Box::new(crate::keyboard::Keyboard::place("Home"))), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::WayMap, Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
+    use crate::{keyboard::Keyboard, training::Number};
+    vec![Page::Totals, Page::Number(Number::Heart), Page::Number(Number::Power), Page::Enter(Number::Power, Box::new(Keyboard::number("24", Number::Power))), Page::Tools, Page::Browse, Page::WhereTo, Page::AddStop, Page::Stop(0), Page::Stop(1), Page::Find(Box::new(crate::keyboard::Keyboard::search())), Page::Nearby, Page::Found, Page::Plan, Page::LayerSets, Page::Web, Page::AddMaps, Page::RouteMaps, Page::Menu, Page::Ride, Page::Route, Page::Turns, Page::Routes, Page::RouteFile("Loop".into()), Page::DeleteRoute(s.clone()), Page::Maps, Page::Regions("".into()), Page::Regions("europe".into()), Page::Region("corse".into()), Page::RegionMore("corse".into()), Page::PickRegions("".into()), Page::PickRegions("corse".into()), Page::DeleteRegions(vec!["corse".into(), "".into()]), Page::Whole("corse".into()), Page::Square((264, 181)), Page::DeleteSquare((264, 181)), Page::AllMaps, Page::Map(s.clone()), Page::DeleteMap(s.clone()), Page::Download, Page::Storage, Page::Cable, Page::StockMaps, Page::DeleteStockMap(s), Page::Place(Pt::from_lat_lon(45.0, 6.0)), Page::Saved(Pt::from_lat_lon(45.0, 6.0)), Page::DeletePlace(Pt::from_lat_lon(45.0, 6.0)), Page::NamePlace(Pt::from_lat_lon(45.0, 6.0), Box::new(crate::keyboard::Keyboard::place("Home"))), Page::Wifi, Page::Password(Default::default()), Page::EndRide, Page::DiscardRide, Page::Rides, Page::RideFile("2026-07-14 09.31".into()), Page::WayMap, Page::DeleteRide("x".into()), Page::Settings, Page::Area(0), Page::Area(1), Page::Area(2), Page::Choice(Opt::AutoLap), Page::Zones, Page::Profiles, Page::NewProfile, Page::DeleteProfile, Page::Name(Box::new(crate::keyboard::Keyboard::name("Road"))), Page::RenameRoute("Loop".into(), Box::new(crate::keyboard::Keyboard::route("Loop"))), Page::DataPages, Page::DataPage(0), Page::DataPage(9), Page::AddPage, Page::Arrange(0), Page::Arrange(1), Page::Arrange(9), Page::Layout(0, 0), Page::Layout(9, 99), Page::PickFigure(1, 0, None), Page::PickFigure(1, 3, Some(crate::figures::Group::Climb)), Page::PickFigure(9, 99, None), Page::Buttons, Page::ButtonSets, Page::PickAction(4), Page::StartOver, Page::Sensors, Page::Phone, Page::PairPhone, Page::ForgetPhone, Page::Music, Page::Letters, Page::Battery, Page::Sensor([1; 6]), Page::Developer, Page::About]
 }
 
 #[test]
@@ -122,7 +123,13 @@ fn every_state_draws_without_a_map() {
 /// Whatever the unit itself says fits its line. Names given by others may be cut.
 #[test]
 fn no_name_on_any_page_is_cut_off() {
+    let bad: Vec<String> = (0..crate::lang::LANGUAGES.len() as u8).flat_map(cut_off_in).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+fn cut_off_in(language: u8) -> Vec<String> {
     let mut a = App::new(vec![], Some(crate::climbs::tests::hills(&[(500.0, 0.0), (2000.0, 7.0), (900.0, -5.0)])));
+    a.set_opt(Opt::Language, language);
     a.on_net(NetEvent::Storage(Some(stored())), 0);
     a.on_fix(Fix { pos: Some(Pt::from_lat_lon(45.01, 6.0)), speed_mps: 6.0, time_s: Some(50_000), day: Some(20_649), ..Fix::default() }, 0);
     a.set(Setting::Demo, true);
@@ -159,25 +166,92 @@ fn no_name_on_any_page_is_cut_off() {
             16 => a.storage = None,
             _ => {}
         }
+        a.ride.trail = vec![Pt::from_lat_lon(45.0, 6.0); 5];
         crate::goals::tests::fill(&mut a, state as usize);
         crate::power::tests::fill(&mut a, state as usize);
         for p in &pages {
             for r in a.rows(p) {
                 let (label, value) = crate::pages::fitted(&a.fonts, &r);
+                let (small, text) = (&a.fonts.small, &a.fonts.text);
+                if let crate::pages::Kind::Pair(name, _) = &r.kind {
+                    let wide = [r.label.as_str(), crate::lang::tr(name)].into_iter().filter(|n| small.width(n) > 104);
+                    bad.extend(wide.map(|n| format!("{} beside another figure: {n}, {} wide", crate::lang::code(), small.width(n))));
+                }
+                if matches!(r.kind, crate::pages::Kind::Button(_) | crate::pages::Kind::Main(_)) && text.width(&r.label) > 208 {
+                    bad.push(format!("{} button: {}", crate::lang::code(), r.label));
+                }
+                // Some words are the English name of something else, such as the French "Route".
+                let ours = |s: &str| crate::lang::all().any(|(_, o)| o == s);
+                for s in [&r.label, &r.value].into_iter().filter(|s| crate::lang::tr(s) != s.as_str() && !ours(s)) {
+                    bad.push(format!("{} {}: still English: {s}", crate::lang::code(), a.title(p)));
+                }
                 if label != r.label || value != r.value {
-                    bad.push(format!("{state} {}: {} | {} -> {label} | {value}", a.title(p), r.label, r.value));
+                    bad.push(format!("{} {}: {} | {} -> {label} | {value}", crate::lang::code(), a.title(p), r.label, r.value));
                 }
             }
         }
     }
     bad.sort();
     bad.dedup();
-    assert!(bad.is_empty(), "{bad:#?}");
     // The names over the figures, in the narrowest place.
     let labels = include_str!("../../figures.rs").split('"').skip(1).step_by(2).filter(|l| l.chars().any(|c| c.is_ascii_uppercase()) && !l.chars().any(|c| c.is_ascii_lowercase()));
     // The graphs need a wide place anyway.
-    let bad: Vec<&str> = labels.filter(|l| !l.contains("20 MIN") && a.fonts.small.width(l) > 72).collect();
-    assert!(bad.is_empty(), "{bad:?}");
+    let wide = labels.filter(|l| !l.contains("20 MIN")).map(crate::lang::tr).filter(|l| a.fonts.small.width(l) > 72);
+    bad.extend(wide.map(|l| format!("{} over a figure: {l}, {} wide", crate::lang::code(), a.fonts.small.width(l))));
+    // The keys and buttons with a word on them.
+    let keys = [("Find", 70), ("Save", 70), ("Join", 70), ("Split", 68), ("Remove", 68), ("Done", 68)].map(|(k, w)| (crate::lang::tr(k), w));
+    bad.extend(keys.iter().filter(|(k, w)| a.fonts.text.width(k) > *w).map(|(k, _)| format!("{} key: {k}", crate::lang::code())));
+    bad
+}
+
+/// The texts in quotation marks between a call and the end of its line.
+fn texts_of(call: &str) -> Vec<String> {
+    let line = call.split("Sound::").next().unwrap_or("").lines().next().unwrap_or("");
+    line.split('"').skip(1).step_by(2).filter(|t| t.chars().any(char::is_alphabetic)).map(|t| crate::lang::tr(t).replace("{}", "88")).collect()
+}
+
+/// What the unit says over the ride has one line, in every language.
+#[test]
+fn no_message_is_cut_off() {
+    extern crate std;
+    let mut a = App::new(vec![], None);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let pages = std::fs::read_dir(std::format!("{folder}/pages")).unwrap();
+    let files = std::fs::read_dir(folder).unwrap().chain(pages).map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs") && !p.ends_with("selftest.rs"));
+    let files: Vec<String> = files.map(|p| std::fs::read_to_string(p).unwrap().split("mod tests").next().unwrap().into()).collect();
+    let (mut bad, mut seen) = (vec![], 0);
+    for language in 0..crate::lang::LANGUAGES.len() as u8 {
+        a.set_opt(Opt::Language, language);
+        let mut look = |t: &str, wide: i32, room: i32| {
+            seen += 1;
+            if wide > room {
+                bad.push(format!("{} {t}: {wide} of {room}", crate::lang::code()));
+            }
+        };
+        for f in &files {
+            for call in f.split(".tell(").skip(1).filter(|c| c.starts_with("Icon") || c.starts_with("crate::icons")) {
+                // Beside an answer there is less room.
+                let room = if call.lines().take(4).any(|l| l.contains("ask = ")) { crate::faces::ASK_ROOM } else { crate::faces::STRIP_ROOM };
+                let titled = call.split_once(", ").is_some_and(|c| c.1.starts_with('"') || c.1.starts_with("&say!(")) as usize;
+                for (i, t) in texts_of(call).iter().enumerate() {
+                    look(t, if i < titled { a.fonts.mixed().width(t) } else { a.fonts.small.width(t) }, room);
+                }
+            }
+            f.split(".say(").skip(1).flat_map(texts_of).for_each(|t| look(&t, a.fonts.small.width(&t), 222));
+            // Questions beside an answer whose words are chosen first.
+            for t in f.lines().filter(|l| l.contains("Ask::") && l.contains("let ")).flat_map(texts_of) {
+                look(&t, if t.ends_with('?') { a.fonts.mixed().width(&t) } else { a.fonts.small.width(&t) }, crate::faces::ASK_ROOM);
+            }
+            // Lines of a page that are never broken in two, and its headings and buttons.
+            for (what, room, small) in [("(text(\"", 211, true), ("(head(\"", 211, true), ("(main(\"", 208, false), ("(button(\"", 208, false)] {
+                for t in f.split(what).skip(1).filter_map(|t| t.split('"').next()).map(crate::lang::tr) {
+                    look(t, if small { a.fonts.small.width(t) } else { a.fonts.text.width(t) }, room);
+                }
+            }
+        }
+    }
+    assert!(seen > 200, "{seen}");
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]

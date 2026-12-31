@@ -4,13 +4,13 @@
 //! The map is made for drawing: its roads are lines that do not say where they meet. So the junctions are found
 //! again from the drawing. Lines that touch or cross are joined there, unless one is on a bridge or in a tunnel
 //! and the other is not. Coordinates are those of the finest tiles, about 40 cm a step.
+use crate::lang::num;
 use crate::memory::{self, User};
 use crate::geo::{bearing, closest_on_segment, turn, Pt, WORLD_BITS};
 use crate::map::{flag, Atlas, Class, Feature, Tile, EXTENT_BITS, NO_STRING, ZOOMS};
 use crate::route::{bend, Cue, Route, Turn};
 use alloc::{
     collections::{BTreeMap, BTreeSet, BinaryHeap},
-    format,
     string::String,
     vec,
     vec::Vec,
@@ -28,6 +28,10 @@ const EXTENT: f32 = (1 << EXTENT_BITS) as f32;
 pub(crate) const SNAP: f32 = 5.0;
 /// As the crow flies. More than a day's ride needs a proper plan.
 pub(crate) const FARTHEST_KM: f32 = 100.0;
+/// So far away a place may be for a second search that takes tracks from farther around.
+const TRACKS_KM: f32 = 30.0;
+/// So many tiles around both ends.
+const TRACKS: f32 = 3.0;
 /// So many are read together for the turns of a route. A junction may lie between two.
 const TOGETHER: usize = 4;
 
@@ -380,10 +384,15 @@ pub(crate) fn more<T>(v: &mut Vec<T>, n: usize) -> Option<()> {
 const LEVEL: u8 = flag::BRIDGE | flag::TUNNEL;
 const CLIPPED: u8 = 1;
 
-/// An actual bridge end can meet a ramp. An artificial end where a tile cut the
-/// bridge in two must only meet the rest of the bridge.
+/// The edge of a tile cuts a bridge and the road below it at the same place: two such ends only meet if they are of the same
+/// level. A real end meets both, for a bridge may begin within a step of the edge, and the tile beyond has only the road
+/// that goes on from it.
 pub(crate) fn can_meet(a: u8, b: u8) -> bool {
-    (a | b) & CLIPPED == 0 || (a ^ b) & LEVEL == 0
+    a & b & CLIPPED == 0 || (a ^ b) & LEVEL == 0
+}
+/// The level of a junction at which one more road ends. With one real end it is a real junction.
+pub(crate) fn met(a: u8, b: u8) -> u8 {
+    if a & CLIPPED == 0 { a } else { b }
 }
 
 /// A list of `n` times the same.
@@ -395,6 +404,45 @@ pub(crate) fn filled<T: Clone>(t: T, n: usize) -> Option<Vec<T>> {
 }
 pub(crate) fn push<T>(v: &mut Vec<T>, t: T) -> Option<()> {
     crate::memory::push(v, t).ok()
+}
+
+/// How a road goes over the edge of a tile. Each tile has its own drawing of it, thinned by itself, and the two may be some
+/// steps apart across the road. The flatter it goes over the edge, the farther apart they are cut off there.
+#[derive(Clone, Copy)]
+pub(crate) struct Crossing {
+    class: Class,
+    /// 1 if it may only be ridden into this tile, -1 if only out of it.
+    one_way: i8,
+    /// Which way it leads into this tile, across the edge (1 for x, 2 for y) and along it.
+    across: i8,
+    along: i8,
+    /// So far along the edge its other half may begin.
+    pub reach: i32,
+}
+impl Crossing {
+    /// `to`: from its end on the edge to the first point that tells the direction. `sideways`: whether the edge is to its
+    /// left or right, and not above or below. The reach is in steps of a tile.
+    pub(crate) fn new(class: Class, one_way: i8, to: (i32, i32), sideways: bool) -> Option<Self> {
+        let (across, along, axis) = if sideways { (to.0, to.1, 1) } else { (to.1, to.0, 2) };
+        if across == 0 {
+            return None;
+        }
+        let reach = (6.0 * (along as f32 / across as f32).abs()).clamp(8.0, 160.0) as i32;
+        Some(Self { class, one_way, across: axis * across.signum() as i8, along: along.signum() as i8, reach })
+    }
+    /// Whether that one, so far away in the next tile, is its other half.
+    pub(crate) fn goes_on(&self, o: &Crossing, apart: f32) -> bool {
+        let same = self.class == o.class && self.one_way == -o.one_way && self.across == -o.across;
+        same && (self.along == 0 || self.along != o.along) && apart <= self.reach.min(o.reach) as f32
+    }
+    /// Whether both go the same way over it, and could be mistaken for each other.
+    pub(crate) fn is_like(&self, o: &Crossing) -> bool {
+        (self.class, self.one_way, self.across) == (o.class, o.one_way, o.across) && (self.along == 0 || o.along == 0 || self.along == o.along)
+    }
+    /// Whether the edge is to its left or right, and not above or below.
+    pub(crate) fn sideways(&self) -> bool {
+        self.across.abs() == 1
+    }
 }
 
 /// The order along a line. Without the place, equal ones would come in any order.
@@ -411,6 +459,8 @@ struct Seg {
     level: u8,
     /// Both ends, and whether they are ends of the line.
     ends: [(Spot, bool); 2],
+    /// Whether the end of the line is where the bridge or tunnel ends, and not where the edge of the tile cuts it off.
+    real: [bool; 2],
 }
 
 /// Finds where the lines of a tile meet, other than at both their ends. In the centre of a large city these are tens of
@@ -464,21 +514,24 @@ fn cut(lines: &[Line], spots: &[Spot]) -> Option<Vec<Cut>> {
                 let l = &lines[line as usize];
                 let i = l.from + piece as u32;
                 let (a, b) = (spots[i as usize], spots[i as usize + 1]);
-                push(&mut segs, Seg { x: (a.0.min(b.0), a.0.max(b.0)), y: (a.1.min(b.1), a.1.max(b.1)), line, piece, level: l.flags & LEVEL, ends: [(a, piece == 0), (b, i + 2 == l.to)] })?;
+                push(&mut segs, Seg { x: (a.0.min(b.0), a.0.max(b.0)), y: (a.1.min(b.1), a.1.max(b.1)), line, piece, level: l.flags & LEVEL, ends: [(a, piece == 0), (b, i + 2 == l.to)], real: l.clipped.map(|c| !c) })?;
             }
             segs.sort_unstable_by_key(|s| s.x.0);
             for (i, one) in segs.iter().enumerate() {
                 const NEAR: i16 = SNAP as i16;
                 for two in segs[i + 1..].iter().take_while(|t| t.x.0 <= one.x.1.saturating_add(NEAR)) {
                     let apart = one.y.0 > two.y.1.saturating_add(NEAR) || two.y.0 > one.y.1.saturating_add(NEAR);
-                    if apart || one.level != two.level || one.line == two.line && one.piece.abs_diff(two.piece) < 2 {
+                    // Where a bridge ends it is on the ground, and often another road goes past right there.
+                    let lands = |s: &Seg, on: &Seg, end: usize| s.level == on.level || s.level != 0 && on.level == 0 && s.real[end];
+                    let level = one.level == two.level;
+                    if apart || !level && one.level != 0 && two.level != 0 || one.line == two.line && one.piece.abs_diff(two.piece) < 2 {
                         continue;
                     }
                     let [a, b] = one.ends.map(|e| place(e.0));
                     let [c, d] = two.ends.map(|e| place(e.0));
                     // An end of one on the other.
                     let mut done = false;
-                    for (is, on, p, q) in [(one.ends[0].1, two, a, (c, d)), (one.ends[1].1, two, b, (c, d)), (two.ends[0].1, one, c, (a, b)), (two.ends[1].1, one, d, (a, b))] {
+                    for (is, on, p, q) in [(one.ends[0].1 && lands(one, two, 0), two, a, (c, d)), (one.ends[1].1 && lands(one, two, 1), two, b, (c, d)), (two.ends[0].1 && lands(two, one, 0), one, c, (a, b)), (two.ends[1].1 && lands(two, one, 1), one, d, (a, b))] {
                         if !is {
                             continue;
                         }
@@ -492,7 +545,7 @@ fn cut(lines: &[Line], spots: &[Spot]) -> Option<Vec<Cut>> {
                             }
                         }
                     }
-                    if done {
+                    if done || !level {
                         continue;
                     }
                     // Or a crossing.
@@ -673,7 +726,7 @@ impl Roads {
         let near = (x0..=x1).flat_map(|x| (y0..=y1).map(move |y| (x, y))).flat_map(|c| self.nodes_in(c));
         let best = near.filter(|n| can_meet(level, self.levels[*n as usize])).map(|n| (close(&n), n)).filter(|n| n.0 <= SNAP * UNIT as f32).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, n)) = best {
-            self.levels[n as usize] |= level & CLIPPED;
+            self.levels[n as usize] = met(self.levels[n as usize], level);
             return Some(n);
         }
         let n = self.nodes.len() as u32;
@@ -737,25 +790,24 @@ impl Roads {
     pub(crate) fn arms(&self, n: u32) -> &[u32] {
         &self.arms[self.first[n as usize] as usize..self.first[n as usize + 1] as usize]
     }
-    /// A road almost parallel to the tile edge can be clipped several steps further along it
-    /// in the next map. Only consider a single, two-way road ending exactly on that edge.
-    /// The signs point into this tile, across the border (1 for x, 2 for y) and along it.
-    pub(crate) fn crossing(&self, n: u32) -> Option<(Class, i8, i8)> {
+    /// How the road that is cut off at this node goes over the edge of the tile, if only one is.
+    pub(crate) fn crossing(&self, n: u32) -> Option<Crossing> {
         let &[e] = self.arms(n) else { return None };
-        let road = &self.edges[e as usize];
-        if self.rough || road.class < Class::Tertiary || road.flags & (flag::BRIDGE | flag::TUNNEL | flag::ONEWAY) != 0 {
+        if self.rough || self.levels[n as usize] & CLIPPED == 0 {
             return None;
         }
-        let p = self.nodes[n as usize];
-        let q = self.ridden(e, n).find(|q| *q != p)?;
-        let (dx, dy) = (q.x - p.x, q.y - p.y);
-        let (across, along, axis) = match (p.x % SIZE, p.y % SIZE) {
+        let (road, p) = (&self.edges[e as usize], self.nodes[n as usize]);
+        // The very next point may be so near that it says nothing.
+        let q = self.ridden(e, n).find(|q| q.units_to(p) > (10 * UNIT) as f32).unwrap_or(self.nodes[if road.a == n { road.b } else { road.a } as usize]);
+        let sideways = match (p.x % SIZE, p.y % SIZE) {
             (0, 0) => return None,
-            (0, _) => (dx, dy, 1),
-            (_, 0) => (dy, dx, 2),
+            (0, _) => true,
+            (_, 0) => false,
             _ => return None,
         };
-        (across != 0 && across.abs() < along.abs()).then_some((road.class, axis * across.signum() as i8, along.signum() as i8))
+        let one_way = if road.flags & flag::ONEWAY == 0 { 0 } else if road.a == n { 1 } else { -1 };
+        let c = Crossing::new(road.class, one_way, (q.x - p.x, q.y - p.y), sideways)?;
+        Some(Crossing { reach: c.reach * UNIT, ..c })
     }
     pub(crate) fn line(&self, e: u32) -> impl DoubleEndedIterator<Item = Pt> + '_ {
         let e = &self.edges[e as usize];
@@ -871,6 +923,34 @@ impl Roads {
         }
         best.values_mut().for_each(|b| *b = (b.0, b.1 * k, b.2.min(self.edges[b.0 as usize].metres)));
         best
+    }
+
+    /// All roads so near to a place, as above.
+    pub(crate) fn all_near(&self, p: Pt, max: f32) -> Vec<(u32, f32, f32)> {
+        let k = self.scale;
+        let mut all = Vec::new();
+        for (i, e) in self.edges.iter().enumerate() {
+            let a = self.nodes[e.a as usize];
+            if (a.x - p.x).abs().max((a.y - p.y).abs()) as f32 * k > e.metres + max {
+                continue;
+            }
+            let (mut along, mut last, mut best) = (0.0, None::<Pt>, (max, 0.0));
+            for q in self.line(i as u32) {
+                if let Some(l) = last {
+                    let (t, d) = closest_on_segment(p, l, q);
+                    let len = l.units_to(q) * k;
+                    if d * k < best.0 {
+                        best = (d * k, along + t * len);
+                    }
+                    along += len;
+                }
+                last = Some(q);
+            }
+            if best.0 < max && push(&mut all, (i as u32, best.0, best.1.min(e.metres))).is_none() {
+                break;
+            }
+        }
+        all
     }
 
     pub(crate) fn scale(&self) -> f32 {
@@ -1316,13 +1396,23 @@ pub fn find_while_wanted(maps: &Atlas, who: Rider, goal: &Goal, room: Room, effo
     }
 }
 fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Result<Route, String> {
+    let told = effort.hurried;
+    let found = seek_from(shelf, who, goal, Need::All, effort);
+    if found.as_ref().is_err_and(|e| e == TOO_LITTLE) {
+        // Where the tiles of a large city meet, the footpaths of all of them are too much. A street is never far from there.
+        (effort.hurried, effort.off) = (told, 0);
+        return seek_from(shelf, who, goal, Need::Proper, effort).or(found);
+    }
+    found
+}
+fn seek_from(shelf: &mut Shelf, who: Rider, goal: &Goal, ends: Need, effort: &mut Effort) -> Result<Route, String> {
     let to = match goal {
         Goal::To(p) => *p,
         Goal::Rejoin { ahead, .. } => ahead.iter().min_by(|a, b| a.0.units_to(who.at).total_cmp(&b.0.units_to(who.at))).ok_or("There is no route")?.0,
     };
     let km = who.at.units_to(to) * who.at.metres_per_unit() / 1000.0;
     if km.is_nan() || km > FARTHEST_KM {
-        return Err(format!("{km:.0} km is too far to find a way"));
+        return Err(say!("{} km is too far to find a way", num(km, 0)));
     }
     let eager = effort.eager.unwrap_or(1.2 + ((km - 5.0) / 75.0).clamp(0.0, 0.3));
     let clock = effort.clock.unwrap_or(|| 0);
@@ -1332,7 +1422,7 @@ fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Resu
         e.took[i] = e.took[i].wrapping_add(now.wrapping_sub(t));
         t = now;
     };
-    let plan = Plan { all: 1.5, proper: f32::MAX, eager };
+    let plan = Plan { all: 1.5, proper: f32::MAX, ends, eager };
     let told = effort.hurried;
     let (mut best, mut closed, mut last): (Option<(f32, Lead)>, _, _) = (None, vec![], vec![]);
     while matches!(goal, Goal::To(_)) && km > effort.rough && effort.off < 4 {
@@ -1372,7 +1462,11 @@ fn seek(shelf: &mut Shelf, who: Rider, goal: &Goal, effort: &mut Effort) -> Resu
         // Everything counts, as for a short way. It may hurry too, whatever became of those along the overview.
         None => {
             effort.hurried = told;
-            Sketch::way(shelf, who, goal, to, plan, None, vec![], effort)
+            let found = Sketch::way(shelf, who, goal, to, plan, None, vec![], effort);
+            // Deep in a forest the tracks may go on for longer until they come to a proper road. Then the search has looked
+            // everywhere else, or until the memory was full.
+            let again = matches!(goal, Goal::To(_)) && ends == Need::All && !told && km < TRACKS_KM && matches!(found, Err(LOST | TOO_LITTLE | crate::sketch::ALONE));
+            if again { Sketch::way(shelf, who, goal, to, Plan { all: TRACKS, ..plan }, None, vec![], effort).or(found) } else { found }
         }
     };
     effort.tiles = shelf.visited;
@@ -1448,7 +1542,7 @@ fn rough(shelf: &mut Shelf, who: Rider, to: Pt, closed: &[(Pt, Pt)], last: &[Pt]
     let mut look = |larger: bool| {
         let mut e = Effort::default();
         s.larger = larger;
-        let plan = Plan { all: 0.0, proper: if larger { 1.0 } else { f32::MAX }, eager: 1.05 };
+        let plan = Plan { all: 0.0, proper: if larger { 1.0 } else { f32::MAX }, ends: Need::All, eager: 1.05 };
         let lead = Sketch::way(&mut s, who, &Goal::To(small(to)), small(to), plan, None, closed.clone(), &mut e);
         effort.first_cost = e.cost;
         lead?.trace(&mut s, who.taste)

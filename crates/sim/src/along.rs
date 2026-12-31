@@ -37,7 +37,7 @@ pub fn rode(a: &Args, route: Option<Route>) -> Result<(), String> {
             let (steep, (wave, _)) = ((up(m + 60.0) - up(m)) / 60.0, velo_core::geo::sin_cos_deg(t as f32 * 1.7));
             let (mps, hill) = ((8.0 - 62.0 * steep + 0.5 * wave).clamp(2.6, 11.5), steep.max(0.0));
             (o.climbed, o.fastest, o.metres, t) = (o.climbed + (up(m + mps) - up(m)).max(0.0), o.fastest.max(mps), m + mps, t + 1);
-            v.extend(body(start + t, &velo_core::sensors::Body { heart: Some((128.0 + 260.0 * hill + 4.0 * wave) as u8), cadence: Some((86.0 - 90.0 * hill + 3.0 * wave) as u8), watts: Some((205.0 + 25.0 * wave) as u16) }).into_iter().flatten());
+            v.extend(body(start + t, &velo_core::sensors::Body { heart: Some((128.0 + 260.0 * hill + 4.0 * wave) as u8), cadence: Some((86.0 - 90.0 * hill + 3.0 * wave) as u8), watts: (!a.has("--strap")).then_some((205.0 + 25.0 * wave) as u16) }).into_iter().flatten());
             v.extend(point(&Point { at: start + t, pos: at(r, m.min(r.length() - 1.0)).0, mps, height: Some(up(m)), celsius: Some(19), metres: o.metres, ..Default::default() }));
         }
         (o.moving_ms, o.elapsed_ms) = (t * 1000, t * 1000 + 412_000);

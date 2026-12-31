@@ -1,4 +1,5 @@
 //! Files that come from a browser or go to one.
+use velo_core::say;
 use super::*;
 
 /// The files on the storage chip: maps, routes and rides.
@@ -12,8 +13,9 @@ pub(super) fn files(s: &mut Link, Question { method, what, query, head, early, .
         ("GET", "activity") => return send_file(s, l, Kind::Ride, &name),
         ("GET", "story") => {
             let story = l.story(&name, 1200);
+            let numbers = Setup::from_file(&hub.setup.lock().unwrap()).unwrap_or_default().numbers;
             return match story {
-                Ok(t) => reply(s, "200 OK", "application/json; charset=utf-8", story_json(&t).as_bytes()),
+                Ok(t) => reply(s, "200 OK", "application/json; charset=utf-8", story_json(&t, &numbers).as_bytes()),
                 Err(e) => reply(s, "404 Not Found", "text/plain; charset=utf-8", e.as_bytes()),
             };
         }
@@ -22,7 +24,7 @@ pub(super) fn files(s: &mut Link, Question { method, what, query, head, early, .
             Ok("look at the screen of the unit".into())
         }
         ("POST", "activity") => take_ride(s, head, early, l),
-        ("POST", "again") => l.ride_as_route(&name).map(|n| format!("{n} is saved as a route")),
+        ("POST", "again") => l.ride_as_route(&name).map(|n| say!("{} is saved as a route", n)),
         ("POST", "delete-ride") => l.delete(Kind::Ride, &name).map(|_| "deleted".into()),
         ("POST", "maps") => {
             let r = take_maps(s, head, &early, hub, l);
@@ -43,7 +45,7 @@ pub(super) fn files(s: &mut Link, Question { method, what, query, head, early, .
         // The new name comes as the content.
         ("POST", "rename-route") => take(s, head, early, 400).and_then(|b| String::from_utf8(b).map_err(|e| e.to_string())).and_then(|to| l.rename_route(&name, &to)).map(|to| {
             hub.tell(Input::Renamed(name.clone(), to.clone()));
-            format!("the route is now called {to}")
+            say!("the route is now called {}", to)
         }),
         ("POST", "delete-route") => l.delete(Kind::Route, &name).map(|_| "deleted".into()),
         ("POST", "delete-stock") => l.delete_stock_map(&name).map(|_| "deleted".into()),

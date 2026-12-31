@@ -158,6 +158,8 @@ icons! {
     Komoot "app_komoot"
     Usb "usb"
     Power "power_settings_new"
+    Bolt "bolt"
+    Language "translate"
     Code "code"
     Info "info"
     Theme "contrast"

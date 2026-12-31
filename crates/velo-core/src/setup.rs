@@ -6,6 +6,8 @@ use crate::bytes::{crc32, put_string, Reader};
 use crate::cells::Cells;
 use crate::dev::Settings;
 use crate::figures::{Figure, Group};
+use crate::lang::{sense, tr};
+use crate::training::Numbers;
 use alloc::{string::String, vec, vec::Vec};
 
 pub const MAX_PROFILES: usize = 6;
@@ -29,9 +31,9 @@ impl DataPage {
     pub fn title(&self) -> String {
         let view = self.cells.all().iter().filter(|c| c.shows.is_view()).max_by_key(|c| c.w * c.h);
         match (view, self.cells.all()) {
-            (Some(v), _) => v.shows.name().into(),
-            (_, [one]) => one.shows.name().into(),
-            (_, all) => alloc::format!("{} figures", all.len()),
+            (Some(v), _) => tr(v.shows.name()).into(),
+            (_, [one]) => tr(one.shows.name()).into(),
+            (_, all) => say!("{} figures", all.len()),
         }
     }
 }
@@ -89,6 +91,7 @@ options! {
     Remind profile 0 "Fuel reminder" ["Off", "Every 15 min", "Every 20 min", "Every 30 min"] "Eat and drink reminders use moving time.";
     AutoPause profile 2 "Auto-pause" ["Off", "Below 2 km/h", "Below 3 km/h", "Below 4 km/h", "Below 5 km/h"] "Pauses time and distance below this speed. Use a lower speed for steep climbs.";
     Reroute profile 0 "Off course" ["Automatic", "Alert only"] "Alert only keeps the planned route. To change it, open Navigation.";
+    Language unit 0 "Language" ["English", "Deutsch", "Français", "Italiano"] "The names you give stay as they are.";
 }
 impl Opt {
     fn facts(self) -> &'static Facts {
@@ -128,8 +131,10 @@ impl Options {
         }
     }
     fn encode(&self, out: &mut Vec<u8>) {
-        out.push(OPTS as u8);
-        out.extend_from_slice(&self.0);
+        // As the first release has written it, unless there is more to say.
+        let n = if self.get(Opt::Language) == 0 { Opt::Language as usize } else { OPTS };
+        out.push(n as u8);
+        out.extend_from_slice(&self.0[..n]);
     }
     /// Missing or invalid options keep their default values.
     fn decode(r: &mut Reader) -> Option<Self> {
@@ -246,6 +251,14 @@ impl Profile {
     }
 }
 
+/// What to call a profile on the screen: only the names of these are ours.
+pub fn profile_name(n: &str) -> &str {
+    if PROFILE_IDEAS.iter().any(|p| p.0 == n) { sense(n, "profile") } else { n }
+}
+/// The third button has the name of what a sensor measures, too.
+pub fn slot_name(n: &str) -> &str {
+    sense(n, "button")
+}
 pub const PROFILE_IDEAS: [(&str, &str); 4] = [
     ("Road", "The map, five figures, climbs."),
     ("Gravel", "More of the small ways on the map."),
@@ -291,10 +304,11 @@ pub struct Setup {
     pub used: usize,
     pub options: Options,
     pub keys: Keys,
+    pub numbers: Numbers,
 }
 impl Default for Setup {
     fn default() -> Self {
-        Self { profiles: vec![profile_idea(0), profile_idea(1), profile_idea(2)], used: 0, options: Options::default(), keys: key_set(0) }
+        Self { profiles: vec![profile_idea(0), profile_idea(1), profile_idea(2)], used: 0, options: Options::default(), keys: key_set(0), numbers: Numbers::default() }
     }
 }
 
@@ -338,6 +352,8 @@ impl Setup {
                 g.cells.encode(&mut o);
             }
         }
+        // Older versions stop reading before this.
+        self.numbers.encode(&mut o);
         o
     }
     pub fn decode(d: &[u8]) -> Option<Setup> {
@@ -360,7 +376,7 @@ impl Setup {
             }
             profiles.push(Profile { name, switches, options, pages });
         }
-        Some(Setup { profiles, used, options, keys }.mend())
+        Some(Setup { profiles, used, options, keys, numbers: Numbers::decode(&mut r) }.mend())
     }
 
     /// As a file, to keep on a computer or to pass on.
@@ -414,6 +430,7 @@ pub fn cut(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::training::Number;
 
     #[test]
     fn the_largest_setup_fits_and_comes_back() {
@@ -429,6 +446,7 @@ mod tests {
         s.profiles[2].options.set(Opt::Reroute, 1);
         s.used = 2;
         s.keys = key_set(2);
+        s.numbers.set(Number::Heart, Some(187));
         let b = s.encode();
         // It shares one block of 4096 bytes with the network and the rest.
         assert!(b.len() < 3000, "{}", b.len());
@@ -440,6 +458,12 @@ mod tests {
         for n in 0..b.len() {
             let _ = Setup::decode(&b[..n]);
         }
+        // From a version that did not know the last five bytes; and with numbers that nobody can have.
+        let old = Setup::decode(&b[..b.len() - 5]).unwrap();
+        assert!(old.numbers == Numbers::default() && old.profiles == Setup::decode(&b).unwrap().profiles);
+        let mut odd = b.clone();
+        odd[b.len() - 4..].copy_from_slice(&[0xff; 4]);
+        assert_eq!(Setup::decode(&odd).unwrap().numbers, Numbers::default());
     }
 
     #[test]

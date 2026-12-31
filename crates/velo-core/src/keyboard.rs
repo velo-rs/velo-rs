@@ -2,8 +2,10 @@
 //! can slide to the right one, and only lifting it types.
 use crate::font::Fonts;
 use crate::icons::{self, Icon, Size};
+use crate::lang::tr;
 use crate::raster::{mix, Canvas, P};
 use crate::theme::Theme;
+use crate::training::Number;
 use alloc::string::String;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,6 +40,8 @@ pub struct Keyboard {
     what: &'static str,
     most: usize,
     seeking: bool,
+    /// Only digits, on larger keys, for this number.
+    number: Option<Number>,
     // Row, then the individual key within it. Row four toggles password visibility.
     focus: Option<(i32, Option<Key>)>,
     under: Option<Key>,
@@ -74,12 +78,23 @@ impl Keyboard {
     pub fn search() -> Self {
         Self { what: "A town, a street, a pass…", most: 48, seeking: true, ..Self::name("") }
     }
+    pub fn number(now: &str, n: Number) -> Self {
+        Self { what: if n == Number::Heart { "Beats a minute" } else { "Watts" }, most: 3, number: Some(n), ..Self::name(now) }
+    }
     pub fn ready(&self) -> bool {
+        if let Some((least, most)) = self.number.map(Number::range) {
+            return self.text.parse().is_ok_and(|v: u16| (least..=most).contains(&v));
+        }
         if self.naming { !self.text.trim().is_empty() } else { self.text.len() >= 8 }
     }
 
     /// Every key with its box: x, y, width.
     fn keys(&self) -> impl Iterator<Item = (Key, i32, i32, i32)> + '_ {
+        let digits = "123456789".chars().map(Key::Char).chain([Key::Delete, Key::Char('0'), Key::Join]);
+        let digits = digits.enumerate().map(|(i, k)| (k, i as i32 % 3 * 80, TOP + i as i32 / 3 * ROW, 80)).filter(|_| self.number.is_some());
+        digits.chain(self.letters().filter(|_| self.number.is_none()))
+    }
+    fn letters(&self) -> impl Iterator<Item = (Key, i32, i32, i32)> + '_ {
         let rows = ROWS[self.layer];
         let letters = rows.into_iter().enumerate().flat_map(|(r, keys)| {
             let n = keys.chars().count() as i32;
@@ -187,7 +202,7 @@ impl Keyboard {
     }
 
     pub fn draw(&self, c: &mut Canvas, f: &Fonts, th: &Theme) {
-        let what = if self.naming { self.what.into() } else { alloc::format!("Password for {}", self.network) };
+        let what = if self.naming { tr(self.what).into() } else { say!("Password for {}", self.network) };
         f.small.draw(c, 12, 48, &f.small.fit(&what, 216), th.panel_dim);
         let field = th.tile();
         c.rect(8, 66, 224, 32, field);
@@ -206,13 +221,15 @@ impl Keyboard {
         let x = 16 + f.text.draw(c, 16, 72, &shown[from..], th.panel_text);
         c.rect(x + 1, 73, 2, 18, th.accent);
         if !self.naming {
-            f.small.draw_right(c, 226, 75, if self.visible { "Hide" } else { "Show" }, th.accent);
+            f.small.draw_right(c, 226, 75, tr(if self.visible { "Hide" } else { "Show" }), th.accent);
         }
         if !self.naming && !self.text.is_empty() && !self.ready() {
-            f.small.draw(c, 12, 104, "At least 8 characters", th.panel_dim);
+            f.small.draw(c, 12, 104, tr("At least 8 characters"), th.panel_dim);
         } else if let Some((_, key)) = self.focus {
             let help = if key.is_some() { "Left moves · Right types" } else { "Left moves · Right selects" };
-            f.small.draw(c, 12, 104, help, th.panel_dim);
+            f.small.draw(c, 12, 104, tr(help), th.panel_dim);
+        } else if let Some((least, most)) = self.number.map(Number::range).filter(|_| !self.ready()) {
+            f.small.draw(c, 12, 104, &say!("{} to {}", least, most), th.panel_dim);
         }
         for (k, x, y, w) in self.keys() {
             let focused = self.focus.is_some_and(|(r, key)| key.map_or(y == TOP + r * ROW, |v| v == k));
@@ -223,12 +240,12 @@ impl Keyboard {
             c.rect(x + 1, y + 2, w - 2, ROW - 4, bg);
             let (cx, ty) = (x + w / 2, y + (ROW - f.text.height) / 2);
             match k {
-                Key::Char(' ') => f.small.draw_centred(c, cx, y + 15, "space", ink),
+                Key::Char(' ') => f.small.draw_centred(c, cx, y + 15, tr("space"), ink),
                 Key::Char(ch) => f.text.draw_centred(c, cx, ty, ch.encode_utf8(&mut [0; 4]), ink),
                 Key::Shift => icons::draw(c, Icon::Shift, Size::Normal, cx, y + ROW / 2, if self.layer == 1 && !pressed { th.accent } else { ink }),
                 Key::Delete => icons::draw(c, Icon::Delete, Size::Normal, cx, y + ROW / 2, ink),
                 Key::Layer => f.small.draw_centred(c, cx, y + 15, if self.layer < 2 { "123" } else { "abc" }, ink),
-                Key::Join => f.text.draw_centred(c, cx, ty, if self.seeking { "Find" } else if self.naming { "Save" } else { "Join" }, ink),
+                Key::Join => f.text.draw_centred(c, cx, ty, tr(if self.seeking { "Find" } else if self.naming { "Save" } else { "Join" }), ink),
             }
         }
         if matches!(self.focus, Some((4, _))) {

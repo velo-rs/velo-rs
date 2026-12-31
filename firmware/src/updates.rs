@@ -1,5 +1,7 @@
-//! New versions that come over the web page. Nothing is taken in, and nothing installed, without a yes on the screen.
+//! New versions that come over the web page or from the internet. Nothing is taken in, and nothing installed, without a yes on the
+//! screen.
 use crate::*;
+use velo_core::consent::Answer;
 use web_page::{Permission, Upload};
 
 /// The key that updates have to be signed with; `ota keygen` makes it, and its other half in `keys/`.
@@ -13,7 +15,7 @@ pub fn update_key() -> [u8; 32] {
 }
 
 impl Unit {
-    /// Checks an update and, if it is good, asks the rider about it.
+    /// Checks an update and, if it is good, asks the rider about it, unless that has been done.
     #[inline(never)]
     pub fn update(&mut self, mut up: Upload) {
         let checked = match self.app.no_update_now() {
@@ -25,18 +27,25 @@ impl Unit {
             Err(why) => {
                 log!("update refused: {why}");
                 HUB.decide(Err(why.into()));
+                if up.agreed {
+                    self.app.no_release(why);
+                    self.app.say("Update not installed", now_ms());
+                }
                 return self.app.on_net(NetEvent::Update(None), now_ms());
             }
         };
-        log!("an update to {version} is here, {} bytes; asking on the screen", up.image.size());
-        self.app.ask_consent(&version, &up.from, now_ms());
+        log!("an update to {version} is here, {} bytes{}", up.image.size(), if up.agreed { "" } else { "; asking on the screen" });
+        if !up.agreed {
+            self.app.ask_consent(&version, &up.from, now_ms());
+        }
         self.offered = Some((up, version));
     }
 
     /// Installs the update that waits, if that has been answered with yes, and restarts. `show` puts a screen up.
     #[inline(never)]
     pub fn answered(&mut self, mut show: impl FnMut(&mut App<'static>)) {
-        let Some(answer) = self.app.take_consent() else { return };
+        let agreed = self.offered.as_ref().is_some_and(|(up, _)| up.agreed);
+        let Some(answer) = agreed.then_some(Answer::Yes).or_else(|| self.app.take_consent()) else { return };
         let Some((mut up, version)) = self.offered.take() else { return };
         if let Some(why) = answer.refusal() {
             log!("update to {version}: {why}");
@@ -64,9 +73,9 @@ impl Unit {
             }
             Err(e) => {
                 // This copy still runs from memory, so there is another chance as long as it stays on.
-                log!("update failed: {e}. Do not turn off the unit; send it again.");
+                log!("update failed: {e}. Do not turn off the unit; try again.");
                 self.app.on_net(NetEvent::Update(None), now_ms());
-                self.app.say("Update failed: send it again", now_ms());
+                self.app.say("Update failed: try again", now_ms());
                 HUB.not_installed();
             }
         }

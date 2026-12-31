@@ -131,6 +131,8 @@ jobs:
           when=$(git log -1 --format=%ct)
           for variant in standard developer; do
             cd "$GITHUB_WORKSPACE/dist/firmware-$variant"
+            # What a unit fetches by itself stays outside: the list, and the two files it names.
+            mv velo-*-"$variant".bin "velo-$variant.list" ..
             find . -exec touch -d "@$when" {} +
             find . -type f | LC_ALL=C sort | TZ=UTC zip -X -@ "../velo-rs-$version-$variant.zip"
           done
@@ -143,7 +145,8 @@ jobs:
           standard="velo-rs-$version-standard.zip"
           developer="velo-rs-$version-developer.zip"
           cd dist
-          sha256sum "$standard" "$developer" > SHA256SUMS
+          files=("$standard" "$developer" velo-*-standard.bin velo-standard.list velo-*-developer.bin velo-developer.list)
+          sha256sum "${files[@]}" > SHA256SUMS
           if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
             if [ "$draft" = false ]; then
               gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
@@ -157,8 +160,8 @@ jobs:
           Choose **standard** for riding or **developer** for the demo and diagnostics.
 
           - **A unit with the stock firmware:** [install it by cable]($here/README.md#install).
-          - **A unit with a release:** [send it over Wi-Fi]($here/docs/MANUAL.md#updating-vélo-rs), first the firmware, then the web page. Both are signed for that.
+          - **A unit with a release:** [select **Check for update** on it]($here/docs/MANUAL.md#updating-vélo-rs). Before version 1.1.1, send it the firmware and then the web page from a computer. Both are signed for that.
           NOTES
           fi
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$standard" "$developer" SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

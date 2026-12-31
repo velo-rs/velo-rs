@@ -21,6 +21,19 @@ pub fn offer(path: &str, size: usize, signature: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// A signature as it is written in a text: 128 digits.
+pub fn signature(hex: &str) -> Option<[u8; 64]> {
+    let (pairs, []) = hex.as_bytes().as_chunks::<2>() else { return None };
+    let mut s = [0; 64];
+    if pairs.len() != s.len() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    for (b, h) in s.iter_mut().zip(pairs) {
+        *b = core::str::from_utf8(h).ok().and_then(|h| u8::from_str_radix(h, 16).ok())?;
+    }
+    Some(s)
+}
+
 /// A firmware image, in memory or in a file.
 pub trait Image {
     fn size(&self) -> usize;

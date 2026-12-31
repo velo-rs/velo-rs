@@ -18,6 +18,7 @@ use std::time::Duration;
 use velo_core::cable::{Cable, Traffic};
 use velo_core::nrf::{Button, Power, Press};
 use velo_core::raster::Canvas;
+use velo_core::say;
 use velo_core::{SCREEN_H, SCREEN_W};
 
 /// As in `components/usbdrive/include/usbdrive.h`.
@@ -80,11 +81,11 @@ pub fn run(changes: bool, mut screen: Display, mut frame: Frame) {
             // SAFETY: the card stays open until the restart, and nothing else uses it.
             match esp!(unsafe { usbdrive_start(card.card() as *const _ as *mut c_void, changes) }) {
                 Ok(()) => crate::log!("a USB drive now"),
-                Err(e) => cable.failed = Some(format!("USB: {e}")),
+                Err(e) => cable.failed = Some(say!("USB: {}", e)),
             }
             std::mem::forget(card);
         }
-        Err(e) => cable.failed = Some(format!("Storage chip: {e}")),
+        Err(e) => cable.failed = Some(say!("Storage chip: {}", e)),
     }
     if let Some(e) = &cable.failed {
         crate::log!("{e}");

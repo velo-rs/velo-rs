@@ -1,4 +1,5 @@
 //! Draws a page: its title, its rows, and where one is in a long list.
+use crate::lang::tr;
 use super::*;
 
 impl App<'_> {
@@ -7,10 +8,10 @@ impl App<'_> {
         if let Some(i) = self.arranging() {
             return self.draw_arrange(c, th, i);
         }
-        let lists = !matches!(o.page, Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_) | Page::Region(_)) || self.open_outline().is_none() && matches!(o.page, Page::Region(_));
+        let lists = !matches!(o.page, Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Enter(..) | Page::Find(_) | Page::Region(_)) || self.open_outline().is_none() && matches!(o.page, Page::Region(_));
         let ground = if lists { th.page } else { th.panel };
         c.clear(ground);
-        if let Page::Password(k) | Page::Name(k) | Page::RenameRoute(_, k) | Page::NamePlace(_, k) | Page::Find(k) = &o.page {
+        if let Page::Password(k) | Page::Name(k) | Page::RenameRoute(_, k) | Page::NamePlace(_, k) | Page::Enter(_, k) | Page::Find(k) = &o.page {
             k.draw(c, f, th);
         }
         let outline = self.open_outline();
@@ -143,14 +144,14 @@ fn draw_code(c: &mut Canvas, a: &str, y: i32) {
 fn draw_row(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bool) {
     match r.kind {
         Kind::Gap | Kind::Picture(_) | Kind::Heights | Kind::Code(_) => {}
-        Kind::Text | Kind::Key(_) | Kind::Head | Kind::Pair(..) | Kind::Lap(_) => draw_words(c, f, th, r, y, selected),
+        Kind::Text | Kind::Key(_) | Kind::Share(_) | Kind::Head | Kind::Pair(..) | Kind::Lap(_) | Kind::Sum(_) => draw_words(c, f, th, r, y, selected),
         Kind::Main(ok) => draw_main(c, f, th, r, y, (ok, selected)),
         _ => draw_choice(c, f, th, r, y, selected),
     }
 }
 /// Text, a heading, a line of a key or a table, and figures side by side: what is only there to be read.
 fn draw_words(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: bool) {
-    if selected && matches!(r.kind, Kind::Text | Kind::Key(_) | Kind::Head) {
+    if selected && matches!(r.kind, Kind::Text | Kind::Key(_) | Kind::Share(_) | Kind::Head) {
         c.rect(SHEET.0, y + 1, 4, height(r) - 2, th.accent);
     }
     match &r.kind {
@@ -168,15 +169,23 @@ fn draw_words(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: 
             f.small.draw(c, 34, y + 4, &r.label, th.panel_text);
             f.small.draw_right(c, RIGHT, y + 4, &r.value, th.panel_dim);
         }
+        Kind::Share(part) => {
+            f.small.draw(c, LEFT, y + 4, &r.label, th.panel_text);
+            f.small.draw_right(c, RIGHT, y + 4, &r.value, th.panel_text);
+            if let Some(p) = part {
+                c.rect(BAR.0, y + 7, BAR.1, 10, mix(th.panel, th.panel_text, 4));
+                c.rect(BAR.0, y + 7, libm::roundf(BAR.1 as f32 * p) as i32, 10, th.panel_text);
+            }
+        }
         Kind::Pair(name, value) => {
             if selected {
                 c.rect(SHEET.0, y + 1, 4, ROW_H - 2, th.accent);
             }
-            for (x, name, value) in [(LEFT, r.label.as_str(), &r.value), (LEFT + 109, *name, value)] {
+            for (x, name, value) in [(LEFT, r.label.as_str(), &r.value), (LEFT + 109, tr(name), value)] {
                 f.small.draw(c, x, y + 4, name, th.panel_dim);
                 // The number large and its unit small, both on one line.
                 let (number, unit) = value.split_once(' ').unwrap_or((value, ""));
-                if number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '-')) {
+                if number.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | ':' | '-')) {
                     let d = &f.digits[1];
                     let end = x + d.draw(c, x, y + ROW_H - 6 - d.height, number, th.panel_text);
                     f.small.draw(c, end + 4, y + ROW_H - 5 - f.small.height, unit, th.panel_text);
@@ -191,6 +200,14 @@ fn draw_words(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected: 
             f.small.draw(c, LEFT, y + 4, &r.label, ink);
             for (x, t) in [74, 130, 178, RIGHT].into_iter().zip(more) {
                 f.small.draw_right(c, x, y + 4, t, ink);
+            }
+        }
+        Kind::Sum(more) => {
+            let ink = if r.label.is_empty() { th.panel_dim } else { th.panel_text };
+            f.small.draw(c, LEFT, y + 6, &r.label, ink);
+            c.rect(LEFT, y + 27, RIGHT - LEFT, 1, mix_line(th));
+            for (x, t) in [92, 146, 188, RIGHT].into_iter().zip(more) {
+                f.small.draw_right(c, x, y + 6, t, ink);
             }
         }
         _ => {}
@@ -280,7 +297,7 @@ fn draw_choice(c: &mut Canvas, f: &Fonts, th: &Theme, r: &Row, y: i32, selected:
                 at += m;
             }
         }
-        Kind::Info | Kind::Text | Kind::Gap | Kind::Picture(_) | Kind::Heights | Kind::Code(_) | Kind::Head | Kind::Key(_) | Kind::Pair(..) | Kind::Lap(_) | Kind::Main(_) => {}
+        Kind::Info | Kind::Text | Kind::Gap | Kind::Picture(_) | Kind::Heights | Kind::Code(_) | Kind::Head | Kind::Key(_) | Kind::Share(_) | Kind::Pair(..) | Kind::Sum(_) | Kind::Lap(_) | Kind::Main(_) => {}
     }
     let left = draw_mark(c, th, &r.mark, y, ROW_H, ink);
     let (label, value) = fit_row(f, r, left, right);

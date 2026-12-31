@@ -1,6 +1,6 @@
 //! Fetches the packages with whole regions and makes the squares of the map from them, with the code of the unit but on all
 //! processors of a computer. The simulator uses it too.
-use library::whole::{Keeper, Piece, Record, Sorter};
+use library::whole::{Keeper, Kept, Piece, Record, Sorter};
 use library::Library;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -10,11 +10,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use velo_core::map::{share, Class, Map, Tile};
+use velo_core::both_ways;
+use velo_core::extras::SERVER;
 use velo_core::mvt::Converter;
 use velo_core::online::USER_AGENT;
 use velo_core::regions::{packages, Outline, Region};
-use velo_core::storage::square_of;
 use velo_core::tops;
 
 pub const NO_ANSWER: &str = "The map server does not answer";
@@ -35,22 +35,21 @@ pub struct Head {
 pub fn curl(args: &[&str]) -> Option<Vec<u8>> {
     ask(args, TRIES, "900")
 }
-/// The names of the peaks and passes in an area. Their server is often busy, and a map without them is a map all the same.
-pub fn peaks(o: &Outline) -> Option<Vec<u8>> {
-    ask(&["-d", &tops::question(o.bounds()), tops::SERVER], 5, "40")
-}
-/// Whether the maps of a region know any peak or pass. If not, that server was busy when they were made, or there is none.
-pub fn has_peaks(l: &Library, o: &Outline) -> bool {
-    let (mine, border) = (share(&o.id), o.border());
-    let places = |m: &Map, level: usize, x: u32, y: u32| {
-        let t = Tile::decode_places(&m.tile_bytes(level, x, y).unwrap_or_default());
-        t.features.iter().any(|f| matches!(f.class, Class::Peak | Class::Pass))
-    };
-    l.open_all().iter().any(|m| {
-        let Some((s, _)) = square_of(&m.name) else { return false };
-        let ours = if m.is_share() { m.share() == mine } else { o.squares.contains(&s) && !border.contains(&s) };
-        ours && m.levels.iter().enumerate().any(|(i, v)| (v.ty0..v.ty0 + v.rows).any(|y| (v.tx0..v.tx0 + v.cols).any(|x| places(m, i, x, y))))
-    })
+/// Asks for what the package lacks and is not kept yet. False if not all was answered: that server is often busy, and a map
+/// without it is a map all the same.
+pub fn extras(l: &Library, o: &Outline) -> bool {
+    let mut all = true;
+    for (what, question) in [(Kept::Tops, tops::question(o.bounds())), (Kept::BothWays, both_ways::question(&[o.bounds()]))] {
+        let mut keep = |a: Vec<u8>| {
+            let mut next = |f: &mut dyn FnMut(&[u8])| {
+                f(&a);
+                Ok(false)
+            };
+            l.keep(&o.id, what, &mut next).ok()
+        };
+        all &= l.has_kept(&o.id, what) || ask(&["-d", &question, SERVER], 5, "40").and_then(&mut keep).is_some();
+    }
+    all
 }
 fn ask(args: &[&str], tries: u32, seconds: &str) -> Option<Vec<u8>> {
     (0..tries).find_map(|i| {
@@ -229,8 +228,8 @@ pub fn convert(library: &Arc<Library>, job: Job, each: &mut dyn FnMut((u64, u64)
                 loop {
                     let next = work.lock().unwrap().recv();
                     let Ok((i, p)) = next else { break };
-                    let extra = p.tops.within(p.id.z, p.id.x, p.id.y);
-                    tops.fetch_add(extra.len(), Relaxed);
+                    let extra = p.extras.within(p.id.z, p.id.x, p.id.y);
+                    tops.fetch_add(extra.tops.len(), Relaxed);
                     let r = c.convert_with(&p.data, p.id.z, &extra).unwrap_or_else(|_| {
                         lost.fetch_add(1, Relaxed);
                         vec![]

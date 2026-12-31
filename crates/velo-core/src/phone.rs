@@ -11,6 +11,7 @@ use crate::dev::Setting;
 use crate::faces::{Alert, ANSWER, DECLINE, STRIP_LINES, STRIP_ROOM};
 use crate::guide::Hint;
 use crate::icons::Icon;
+use crate::lang::tr;
 use crate::letters::{signs, Drawn, Mixed, Signs, FACES};
 use crate::music::Music;
 use crate::net::{Request, Wifi};
@@ -545,12 +546,12 @@ impl<'a> App<'a> {
     }
     /// Who calls, for the strip.
     fn caller(&self, c: &Call) -> String {
-        self.fonts.mixed().fit(&or(self.readable(&c.who), "Incoming call"), STRIP_ROOM)
+        self.fonts.mixed().fit(&or(self.readable(&c.who), tr("Incoming call")), STRIP_ROOM)
     }
     /// A message for the strip: whom it is from, and what it says in lines that fit.
     fn written(&self, w: &Waiting) -> (String, Vec<String>) {
         let m = self.fonts.mixed();
-        (m.fit(&or(self.readable(&w.from), &w.or), STRIP_ROOM), m.wrap_most(&or(self.readable(&w.text), NO_TEXT), STRIP_ROOM, STRIP_LINES))
+        (m.fit(&or(self.readable(&w.from), tr(&w.or)), STRIP_ROOM), m.wrap_most(&or(self.readable(&w.text), tr(NO_TEXT)), STRIP_ROOM, STRIP_LINES))
     }
     fn on_phone_news(&mut self, n: News, now: u32) {
         // What was asked for just before "Do not disturb" or Wi-Fi was switched on.
@@ -614,7 +615,7 @@ impl<'a> App<'a> {
         }
         if self.typing() {
             // The keys are at the bottom. In place of the title there is room for a line or two.
-            return self.say(&format!("{}: {}", or(self.plain(&w.from), &w.or), or(self.plain(&w.text), NO_TEXT)), now);
+            return self.say(&format!("{}: {}", or(self.plain(&w.from), tr(&w.or)), or(self.plain(&w.text), tr(NO_TEXT))), now);
         }
         if self.phone.waiting.len() >= MOST_WAITING {
             self.phone.waiting.pop_front();
@@ -638,7 +639,7 @@ impl<'a> App<'a> {
             let Some(i) = k.apps.iter().position(|a| a.on) else { return };
             k.apps.remove(i);
         }
-        let name = if name.trim().is_empty() { format!("App {}", app % 1000) } else { name.trim().into() };
+        let name = if name.trim().is_empty() { say!("App {}", app % 1000) } else { name.trim().into() };
         k.apps.push(PhoneApp { app, on: true, name });
         self.save_soon();
     }
@@ -664,7 +665,7 @@ impl<'a> App<'a> {
         if self.typing() {
             // Once is enough there; the strip comes when the keyboard is closed.
             if c.since == now {
-                self.say(&format!("{} is calling", or(self.plain(&c.who), "Somebody")), now);
+                self.say(&say!("{} is calling", or(self.plain(&c.who), tr("Somebody"))), now);
             }
             return;
         }
@@ -673,7 +674,7 @@ impl<'a> App<'a> {
             return;
         }
         let (uid, title, acts) = (c.uid, self.caller(c), c.acts && !self.way_needs_room(now));
-        self.alert = Some(Alert { icon: Icon::Call, title, line: "Incoming call".into(), lines: Vec::new(), lap: None, number: 0, ask: None, phone: Some(uid), acts, since: now });
+        self.alert = Some(Alert { icon: Icon::Call, title, line: tr("Incoming call").into(), lines: Vec::new(), lap: None, number: 0, ask: None, phone: Some(uid), acts, since: now });
         self.dirty = true;
     }
     fn show_waiting(&mut self, now: u32) {
@@ -856,7 +857,7 @@ impl<'a> App<'a> {
 
     fn letters_text(&self) -> String {
         match self.letters_here() {
-            _ if self.auxiliary == Some(Auxiliary::Letters) => format!("{}%", self.coming().unwrap_or(0)),
+            _ if self.auxiliary == Some(Auxiliary::Letters) => crate::units::percent(self.coming().unwrap_or(0)),
             [true, true] => "Downloaded".into(),
             here => crate::pages::size(missing_bytes(here)),
         }
@@ -867,11 +868,11 @@ impl<'a> App<'a> {
         let here = self.letters_here();
         self.paragraph(&mut v, "Names, messages and titles in Chinese, Japanese and Korean, and emoji.");
         for (f, here) in FACES.iter().zip(here) {
-            v.push(text(format!("{}: {}", f.name, if here { "Downloaded".into() } else { crate::pages::size(f.bytes as u64) })));
+            v.push(text(say!("{}: {}", tr(f.name), if here { tr("Downloaded").into() } else { crate::pages::size(f.bytes as u64) })));
         }
         if self.auxiliary == Some(Auxiliary::Letters) {
             let (done, all, _) = self.progress.unwrap_or_default();
-            v.push(row(&format!("{}%", done * 100 / all.max(1)), "", Kind::Progress(done as f32 / all.max(1) as f32), Act::None));
+            v.push(row(&crate::units::percent(done * 100 / all.max(1)), "", Kind::Progress(done as f32 / all.max(1) as f32), Act::None));
             v.push(button("Stop download", true, Act::StopDownload));
         } else if here != [true; 2] {
             self.wifi_row(&mut v);
@@ -905,7 +906,7 @@ impl<'a> App<'a> {
         let x = 120 - (d.width(&a) + gap + d.width(&b)) / 2;
         d.draw(c, x, y + 100, &a, th.card_text);
         d.draw(c, x + d.width(&a) + gap, y + 100, &b, th.card_text);
-        f.small.draw_centred(c, 120, y + 148, "Your iPhone shows one, too.", th.card_dim);
+        f.small.draw_centred(c, 120, y + 148, tr("Your iPhone shows one, too."), th.card_dim);
         self.draw_answers(c, th, "No", "Yes");
     }
 }

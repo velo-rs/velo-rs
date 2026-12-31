@@ -11,7 +11,7 @@ For a first change, the first two chapters are enough. The others are there to l
 - [Making maps and routes](#making-maps-and-routes)
 - [Building the firmware](#building-the-firmware): [Reading the log](#reading-the-log) · [Finding a crash](#finding-a-crash) · [Finding what takes time](#finding-what-takes-time) · [Testing it in the emulator](#testing-it-in-the-emulator)
 - [What runs on GitHub](#what-runs-on-github): [Making a release](#making-a-release) · [The key of the releases](#the-key-of-the-releases)
-- [Updates over Wi-Fi](#updates-over-wi-fi): [How an update goes](#how-an-update-goes) · [The web page](#the-web-page) · [The Wi-Fi password](#the-wi-fi-password) · [After a crash](#after-a-crash)
+- [Updates over Wi-Fi](#updates-over-wi-fi): [How an update goes](#how-an-update-goes) · [The newest release](#the-newest-release) · [The web page](#the-web-page) · [The Wi-Fi password](#the-wi-fi-password) · [After a crash](#after-a-crash)
 
 ## Getting started
 
@@ -87,16 +87,20 @@ Every source file, apart from the tests, begins with a comment that says what it
 | What a button or a finger does | `buttons.rs`, `ui.rs`, `actions.rs` |
 | Riding pages and their figures | `faces.rs`, `figures.rs` |
 | The menu, settings, the control centre | `pages.rs`, `setup.rs`, `control.rs` |
+| Texts in other languages | `lang.rs`, and one file for each language in `crates/velo-core/lang` |
 | Colours, sizes of letters and rows | `theme.rs` |
 | How the map looks | `render.rs`, and `overview.rs` for far away |
-| Guidance along a route | `nav.rs`, `laps.rs`, `guide.rs`, `arrive.rs`, `bends.rs` |
+| Guidance along a route | `nav.rs`, `laps.rs`, `guide.rs`, `arrive.rs`, `trip.rs`, `bends.rs` |
 | Finding places and ways, saved places | `search.rs`, `sketch.rs`, `roads.rs`, `saved.rs` |
 | The current ride, its log and its file | `ride.rs`, `log.rs`, `fit.rs` |
+| Zones, weighted power, best minutes | `training.rs` |
+| Totals and records | `totals.rs` |
+| Roads that were ridden | `ridden.rs`, and `crates/library/src/ridden.rs` for their files |
 | Battery, battery saver | `power.rs`, `saver.rs` |
 | Sensors, iPhone | `sensors.rs`, `ant.rs`, `phone.rs`, `ancs.rs` |
 | Files on the storage chip | `crates/library` |
 | The web page and its server | `crates/web-page/src/page.html`, `lib.rs` |
-| Screen, touch panel, radios, updates | `firmware/src/display.rs`, `touch.rs`, `ble.rs`, `net.rs`, `updates.rs` |
+| Screen, touch panel, radios, updates | `firmware/src/display.rs`, `touch.rs`, `ble.rs`, `net.rs`, `updates.rs`, `release.rs` |
 
 ### Rules that hold everywhere
 
@@ -128,9 +132,13 @@ From a satellite to an arrow on the screen: which algorithms do it, and why thes
 
 **Format.** A [map](../crates/velo-core/src/map.rs) is a grid of tiles at three levels of detail. In the finest one, a step is about 40 cm. A tile holds areas, lines and places as small differences between points, so the unit reads only the few tiles it needs, and only what can be seen at the present scale.
 
-**Overview.** The usual tiles for far-away scales leave out cycleways and small streets, and roads end in the middle of nothing. So vélo-rs makes its [overview](../crates/velo-core/src/overview.rs) from the detailed roads, as a cartographer would. It follows each road across its junctions for as long as it goes straight on. The longer it is, the farther away it stays visible. Of streets side by side, only some stay.
+**Overview.** The usual tiles for far-away scales leave out cycleways and small streets, and roads end in the middle of nothing. So vélo-rs makes its [overview](../crates/velo-core/src/overview.rs) from the detailed roads, as a cartographer would. It follows each road across its junctions for as long as it goes straight on. The longer it is, the farther away it stays visible. Of streets side by side, only some stay. Each detailed tile has its own drawing of a road, so one that goes over the edge at a flat angle is cut off at two places there, up to 60 m apart. Both halves are put together again, or a long way could not use that road.
+
+**One-way roads.** Neither the packages nor the map server say which one-way roads bicycles may ride in both directions, and in a city these are many. So OpenStreetMap's query service is asked for them, as it is for peaks and passes ([extras.rs](../crates/velo-core/src/extras.rs)). It answers with lines. While a tile is made, a one-way road loses its mark where it runs along such a line, in the same direction and no more than 5 m beside it ([both_ways.rs](../crates/velo-core/src/both_ways.rs)). Only what somebody has recorded counts. A road that says nothing about bicycles stays one-way, even where a law opens most of them. In Lyon, Grenoble and Annecy, this opened all of the 463 km that are open in the raw data, and 1.5 km too many.
 
 **Drawing.** The [renderer](../crates/velo-core/src/render.rs) draws lines with soft edges straight into the picture, in the order of what matters to a rider. Tiles that have been read stay in memory while there is room.
+
+**Ridden roads.** Every ride is added once to small files, one for each square of the map ([ridden.rs](../crates/velo-core/src/ridden.rs)). It is looked at every 12 m. Within 20 m of a road that is in the file already, it is the same road, in whichever direction. Away from it for less than 60 m is a poor position, and on it for less than 80 m is a crossing. So the file grows with the roads and not with the rides: 661 rides take less than 1 MB. For a map that is zoomed out it holds the same lines once more, with fewer points. The files can be made again from the rides at any time, and that is what happens when a ride is deleted.
 
 ### Following a route
 
@@ -149,16 +157,23 @@ Neither the map nor the receiver is exact, so no single position decides anythin
 - **Loops** ([round.rs](../crates/velo-core/src/round.rs)) may be begun anywhere, and are over where you came onto them. They cannot be over before you have ridden on them.
 - **Laps** ([laps.rs](../crates/velo-core/src/laps.rs)): all laps of a circuit are on the same road, and which line is nearest is chance. So the way there decides: each possible lap costs something for every metre that does not fit the metres ridden, and the cheapest one wins. Whoever goes aside comes back to the same lap. If somebody rides fewer laps than the route has, the unit can only guess until they leave the circuit.
 - **Arrival** ([arrive.rs](../crates/velo-core/src/arrive.rs)): near is near enough, because the map may have the end some metres beside the door.
+- **Several places** ([trip.rs](../crates/velo-core/src/trip.rs)): each leg is a way of its own, so one search never has to hold more than one of them. The way onwards is looked for 1.5 km before a stop, and shown where the rider is as near to it as the road goes. A stop is passed more easily than a destination, within 50 m on any road, because the ride goes on anyway and being sent back is worse. Nothing happens as long as they are still on their way to it: then it may be on the other bank of a river.
 - **Without satellites** ([reckon.rs](../crates/velo-core/src/reckon.rs)) the position goes on along the route, at the speed of the wheel sensor or at the last speed, for a limited time. The motion sensor tells riding from standing, because the road shakes a bicycle that rolls.
 
 ### Finding a way
 
 The map is made for drawing, and does not say where roads meet. [roads.rs](../crates/velo-core/src/roads.rs) finds the junctions again: lines that touch or cross are joined, unless only one of them is on a bridge or in a tunnel.
 
-The search then has two steps, so that even a long way needs no more than about 1.4 MB:
+At the edge of a tile, the two drawings of a road may be some metres apart, and a bridge may end just there. Then the road goes on where one of the same kind leads away from the edge in the same direction.
+
+The search then has two steps, so that even a long way needs no more than about 1.6 MB:
 
 1. [sketch.rs](../crates/velo-core/src/sketch.rs) finds the junctions and the tiles that the way goes through. It is an A* search: it goes on from the junction where the cost so far, plus the straight line to the goal, is least. It reads a tile only when it gets to its border, and keeps only real junctions.
 2. `trace` then reads the tiles along that way once more, with everything in them, and finds the exact line and its turns.
+
+In the centre of a large city, the tiles hold so many roads that not all of them fit into the memory at once. Then only proper roads count at both ends too.
+
+Both ends of a way are places beside a road. All roads close by are tried, not only the nearest one: that may be a slip road, or the wrong side of a dual carriageway. In the middle of a long way only proper roads count, and tracks and paths near both ends. If there is no way like that, as in a large forest, a second search takes tracks from farther around.
 
 The cost is metres as they feel: a busy road counts for more than a quiet one, and how much more depends on the way: **Balanced**, **Quiet** or **Direct**. If the search has read very many tiles, or if memory runs low, it hurries. The straight line then counts double, and small streets are left out. The way may be a little longer, but it is found.
 
@@ -185,6 +200,15 @@ GPX and FIT files often have no turns, and neither has a ride that is repeated. 
 
 On 168 recorded rides of more than 50 km, the time to go was off by 7.8 % on average, and by 9.5 % on the hilly ones. With the average speed alone, it would be 12.2 and 18.3 %, and with the same effort everywhere 8.5 and 11.2 %.
 
+**Heart rate and power** ([training.rs](../crates/velo-core/src/training.rs)) are worked out twice: live from each second for the fields, and from the FIT file for the page of a ride, so that rides of older versions and of other devices have them too.
+
+- **Zones** need one number from the rider. For the heart they are [steps of 10 % of the highest rate](https://web.archive.org/web/20261124125926/https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2017.00878/full), and for power [seven levels of the threshold power](https://web.archive.org/web/20230130122700/https://www.trainingpeaks.com/blog/power-training-levels/). The guess for the highest rate comes from [a study of its fall with age](https://web.archive.org/web/20210113193306/https://pubmed.ncbi.nlm.nih.gov/11153730/).
+- **Weighted power** is the [mean over 30 seconds, to the fourth power, the mean of all that, and its fourth root](https://web.archive.org/web/20240229124308/https://www.trainerroad.com/blog/normalized-power-what-it-is-and-how-to-use-it/). Rolling counts as zero, and a pause does not count.
+- **Energy** in kilocalories is the same number as the work in kilojoules: the body turns [a little less than a quarter](https://web.archive.org/web/20260412224451/https://pubmed.ncbi.nlm.nih.gov/23470312/) of its energy into work, and a kilocalorie is 4.2 kilojoules. Without a power meter there is no such figure, because a guess from the heart rate can be far off.
+- **Estimated from the climbs:** uphill, nearly all power goes into lifting the weight. So where a road climbs at 5 % or more for five minutes, height and time give the watts for each kilogram, with the tyres and the air added as in [this model](https://web.archive.org/web/20211130005942/https://collections.lib.utah.edu/ark:/87278/s6jd5f71). The threshold is 95 % of the best 20 minutes.
+
+On 1,497 public rides with a power meter, a separate program came to the same zones, weighted power and work. The estimate cannot be checked in the same way, because nobody wrote down their weight. But the weight that follows from it is plausible, and much the same from ride to ride: for each of five riders, half of the rides were within about 7 %.
+
 **Sharp bends** ([bends.rs](../crates/velo-core/src/bends.rs)) are found in the shape of the route: how tight they are, how far they turn, and whether the road goes down before them. The card appears only while there is still something to slow down for.
 
 ### Recording a ride
@@ -197,7 +221,7 @@ A new file is written beside the old one, checked, and then takes its name. A [t
 
 The unit has 8 MB, and the program itself runs from it, because that is faster than the flash. About 5 MB are left. A tile of a city centre can need 2 MB while it is converted.
 
-- [memory.rs](../crates/velo-core/src/memory.rs) shares it out. If there is not enough, a search ends with a message, and a download waits.
+- [memory.rs](../crates/velo-core/src/memory.rs) shares it out. If there is not enough, a search ends with a message, and a download waits. Before a search reads a tile, it estimates from the size of the tile and its number of roads whether there is room for it.
 - [heap.rs](../firmware/src/heap.rs) keeps a reserve for all small requests.
 - [guard.rs](../firmware/src/guard.rs) restarts the unit if the screen stands still, and the ride goes on. After several crashes in a row it starts without the storage, and in the end the stock firmware starts.
 
@@ -329,6 +353,10 @@ You can also run one of them alone:
 | `sim shifted MAP.vpak` | The same rides on lines that run 0 to 40 m beside the road: false alarms, wrong roads, and where the ride ends |
 | `sim turns MAPS --error 5` | Which turns a track gets that was recorded 5 m beside the road, and how many of them are right |
 | `sim real RIDES MAPS` | Real rides on real maps: what somebody recorded on one day is followed on another one |
+| `sim stops RIDES MAPS` | The same rides, with two to six places along each of them, some beside the road and some close together. One rider follows the unit, rests, skips a stop and has a restart on the way; the other one rides as it was really ridden. Does each stop count once, and is nobody sent back? |
+| `sim there RIDES MAPS` | The same rides, as navigation to places: points 2 to 50 km farther along each ride are the destination. Is there a way, how long is it beside the one that was ridden, and does the unit say so when the rider is there? `SHOW=1` tells about each place. |
+| `sim ridden RIDES FOLDER` | The roads of recorded rides, made from FIT files as on the unit: how long it takes, and how large the files are. `--roads FOLDER` shows them in `sim shot`. |
+| `sim effort FOLDER` | Zones, weighted power, best minutes and climbs of recorded rides, to compare with another program. Each ride is a file with `seconds metres height heart cadence watts` on every line, and `-` for what is missing. |
 | `sim climb MAP.vpak FOLDER --watts 230` | Somebody rides up, and what the unit shows |
 | `sim replay MAP.vpak TRACK.gpx` | Checks the navigation on a recorded track |
 | `sim pace RIDE.gpx` | How good the time to go would have been on a recorded ride |
@@ -361,6 +389,19 @@ tools/screens.sh                        # needs only the demo map
 tools/screens.sh STORAGE GEO            # the pictures around Annecy: needs a storage folder with that map, and the region files
 ALL=1 tools/screens.sh STORAGE GEO      # out/screens-all.png: every screen there is on one sheet, to look at after a change
 ```
+
+### Changing a text or adding a language
+
+The English texts stand in the code, where they are used. The other languages are files in [crates/velo-core/lang](../crates/velo-core/lang), with one text on each line: `Free space = Freier Platz`. The build makes tables from them, and stops if a text is missing in one of the languages, is there twice, or has another number of values.
+
+- **Rows, titles, buttons and messages** look up what they are given. Anything else needs `tr("Free space")`, or `say!("{} free", size)` if there are values in it. On the web page, it is `T('…')`.
+- **A word with two meanings** gets a hint: `sense("Finish", "place")` looks for `Finish (place)`, and then for `Finish`.
+- **Errors** stay English until they are shown, because some code compares them.
+- **What programs read** is always English: the log, files, and the answers to the tools on a computer.
+
+[tests/languages.rs](../crates/velo-core/tests/languages.rs) reads the sources and lists every text that is in no language file, and every line there that nothing uses. What has to stay English, such as names, goes into [tests/english.txt](../crates/velo-core/tests/english.txt). Other tests open every page in every language, and fail if a name or a message is cut off. Many places have little room: 48 pixels for a name in the control centre, 72 above a figure.
+
+For another language, add a file with all the texts, its code at the end of `LANGUAGES` in `lang.rs`, its line in `build.rs`, and its own name at the end of the choices of `Opt::Language` in `setup.rs`. The letters on the unit cover the languages of western and central Europe.
 
 ## Making maps and routes
 
@@ -457,7 +498,7 @@ Every push to `master` and every pull request starts these jobs:
 | Simulation, in the same file | [Simulated rides](#simulating-rides) on the map of Liechtenstein |
 | [Firmware](../.github/workflows/firmware.yml) | Builds both firmwares, checks them, and runs each in the emulator. Not if only documents changed. |
 
-The emulator test signs its updates with a key that is made for it and thrown away.
+The emulator test signs its updates with a key that is made for it and thrown away. For the update from the internet, [tools/fake_github.py](../tools/fake_github.py) plays GitHub.
 
 ### Making a release
 
@@ -465,6 +506,8 @@ The emulator test signs its updates with a key that is made for it and thrown aw
 2. Push a tag with that version, such as `v1.2.3`.
 
 If all jobs pass, GitHub signs both builds, and publishes a ZIP file for each and `SHA256SUMS`. Each ZIP file has the three files from [Building the firmware](#building-the-firmware), the signatures `velo-fw.sig` and `velo-page.sig`, the README and the folder `licenses` with `LIBRARIES.txt` and the licences of the fonts and icons. With the signatures, everybody can [send a release to a unit](MANUAL.md#updating-vélo-rs) that has one already.
+
+Beside the ZIP files are those that a unit [fetches by itself](#the-newest-release): `velo-standard.list`, `velo-fw-standard.bin` and `velo-page-standard.bin`, and the same for the developer build. A unit looks at the release that GitHub marks as the latest. A draft or a pre-release reaches nobody.
 
 ### The key of the releases
 
@@ -498,6 +541,28 @@ The address is under **Settings > Web page** on the unit.
 3. The unit checks the signature of the whole file. For a firmware, it shows the version and asks **Install update?**
 4. The unit writes the firmware to its slot and reads it back. Only then can it start.
 5. After the restart, the unit opens the web page again, and asks for the matching page file.
+
+### The newest release
+
+A release also has a list for each build ([release.rs](../crates/velo-core/src/release.rs)). `ota sign` writes and signs it:
+
+```text
+velo-rs release 1
+standard 1.2.3
+firmware 3480112 SIGNATURE_OF_THE_FIRMWARE
+page 209871
+signature SIGNATURE_OF_THE_LINES_ABOVE
+```
+
+1. When somebody opens **Check for update**, the unit reads `releases/latest/download/velo-standard.list`. That needs no account and no API of GitHub. GitHub sends the unit on twice, the second time to an address of almost 1,000 characters.
+2. If the version is higher than its own, the unit offers it. The question comes before the download, and as always only the screen and the buttons can answer it.
+3. The unit fetches both files by their version, not from the latest release: there could be a newer one by then. If the connection breaks, it goes on where it was.
+4. The web page waits as `VELO/PROGRAM/next-page.vprt`. The new firmware puts it in its place when it starts, and the old one deletes it. So the page always belongs to the firmware that runs.
+5. The firmware is checked and written like every other update.
+
+The list may get more lines later: a unit passes over those it does not know. If a future release cannot be installed from every older version, change the number in the first line. Then older units say that they need another version first.
+
+A firmware that was built with your own key does not offer releases, because it could not install them.
 
 ### The web page
 

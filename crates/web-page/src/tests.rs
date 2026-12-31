@@ -345,6 +345,7 @@ fn the_setup_goes_both_ways_and_nonsense_does_no_harm() {
     let mut mine = Setup::default();
     mine.profiles[0].name = "Été".into();
     mine.keys = setup::key_set(2);
+    mine.numbers.set(velo_core::training::Number::Power, Some(245));
     let mut unit = velo_core::ui::App::new(vec![], None);
     unit.take_setup(mine.clone());
     hub.setup(unit.setup_file());
@@ -373,7 +374,7 @@ fn the_setup_goes_both_ways_and_nonsense_does_no_harm() {
         assert!(depth >= 0);
     }
     assert!(depth == 0 && !text && !w.contains("Alarm") && w.contains("\"Zoom in\"") && w.contains("Distance to top"));
-    assert_eq!(w.matches("\"help\"").count(), Opt::ALL.len() + setup::KEY_SETS.len() + setup::PROFILE_IDEAS.len());
+    assert_eq!(w.matches("\"help\"").count(), velo_core::training::Number::ALL.len() + Opt::ALL.len() + setup::KEY_SETS.len() + setup::PROFILE_IDEAS.len());
     // Whatever arrives, the page goes on answering.
     let mut x = 0x2545_f491u32;
     let mut dice = |n: u32| {

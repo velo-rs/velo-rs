@@ -17,6 +17,8 @@ use velo_core::sound::Sound;
 
 /// The unit does not believe a receiver that is years behind. Sixteen years later it is the same time of the year.
 const LATER: u32 = 5844 * 86_400;
+/// For the oldest rides that is not enough, and it takes four more.
+const BELIEVED: u32 = 1_700_000_000;
 
 /// What the receiver has said, one position a second. While nothing was written down, nothing moved, or there was no signal.
 pub fn fixes(file: &Path) -> Result<Vec<Fix>, String> {
@@ -26,6 +28,8 @@ pub fn fixes(file: &Path) -> Result<Vec<Fix>, String> {
         let (t, lat, lon, e) = (w.next()?.parse::<u32>().ok()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?);
         Some((t + LATER, Pt::from_lat_lon(lat, lon), e))
     }).collect();
+    let more = if points.first().is_some_and(|p| p.0 < BELIEVED) { 1461 * 86_400 } else { 0 };
+    let points: Vec<_> = points.into_iter().map(|(t, p, e)| (t + more, p, e)).collect();
     let mut all: Vec<(u32, Pt, f32)> = vec![];
     for w in points.windows(2) {
         let ((t, p, e), (u, q, f)) = (w[0], w[1]);
@@ -39,10 +43,10 @@ pub fn fixes(file: &Path) -> Result<Vec<Fix>, String> {
         Fix { pos: Some(all[i].1), speed_mps: mps, course: (mps > 0.8).then(|| bearing(a.1, b.1)), sats: 9, hdop: 1.0, alt_m: Some(all[i].2), time_s: Some(all[i].0 % 86_400), day: Some(all[i].0 / 86_400) }
     }).collect())
 }
-fn clock(f: &Fix) -> u32 {
+pub fn clock(f: &Fix) -> u32 {
     f.day.unwrap() * 86_400 + f.time_s.unwrap()
 }
-fn at(f: &Fix) -> Pt {
+pub fn at(f: &Fix) -> Pt {
     f.pos.unwrap()
 }
 
@@ -213,7 +217,7 @@ impl Told {
     }
 }
 
-fn metres(v: &[Fix]) -> Vec<f32> {
+pub fn metres(v: &[Fix]) -> Vec<f32> {
     let mut d = vec![0.0f32];
     for w in v.windows(2) {
         d.push(d[d.len() - 1] + at(&w[0]).units_to(at(&w[1])) * at(&w[0]).metres_per_unit());
@@ -226,7 +230,7 @@ fn aside(r: &Route, along: f32, p: Pt) -> f32 {
     closest_on_segment(p, r.pts[j - 1], r.pts[j]).1 * p.metres_per_unit()
 }
 /// How far the rider turned on the metres before and after a place.
-fn turned(v: &[Fix], d: &[f32], i: usize) -> f32 {
+pub fn turned(v: &[Fix], d: &[f32], i: usize) -> f32 {
     let p = |m: f32| at(&v[d.partition_point(|x| *x < d[i] + m).min(v.len() - 1)]);
     let (a, b, c, e) = (p(-45.0), p(-15.0), p(15.0), p(45.0));
     if a == b || c == e { 0.0 } else { turn(bearing(a, b), bearing(c, e)) }

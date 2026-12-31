@@ -3,6 +3,7 @@
 use crate::dev::Setting;
 use crate::faces::RANGES;
 use crate::figures::Figure;
+use crate::lang::tr;
 use crate::online::square_at;
 use crate::pages::{button, go, head, Act, Page, Row};
 use crate::raster::{Canvas, P};
@@ -57,6 +58,10 @@ impl App<'_> {
             button("Dismiss cue", self.hint.is_some_and(|h| self.hushed != Some(h.0.0)), Act::Tool(Tool::Dismiss)),
             head("This page"),
         ];
+        if !self.finder.trip.ahead.is_empty() {
+            // Needed at once, when one has ridden past it.
+            v.insert(0, button("Skip stop", true, Act::SkipStop));
+        }
         let cells = self.cells();
         if cells.find(Figure::ClimbView).is_some() {
             v.push(tool("Previous climb", Tool::Climb(-1)));
@@ -152,8 +157,8 @@ impl App<'_> {
         c.rect(0, BAR, 80, 320 - BAR, th.card);
         c.rect(0, BAR, 80, 1, th.gap);
         c.rect(80, BAR, 160, 320 - BAR, bg);
-        f.draw_centred(c, 40, y, "Next", th.card_text);
-        f.draw_centred(c, 160, y, self.cursor_name(), ink);
+        f.draw_centred(c, 40, y, tr("Next"), th.card_text);
+        f.draw_centred(c, 160, y, tr(self.cursor_name()), ink);
     }
 }
 

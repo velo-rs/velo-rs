@@ -12,7 +12,7 @@ use velo_core::online::Plan;
 use velo_core::package::{sample, At};
 use velo_core::ride::Ride as Riding;
 use velo_core::storage::Job;
-use whole::{Keeper, Record, Sorter};
+use whole::{Keeper, Kept, Record, Sorter};
 
 /// 14 July 2026, 07:33 UTC.
 const START: u32 = 1_784_014_380;
@@ -380,8 +380,8 @@ fn fetch_and_count(l: &Arc<Library>, o: &Outline, package: &[u8], date: u32, upd
     if missing.is_empty() {
         return Ok((0, 0));
     }
-    if !l.has_tops(&o.id) {
-        l.save_tops(&o.id, b"")?;
+    if !l.has_kept(&o.id, Kept::Tops) {
+        l.keep(&o.id, Kept::Tops, &mut |_| Ok(false))?;
     }
     let mut sorter = Sorter::new(l.clone(), &o.id, missing.keys().copied(), record.page, package.len() as u64);
     let mut read = 0;
@@ -403,7 +403,7 @@ fn fetch_and_count(l: &Arc<Library>, o: &Outline, package: &[u8], date: u32, upd
         }
         assert!(sorter.progress().0 <= sorter.progress().1);
         for p in pieces {
-            let t = c.convert_with(&p.data, p.id.z, &p.tops.within(p.id.z, p.id.x, p.id.y)).unwrap();
+            let t = c.convert_with(&p.data, p.id.z, &p.extras.within(p.id.z, p.id.x, p.id.y)).unwrap();
             keeper.put(p.id, p.page, (p.data.len(), t))?;
         }
     }
@@ -433,7 +433,7 @@ fn cut_a_region(updated: bool) {
     };
     assert!(first.len() == 17 && second.len() == 17);
     let all_here = |l: &Arc<Library>, f: &Folder| {
-        assert!(l.wanted(&o, false, 0).is_empty() && !l.has_tops("test"), "{:?}", f.files());
+        assert!(l.wanted(&o, false, 0).is_empty() && !l.has_kept("test", Kept::Tops), "{:?}", f.files());
         assert_eq!(l.list(), f.library().list());
     };
     if !updated {
@@ -489,6 +489,7 @@ fn heights_and_letters_are_there_afterwards_the_old_ones_or_the_new_ones() {
     sum.add(&data);
     let face = Face { file: "cjk", name: "", url: "", bytes: data.len() as u32, sha512: sum.sum() };
     let fetch = |l: &Library| {
+        use crate::letters::Taker;
         let mut n = l.new_letters(&face)?;
         data.chunks(300).try_for_each(|d| n.put(d))?;
         n.finish()
@@ -529,6 +530,47 @@ fn copying_the_stock_rides_can_be_interrupted_anywhere() {
         assert_eq!(rides, [2, 1, 0].map(|day| (day, (10..40).collect())));
         // The originals stay as they are.
         assert!(packed.iter().enumerate().all(|(i, d)| std::fs::read(l.root.join(STOCK_RIDES).join(format!("{i}.fit"))).unwrap() == *d));
+    });
+}
+
+#[test]
+fn ridden_roads_are_those_of_the_rides_whenever_the_power_goes() {
+    let save = |l: &Arc<Library>, day: u32| {
+        l.append_log([seconds(day, 0, 200)]).unwrap();
+        l.end_log(true, 0).unwrap().unwrap()
+    };
+    let add = |l: &Arc<Library>| while l.add_ridden().is_ok_and(|r| r.0 > 0) {};
+    let roads = |l: &Library| -> Vec<(String, Vec<u8>)> {
+        l.names(Ridden).into_iter().map(|n| (n.clone(), std::fs::read(l.path(Ridden, &n, "vrdn").unwrap()).unwrap())).collect()
+    };
+    // Every day is somewhere else.
+    let made = |days: &[u32]| {
+        let f = Folder::new(&format!("ridden-{days:?}"));
+        let l = f.library();
+        days.iter().for_each(|d| drop(save(&l, *d)));
+        add(&l);
+        roads(&l)
+    };
+    let (one, two) = (made(&[1]), made(&[0, 1]));
+    assert_eq!((one.len(), two.len()), (1, 2));
+    let before = |l: &Arc<Library>| {
+        [0, 1].iter().for_each(|d| drop(save(l, *d)));
+        add(l);
+    };
+    let first = |l: &Library| l.names(Ride).into_iter().find(|n| read(l, n).0 == 0);
+    let doing = |l: &Arc<Library>| {
+        let gone = first(l).is_some_and(|n| l.delete(Ride, &n).is_ok()) as usize;
+        add(l);
+        gone
+    };
+    at_every_step("ridden", before, doing, |l, _, done| {
+        let there = first(l).is_some();
+        assert!(!there || done == 0);
+        // With the first one that is added, nothing is left of a ride that is gone.
+        l.add_ridden().unwrap();
+        assert!(there || roads(l).iter().all(|r| one.iter().any(|o| o.0 == r.0)));
+        add(l);
+        assert_eq!(roads(l), if there { two.clone() } else { one.clone() });
     });
 }
 
@@ -601,7 +643,7 @@ fn the_ride_is_never_the_one_file_too_many() {
     let mut draft = l.create("new region").unwrap();
     draft.write_all(&[0; 9000]).unwrap();
     std::fs::create_dir_all(l.folder(Region)).unwrap();
-    l.save_tops_with("test", |tops| {
+    l.keep_with("test", Kept::Tops, |tops| {
         tops.write_all(b"half").unwrap();
         // Somebody fetches the log on the web page, or sends an update; and the battery's table.
         let web = (l.journal(), l.new_update(1000).unwrap(), l.battery_file().unwrap());
@@ -661,6 +703,37 @@ fn of_a_region_only_what_is_missing_is_read() {
 }
 
 #[test]
+fn what_the_packages_lack_is_kept_whole_or_not_at_all() {
+    let (f, o) = (Folder::new("kept"), region("test"));
+    let l = f.library();
+    l.save_outline(&o).unwrap();
+    let (at, square) = somewhere();
+    let (lat, lon) = at.to_lat_lon();
+    let peak = format!("{lat}\t{lon}\tpeak\t\t1200\tSome Peak\n");
+    let road = |lat: f64| format!("{{\n \"type\": \"way\", \"id\": 1, \"geometry\": [ {{ \"lat\": {lat:.7}, \"lon\": {lon:.7} }}, {{ \"lat\": {lat:.7}, \"lon\": {:.7} }} ]\n}}", lon + 0.001);
+    let roads = format!("{{ \"elements\": [ {}, {} ] }}", road(lat), road(lat + 3.0));
+    let keep = |what, text: &str, breaks: bool| {
+        let mut parts = text.as_bytes().chunks(40);
+        l.keep("test", what, &mut |f| match parts.next() {
+            Some(p) => { f(p); Ok(true) }
+            None if breaks => Err(std::io::Error::other("the connection broke")),
+            None => Ok(false),
+        })
+    };
+    // The connection breaks, or the server gave up in the middle: then it is asked again, and not taken for all there is.
+    for (what, text, breaks) in [(Kept::Tops, &peak[..], true), (Kept::BothWays, &roads, true), (Kept::BothWays, &roads[..roads.len() - 9], false), (Kept::BothWays, "busy", false)] {
+        assert!(keep(what, text, breaks).is_err() && !l.has_kept("test", what), "{what:?} {text}");
+    }
+    keep(Kept::Tops, &peak, false).unwrap();
+    keep(Kept::BothWays, &roads, false).unwrap();
+    // Each square gets its own.
+    let (here, there) = (l.extras("test", square), l.extras("test", (square.0, square.1 - 1)));
+    assert_eq!([here.tops.len(), here.both_ways.len(), there.tops.len(), there.both_ways.len()], [1, 1, 0, 0]);
+    l.drop_kept("test");
+    assert!(!l.has_kept("test", Kept::Tops) && !l.has_kept("test", Kept::BothWays) && l.extras("test", square).both_ways.is_empty());
+}
+
+#[test]
 fn a_region_that_does_not_fit_goes_on_when_there_is_room_again() {
     let (o, f) = (region("test"), Folder::new("no-room"));
     let l = Arc::new(Library::new(&f.0, |_| Some((4 << 30, FREE[3].load(Relaxed)))));
@@ -678,7 +751,7 @@ fn a_region_that_does_not_fit_goes_on_when_there_is_room_again() {
             sorter.feed(&p[from as usize..to as usize], &mut |p| pieces.push(p)).unwrap();
             for p in pieces {
                 free(3, if keeper.done < 4 { 3 << 30 } else { KEEP_FREE + (20 << 20) });
-                keeper.put(p.id, p.page, (p.data.len(), c.convert_with(&p.data, p.id.z, &[]).unwrap()))?;
+                keeper.put(p.id, p.page, (p.data.len(), c.convert(&p.data, p.id.z).unwrap()))?;
             }
         }
         Ok::<_, String>(())

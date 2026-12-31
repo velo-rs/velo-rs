@@ -12,12 +12,16 @@ pub(crate) fn town(roads: &[Road]) -> Vec<u8> {
     town_in(Rect { x0: 0, y0: 0, x1: 1 << 30, y1: 1 << 30 }, roads)
 }
 fn town_in(bounds: Rect, roads: &[Road]) -> Vec<u8> {
+    town_of(bounds, [roads; 2])
+}
+/// With what the left and the right tile each say.
+fn town_of(bounds: Rect, roads: [&[Road]; 2]) -> Vec<u8> {
     let g = Grid { zoom: ZOOM, x0: T.0, y0: T.1, cols: 2, rows: 1 };
     let head = map_head_len(&[Grid { ..g }]);
     let (mut entries, mut body) = (vec![], vec![]);
     for x in 0..2 {
         let mut t = TileOut::default();
-        for (c, f, n, p) in roads {
+        for (c, f, n, p) in roads[x as usize] {
             let q: Vec<(i32, i32)> = p.iter().map(|p| (p.0 - x * 4096, p.1)).collect();
             if q.iter().any(|p| (-200..4300).contains(&p.0)) {
                 t.line(*c, *f, n, "", &q);
@@ -174,6 +178,48 @@ fn a_bridge_can_continue_across_a_border_or_begin_there() {
             for (from, to) in [(400, 7600), (7600, 400)] {
                 let r = go(&m, (from, 2000), None, Goal::To(at(to, 2000))).unwrap();
                 assert!(r.pts.contains(&at(6000, 2000)));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bridge_may_end_within_a_step_of_the_border() {
+    // As the tiles have it: what sticks out of one is in the other as well, but not the bridge that ends just before.
+    for level in [flag::BRIDGE, flag::TUNNEL] {
+        for x in [4090, 4093, 4095, 4096, 4097, 4099, 4102] {
+            let west: Road = (Class::Secondary, 0, "", &[(300, 2000), (3800, 2000)]);
+            let bridge: Road = (Class::Secondary, level, "", &[(3800, 2000), (x, 2000)]);
+            let east: Road = (Class::Secondary, 0, "", &[(x, 2000), (7700, 2000)]);
+            // And one goes under it, along the border and across.
+            let below: Road = (Class::Secondary, 0, "", &[(3900, 300), (3900, 3700)]);
+            // It must not matter which of them comes first.
+            for m in [town(&[west, bridge, east, below]), town(&[below, east, bridge, west])] {
+                for (from, to) in [(400, 7600), (7600, 400)] {
+                    assert!(go(&m, (from, 2000), None, Goal::To(at(to, 2000))).is_ok(), "level={level}, x={x}, from {from}");
+                }
+                assert!(go(&m, (400, 2000), None, Goal::To(at(3900, 3600))).is_err(), "level={level}, x={x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bridge_ends_where_another_road_goes_past() {
+    // Along a river there is a road on each side, and the bridge ends right on both. One more road goes under it.
+    for level in [flag::BRIDGE, flag::TUNNEL] {
+        for x in [1500, 3700, 4093, 4096] {
+            let (left, right): (Road, Road) = ((Class::Minor, 0, "Left", &[(x - 800, 300), (x - 800, 2000), (x - 800, 3700)]), (Class::Minor, 0, "Right", &[(x + 800, 300), (x + 800, 3700)]));
+            let below: Road = (Class::Minor, 0, "Below", &[(x, 300), (x, 3700)]);
+            for bridge in [[(x - 800, 2000), (x + 800, 2000)], [(x + 799, 2001), (x - 802, 1999)]] {
+                let m = town(&[left, right, below, (Class::Tertiary, level, "Bridge", &bridge)]);
+                for (from, to) in [(x - 800, x + 800), (x + 800, x - 800)] {
+                    let r = go(&m, (from, 400), None, Goal::To(at(to, 3600)));
+                    assert!(r.as_ref().is_ok_and(|r| turns(r).iter().any(|t| t.1 == "Bridge")), "{level} {x} {from}: {r:?}");
+                    // The road below is only seen from the next one.
+                    let r = go(&m, (from, 400), None, Goal::To(at(x, 3600)));
+                    assert!(r.map_or(true, |r| r.pts[r.pts.len() - 1].units_to(at(x, 3600)) > (700 * UNIT) as f32), "{level} {x} {from}: down from the bridge");
+                }
             }
         }
     }
@@ -347,26 +393,49 @@ fn a_long_way_is_as_good_as_a_short_one() {
 
 #[test]
 fn a_road_crossing_at_a_shallow_angle_in_two_different_maps() {
-    // A single step across the line moves the clipped end by eight along the border.
-    // Each tile needs its own end for the detailed trace, in both directions.
-    let west: Road = (Class::Secondary, 0, "", &[(300, 500), (4000, 500), (4094, 1960), (4096, 2000)]);
-    for (dy, class, flags, dx, next_y, connects) in [
-        (8, Class::Secondary, 0, 2, 2020, true),
-        (7, Class::Secondary, 0, 2, 2020, true),
-        (9, Class::Secondary, 0, 2, 2020, false),
-        (8, Class::Tertiary, 0, 2, 2020, false),
-        (8, Class::Secondary, flag::BRIDGE, 2, 2020, false),
-        (8, Class::Secondary, flag::TUNNEL, 2, 2020, false),
-        (8, Class::Secondary, flag::ONEWAY, 2, 2020, false),
-        (8, Class::Secondary, 0, 40, 2020, false),
-        (8, Class::Secondary, 0, 2, 1960, false),
+    // Every tile thins its drawing of the road by itself. One step across the road moves the place where it is cut off by as many
+    // along the border as it goes along there for one across. Each tile needs its own end to trace the way, in both directions.
+    let west = |class, flags| -> Road<'static> { (class, flags, "", &[(300, 500), (4000, 500), (4094, 1960), (4106, 2200)]) };
+    let (road, lane) = (Class::Secondary, Class::Minor);
+    let two = |left: &[Road], right: &[Road]| town_of(Rect { x0: 0, y0: 0, x1: 1 << 30, y1: 1 << 30 }, [left, right]);
+    // Where it is cut off in the west: at 2000. The eastern half begins `dy` above that, and goes on over `next`.
+    for (dy, class, flags, next, connects) in [
+        (8, road, 0, (4098, 2020), true),
+        (60, road, 0, (4099, 2020), true),
+        (-60, road, 0, (4099, 2120), true),
+        (60, lane, 0, (4099, 2020), true),
+        (60, lane, flag::BRIDGE, (4099, 2020), true),
+        // Farther than the angle explains.
+        (150, road, 0, (4099, 2020), false),
+        (9, road, 0, (4136, 2020), false),
+        // Back the way it came from.
+        (8, road, 0, (4098, 1960), false),
     ] {
-        let east = [(4096, 2000 - dy), (4096 + dx, next_y), (4300, 3000), (7600, 3000)];
-        let m = town(&[west, (class, flags, "", &east)]);
+        let east = [(4096 - (next.0 - 4096), 2 * (2000 - dy) - next.1), next, (4300, 3000), (7600, 3000)];
+        let m = two(&[west(class, flags)], &[(class, flags, "", &east)]);
         for (from, to) in [((400, 500), (7400, 3000)), ((7400, 3000), (400, 500))] {
             let r = go(&m, from, None, Goal::To(at(to.0, to.1)));
-            assert_eq!(r.is_ok(), connects, "{dy} {class:?} {flags} {dx} {next_y} {from:?}: {r:?}");
+            assert_eq!(r.is_ok(), connects, "{dy} {class:?} {flags} {next:?} {from:?}: {r:?}");
+            // It does not go back and forth at the border.
+            let pts: Vec<_> = r.map_or(vec![], |r| r.pts.iter().map(|p| ((p.x - at(0, 0).x) / UNIT, (p.y - at(0, 0).y) / UNIT)).collect());
+            assert!(pts.windows(2).all(|w| (w[1].0 > w[0].0 || w[1].1 > w[0].1) == (from.0 < to.0)), "{dy} {class:?} {next:?} {from:?}: {pts:?}");
         }
+    }
+    // What is a different road stays one.
+    let east = [(4093, 1900), (4099, 2020), (4300, 3000), (7600, 3000)];
+    let back: Vec<_> = east.iter().rev().copied().collect();
+    for (class, flags, east, there, home) in [(Class::Tertiary, 0, &east[..], false, false), (road, flag::BRIDGE, &east, false, false), (road, flag::ONEWAY, &east, false, false)] {
+        let m = two(&[west(road, 0)], &[(class, flags, "", east)]);
+        let ok = |a, b: (i32, i32)| go(&m, a, None, Goal::To(at(b.0, b.1))).is_ok();
+        assert_eq!((ok((400, 500), (7400, 3000)), ok((7400, 3000), (400, 500))), (there, home), "{class:?} {flags}");
+    }
+    // Of two one-way roads beside each other each goes on as itself.
+    let other: Vec<(i32, i32)> = west(road, 0).3.iter().rev().map(|p| (p.0, p.1 + 40)).collect();
+    let far: Vec<(i32, i32)> = back.iter().map(|p| (p.0, p.1 + 40)).collect();
+    let m = two(&[west(road, flag::ONEWAY), (road, flag::ONEWAY, "", &other)], &[(road, flag::ONEWAY, "", &east), (road, flag::ONEWAY, "", &far)]);
+    for (from, to) in [((400, 500), (7400, 3000)), ((7400, 3040), (400, 540))] {
+        let r = go(&m, from, None, Goal::To(at(to.0, to.1)));
+        assert!(r.is_ok(), "{from:?}: {r:?}");
     }
 }
 
@@ -507,6 +576,46 @@ fn with_little_memory_it_keeps_to_the_larger_roads_after_the_overview_led_nowher
 }
 
 #[test]
+fn deep_in_a_forest_the_tracks_may_be_long() {
+    // The place is 4 km from the last proper road, on a track; the start is on that road, 8 km away.
+    let (road, track) = (steps((1000, 2000), (20000, 2000)), steps((20000, 2000), (20000, 11500)));
+    let roads: [Road; 2] = [(Class::Minor, 0, "", &road), (Class::Track, 0, "", &track)];
+    let m = country(&roads, &roads[..1]);
+    let maps = Atlas::new(vec![Map::open(&m).unwrap()]);
+    let k = at(0, 0).metres_per_unit() * UNIT as f32;
+    for (from, to) in [((1500, 2000), (20000, 11000)), ((20000, 11000), (1500, 2000))] {
+        let who = Rider { at: at(from.0, from.1), course: None, taste: Taste::default() };
+        let r = find_and_tell(&maps, who, &Goal::To(at(to.0, to.1)), || usize::MAX, &mut Effort::default()).unwrap();
+        assert!((r.length() / k - 27500.0).abs() < 100.0, "{}", r.length() / k);
+    }
+}
+fn steps(a: (i32, i32), b: (i32, i32)) -> Vec<(i32, i32)> {
+    let n = ((b.0 - a.0).abs() + (b.1 - a.1).abs()) / 500;
+    (0..=n).map(|i| (a.0 + (b.0 - a.0) * i / n, a.1 + (b.1 - a.1) * i / n)).collect()
+}
+
+#[test]
+fn without_the_memory_for_all_footpaths_of_a_city_a_way_leads_from_street_to_street() {
+    // Paths everywhere between two streets that cross, and one path from the rider to the street.
+    let small: Vec<[(i32, i32); 2]> = (0..2000).map(|i| (100 + i % 50 * 78, 100 + i / 50 * 90)).map(|(x, y)| [(x, y), (x + 40, y + 30)]).collect();
+    let (flat, steep, path) = (steps((100, 3950), (8000, 3950)), steps((6000, 3950), (6000, 8000)), [(3000, 3950), (3000, 3850), (3050, 3800)]);
+    let mut roads: Vec<Road> = small.iter().map(|l| (Class::Path, 0, "", &l[..])).collect();
+    roads.extend([(Class::Path, 0, "", &path[..]), (Class::Minor, 0, "Long Street", &flat), (Class::Minor, 0, "Steep Street", &steep)]);
+    let m = country(&roads, &[]);
+    let maps = Atlas::new(vec![Map::open(&m).unwrap()]);
+    let who = Rider { at: at(3050, 3800), course: None, taste: Taste::default() };
+    let go = |room| find_and_tell(&maps, who, &Goal::To(at(6000, 7500)), room, &mut Effort::default()).unwrap();
+    let (rich, poor) = (go(|| usize::MAX), go(|| 500 << 10));
+    let k = at(0, 0).metres_per_unit();
+    let off = [&rich, &poor].map(|r| r.pts[0].units_to(who.at) * k);
+    assert!(off[0] < 1.0 && (20.0..80.0).contains(&off[1]), "{off:?}");
+    // Every turn is told all the same.
+    let told = |r: &Route| r.cues.iter().filter(|c| r.dist[c.point as usize] > 200.0).map(|c| (c.turn, c.road.clone())).collect::<Vec<_>>();
+    assert_eq!(told(&rich), told(&poor));
+    assert_eq!(told(&poor), [(Turn::Right, "Steep Street".into()), (Turn::Arrive, String::new())]);
+}
+
+#[test]
 fn a_long_way_leads_around_what_the_overview_does_not_know_to_be_closed() {
     let flat = |from: i32, to: i32, y: i32| (from..=to).step_by(1000).map(|x| (x, y)).collect::<Vec<_>>();
     let steep = |x: i32| (2000..=12000).step_by(1000).map(|y| (x, y)).collect::<Vec<_>>();
@@ -547,7 +656,8 @@ fn a_long_way_leads_around_what_the_overview_does_not_know_to_be_closed() {
 fn in_any_town_the_way_is_the_one_that_a_plain_search_finds() {
     let mut x = 7u32;
     let mut r = |n: i32| { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (x >> 8) as i32 % n };
-    let (mut same, mut none) = (0, 0);
+    let (mut same, mut none, mut other) = (0, 0, 0);
+    let m_per_unit = at(0, 0).metres_per_unit();
     for town_no in 0..60 {
         // Corners that do not quite keep to a grid, with streets between most neighbours.
         const W: i32 = 8;
@@ -580,17 +690,25 @@ fn in_any_town_the_way_is_the_one_that_a_plain_search_finds() {
             let a = all.way(who, &goal);
             let b = find_and_tell(&maps, who, &goal, || usize::MAX, &mut Effort { eager: Some(1.0), ..Effort::default() });
             match (a, b) {
+                // It may begin or end on another street beside the place, if that is shorter.
+                (Ok(a), Ok(b)) if (a.pts[0].units_to(b.pts[0])).max(a.pts[a.pts.len() - 1].units_to(b.pts[b.pts.len() - 1])) * m_per_unit > 1.0 => {
+                    let off = b.pts[0].units_to(who.at).max(b.pts[b.pts.len() - 1].units_to(at(to.0, to.1))) * m_per_unit;
+                    assert!(off < 25.0, "town {town_no}, {from:?} {to:?}: {off} m beside it");
+                    other += 1;
+                }
                 (Ok(a), Ok(b)) => {
                     assert!((a.length() - b.length()).abs() < 6.0, "town {town_no}, {from:?} {to:?}: {} m, not {} m", b.length(), a.length());
                     same += 1;
                 }
                 (Err(_), Err(_)) => none += 1,
+                // Only from another street.
+                (Err(_), Ok(b)) if b.pts[0].units_to(who.at).max(b.pts[b.pts.len() - 1].units_to(at(to.0, to.1))) * m_per_unit < 25.0 => other += 1,
                 (Ok(a), Err(e)) if a.length() < 30.0 && e == "You are there already" => {}
                 (a, b) => panic!("town {town_no}, {from:?} {to:?}: {:?}, not {:?}", b.map(|r| r.length()), a.map(|r| r.length())),
             }
         }
     }
-    assert!(same > 500, "{same} ways, {none} without");
+    assert!(same > 400 && other < 80, "{same} ways, {none} without, {other} to another street");
 }
 
 #[test]

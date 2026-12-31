@@ -26,6 +26,8 @@ use crate::route::{Route, Turn};
 const ON_M: f32 = 35.0;
 /// Closer than this to come back on, so the state does not flicker at the edge.
 const REJOIN_M: f32 = 22.0;
+/// A way to somewhere has been looked for while they rode on, by so much at most.
+const SET_OFF_M: f32 = 150.0;
 const LEAVE_FIXES: u8 = 3;
 const REJOIN_FIXES: u8 = 2;
 /// Still on the route for whoever rides beside it, and so many fixes until somebody beside it is back on it.
@@ -421,6 +423,16 @@ impl Navigator {
     }
 
     /// Feeds one GPS fix. `course` is the direction of travel in degrees, `speed` is in m/s.
+    /// It was looked for from here, so this is its beginning, even if it leads to where one can turn round and comes past here
+    /// again. Then there is no need to wait for two fixes.
+    pub fn begin_here(&mut self, pos: Pt) {
+        let m = self.search(pos, None, f32::MIN, SET_OFF_M, false);
+        if m.metres <= REJOIN_M && self.unsure.is_none() {
+            (self.state, self.seg, self.along) = (State::On, m.seg, self.along_of(&m));
+        }
+        self.update(pos, None, 0.0);
+        self.update(pos, None, 0.0);
+    }
     pub fn update(&mut self, pos: Pt, course: Option<f32>, speed: f32) -> Status {
         let course = course.filter(|_| speed >= MOVING_MPS);
         self.home.get_or_insert(pos);
@@ -541,6 +553,10 @@ impl Navigator {
         s
     }
 
+    /// Metres ridden along it since the rider came onto it.
+    pub(crate) fn taken(&self) -> f32 {
+        self.began.map_or(0.0, |b| self.along - b)
+    }
     /// Whether so much of it has been ridden that its end is one, and it was not only begun at the wrong end.
     pub fn ridden(&self) -> bool {
         self.arrived || self.unsure.is_none() && self.began.is_some_and(|b| self.along - b > 200.0f32.min(self.route.length() / 2.0))

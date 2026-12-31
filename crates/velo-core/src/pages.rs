@@ -12,17 +12,20 @@ use crate::grid::{extent, ALL_Y, FOOT_Y};
 use crate::guide::Aim;
 use crate::icons::{self, Icon, Size};
 use crate::keyboard::Keyboard;
+use crate::lang::{num, said, tr};
 use crate::nav::{Navigator, State};
 use crate::net::{Request, Wifi};
 use crate::online::{calendar, square_at, Plan, CREDIT};
 use crate::raster::{mix, rgb, Canvas, Color, P};
 use crate::roads::Mix;
+use crate::saved::place_name;
 use crate::search::What;
 use crate::regions::{self, Region};
 use crate::route::Turn;
 use crate::ride::Stage;
 use crate::sensors::Address;
 use crate::setup::{Action, DataPage, Opt};
+use crate::training::Number;
 use crate::storage::{RegionFile, SquareState, SINGLE};
 use crate::story::day_of;
 use crate::theme::Theme;
@@ -50,6 +53,9 @@ pub enum Page {
     Turns,
     /// Where to: a place that is looked for, something nearby.
     WhereTo,
+    /// The same for one more stop, and one of the stops.
+    AddStop,
+    Stop(usize),
     Find(Box<Keyboard>),
     Nearby,
     Found,
@@ -97,6 +103,8 @@ pub enum Page {
     DiscardRide,
     /// The rides that are over, and one of them.
     Rides,
+    /// What the rides come to, and the longest of them.
+    Totals,
     RideFile(String),
     /// The map with all of the way that the page below is about: a ride, a route, one to a place, or the one that is followed.
     WayMap,
@@ -105,6 +113,9 @@ pub enum Page {
     /// Options that belong together, and the choices of one.
     Area(usize),
     Choice(Opt),
+    /// The highest heart rate, or the threshold power; and typing it.
+    Number(Number),
+    Enter(Number, Box<Keyboard>),
     Zones,
     Profiles,
     NewProfile,
@@ -143,6 +154,8 @@ pub enum Page {
     /// The page for a browser.
     Web,
     About,
+    /// The newest release.
+    Update,
 }
 
 pub struct Open {
@@ -212,6 +225,8 @@ pub enum Act {
     /// The same as a button or a tile.
     Do(Action),
     Choose(Opt, u8),
+    /// No zones any more.
+    DropNumber(Number),
     UseProfile(usize),
     CopyProfile,
     NewProfile(usize),
@@ -238,6 +253,8 @@ pub enum Act {
     /// A key for the music on the iPhone.
     Music(crate::music::Key),
     GetLetters,
+    CheckRelease,
+    GetRelease,
     DeleteLetters,
     Astray,
     Look(What, String),
@@ -245,6 +262,11 @@ pub enum Act {
     WayTo(Pt, String, String),
     PickWay(usize),
     StartWay,
+    /// The stops, or a new one at once; and what is changed there.
+    Stops(bool),
+    SkipStop,
+    MoveStop(usize),
+    DropStop(usize),
     ShowPlace(Pt),
     ForgetPlaces,
     DeletePlace(Pt),
@@ -262,6 +284,8 @@ pub enum Kind {
     Way(bool, Mix),
     /// What a colour in it means.
     Key(usize),
+    /// A line of a table with a bar, if there is something to compare.
+    Share(Option<f32>),
     Switch(bool),
     /// One of several, and whether it is the one.
     Radio(bool),
@@ -272,6 +296,8 @@ pub enum Kind {
     Pair(&'static str, String),
     /// A lap: its number, how far, how long, how fast, and how much uphill.
     Lap([String; 4]),
+    /// A line of the totals: distance, time, climbing and number of rides.
+    Sum([String; 4]),
     /// A choice that acts at once; `false` if it cannot be used now.
     Button(bool),
     /// The same for what the page is there for: a large filled button.
@@ -305,16 +331,28 @@ pub struct Row {
     pub mark: Mark,
 }
 impl Row {
+    /// What somebody has given a name to: it is the same in all languages.
+    pub(crate) fn named(self, name: &str) -> Row {
+        Row { label: name.into(), ..self }
+    }
+    /// The same for what stands on the right.
+    pub(crate) fn reads(self, value: &str) -> Row {
+        Row { value: value.into(), ..self }
+    }
     pub(crate) fn with(mut self, m: Mark) -> Row {
         self.mark = m;
         self
     }
 }
 pub(crate) fn row(label: &str, value: impl Into<String>, kind: Kind, act: Act) -> Row {
-    Row { label: label.into(), value: value.into(), kind, act, mark: Mark::None }
+    Row { label: tr(label).into(), value: said(value.into()), kind, act, mark: Mark::None }
 }
 pub(crate) fn text(s: impl Into<String>) -> Row {
-    Row { label: s.into(), value: String::new(), kind: Kind::Text, act: Act::None, mark: Mark::None }
+    line(said(s.into()))
+}
+/// A line that is in the rider's language already.
+pub(crate) fn line(label: String) -> Row {
+    Row { label, value: String::new(), kind: Kind::Text, act: Act::None, mark: Mark::None }
 }
 pub(crate) fn head(s: &str) -> Row {
     row(s, "", Kind::Head, Act::None)
@@ -327,7 +365,7 @@ pub(crate) fn go(name: &str, v: String, p: Page) -> Row {
 }
 /// The same with a second line for what there is to say.
 pub(crate) fn two(name: &str, about: String, p: Page) -> Row {
-    row(name, "", Kind::Two(about), Act::Open(p))
+    row(name, "", Kind::Two(said(about)), Act::Open(p))
 }
 pub(crate) fn button(name: &str, ok: bool, a: Act) -> Row {
     row(name, "", Kind::Button(ok), a)
@@ -353,10 +391,10 @@ pub(crate) const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
 /// A number of bytes, as people say it.
 pub fn size(b: u64) -> String {
     match b {
-        0..=999_999 => format!("{} KB", b.div_ceil(1000)),
-        1_000_000..=99_999_999 => format!("{:.1} MB", b as f32 / 1e6),
-        100_000_000..=999_999_999 => format!("{:.0} MB", b as f32 / 1e6),
-        _ => format!("{:.1} GB", b as f32 / 1e9),
+        0..=999_999 => say!("{} KB", b.div_ceil(1000)),
+        1_000_000..=99_999_999 => say!("{} MB", num(b as f32 / 1e6, 1)),
+        100_000_000..=999_999_999 => say!("{} MB", num(b as f32 / 1e6, 0)),
+        _ => say!("{} GB", num(b as f32 / 1e9, 1)),
     }
 }
 
@@ -383,6 +421,8 @@ const SHEET: (i32, i32) = (6, 234);
 /// Where the names begin and the values end.
 const LEFT: i32 = 15;
 const RIGHT: i32 = 226;
+/// A bar between a name and a value: where it begins, and how long it can be.
+const BAR: (i32, i32) = (104, 70);
 
 /// On a page with a long list to choose from, the button at its end always stays in view.
 fn pinned(p: &Page, rows: &[Row]) -> bool {
@@ -404,7 +444,8 @@ pub(crate) fn height(r: &Row) -> i32 {
         Kind::Picture(h) => h,
         Kind::Heights => HEIGHTS_H,
         Kind::Code(_) => CODE_H,
-        Kind::Key(_) | Kind::Lap(_) => 24,
+        Kind::Key(_) | Kind::Lap(_) | Kind::Share(_) => 24,
+        Kind::Sum(_) => 28,
         Kind::Head => HEAD_H,
         Kind::Main(_) => MAIN_H,
         _ => ROW_H,
@@ -414,7 +455,7 @@ pub(crate) fn height(r: &Row) -> i32 {
 impl Page {
     pub(crate) fn keyboard(&mut self) -> Option<&mut Keyboard> {
         match self {
-            Page::Name(k) | Page::Password(k) | Page::Find(k) | Page::RenameRoute(_, k) | Page::NamePlace(_, k) => Some(k),
+            Page::Name(k) | Page::Password(k) | Page::Find(k) | Page::RenameRoute(_, k) | Page::NamePlace(_, k) | Page::Enter(_, k) => Some(k),
             _ => None,
         }
     }
@@ -507,12 +548,12 @@ impl<'a> App<'a> {
     }
 
     pub(crate) fn title(&self, p: &Page) -> String {
-        let name = |id: &String| {
+        let region = |id: &String| {
             let known = self.regions.iter().find(|r| r.id == *id).map(|r| &r.name);
             let saved = self.storage.iter().flat_map(|s| &s.regions).find(|r| r.id == *id).map(|r| &r.name);
-            known.or(saved).cloned().unwrap_or_default()
+            known.or(saved).map_or(String::new(), |n| tr(n).into())
         };
-        match p {
+        let name = match p {
             Page::Menu => "Menu",
             Page::Tools => "Tools",
             Page::Browse => "Browse map",
@@ -520,16 +561,21 @@ impl<'a> App<'a> {
             Page::Route => "Navigation",
             Page::Turns => "Turns",
             Page::WhereTo | Page::Find(_) => "Where to?",
+            Page::AddStop => "Add stop",
+            Page::Stop(i) => return self.goals.choice.as_ref().and_then(|c| c.places().into_iter().nth(*i)).map_or(String::new(), |p| place_name(&p.1).into()),
             Page::Nearby => "Nearby",
-            Page::Found => return self.goals.hunt.as_ref().map_or(String::new(), |h| h.label.clone()),
-            Page::Plan => return self.goals.choice.as_ref().map_or(String::new(), |c| c.name.clone()),
+            Page::Found => return self.goals.hunt.as_ref().map_or(String::new(), |h| place_name(&h.label).into()),
+            Page::Plan => {
+                let several = |c: &crate::goals::Choice| Some(c.parts.more.len()).filter(|n| *n > 0).map(|n| say!("{} stops", n + 1));
+                return self.goals.choice.as_ref().map_or(String::new(), |c| several(c).unwrap_or_else(|| place_name(&c.name).into()));
+            }
             Page::Routes => "Routes",
             Page::RouteFile(_) => "Route",
             Page::Maps => "Maps",
             Page::AddMaps => "Add maps",
             Page::AllMaps => "Single maps",
             Page::Regions(p) if p.is_empty() => "Continents",
-            Page::Regions(id) | Page::Region(id) | Page::RegionMore(id) | Page::Whole(id) => return name(id),
+            Page::Regions(id) | Page::Region(id) | Page::RegionMore(id) | Page::Whole(id) => return region(id),
             Page::Square(_) => "Map square",
             Page::Map(_) => "Map",
             Page::RouteMaps => "Route maps",
@@ -548,6 +594,7 @@ impl<'a> App<'a> {
             Page::EndRide => "Finish ride",
             Page::DiscardRide => "Discard ride?",
             Page::Rides => "Rides",
+            Page::Totals => "Totals",
             Page::RideFile(_) => "Ride",
             Page::WayMap => "Map",
             Page::DeleteRide(_) => "Delete ride?",
@@ -555,6 +602,7 @@ impl<'a> App<'a> {
             Page::Settings => "Settings",
             Page::Area(i) => crate::arrange::AREAS.get(*i).map_or("", |a| a.name),
             Page::Choice(o) => o.name(),
+            Page::Number(n) | Page::Enter(n, _) => n.name(),
             Page::Zones => "Time zone",
             Page::Profiles => "Profiles",
             Page::NewProfile => "New profile",
@@ -577,24 +625,25 @@ impl<'a> App<'a> {
             Page::PairPhone => "Pair iPhone",
             Page::Music => "Music",
             Page::Letters => "More letters",
-            Page::Sensor(a) => return self.sensors.known.iter().find(|s| s.addr == *a).map_or(String::new(), |s| s.name.clone()),
+            Page::Sensor(a) => return self.sensors.known.iter().find(|s| s.addr == *a).map_or(String::new(), |s| crate::sensors::name_of(&s.name)),
             Page::Battery => "Battery",
             Page::Developer => "Developer",
             Page::Web => "Web page",
             Page::About => "About",
-        }
-        .into()
+            Page::Update => "Update",
+        };
+        tr(name).into()
     }
 
     pub fn wifi_text(&self) -> String {
         match &self.wifi {
-            Wifi::Off => "Off".into(),
-            Wifi::Scanning => "Searching…".into(),
-            Wifi::Idle => "Not connected".into(),
-            Wifi::Joining(n) => format!("Joining {n}…"),
+            Wifi::Off => tr("Off").into(),
+            Wifi::Scanning => tr("Searching…").into(),
+            Wifi::Idle => tr("Not connected").into(),
+            Wifi::Joining(n) => say!("Joining {}…", n),
             Wifi::Online(n) => n.clone(),
-            Wifi::Failed(_) if self.again.is_some() => "Trying again".into(),
-            Wifi::Failed(_) => "Failed".into(),
+            Wifi::Failed(_) if self.again.is_some() => tr("Trying again").into(),
+            Wifi::Failed(_) => tr("Failed").into(),
         }
     }
 
@@ -615,6 +664,7 @@ impl<'a> App<'a> {
                     self.ask_size(id);
                 }
             }
+            Some(Page::Update) if self.wifi_ready() => self.check_release(),
             Some(Page::Regions(_)) if self.regions.is_empty() => {
                 self.region_note = None;
                 self.send(Request::Regions);
@@ -666,6 +716,7 @@ impl<'a> App<'a> {
             Page::EndRide => self.end_ride_page(),
             Page::DiscardRide => self.discard_ride_page(),
             Page::Rides => self.rides_page(),
+            Page::Totals => self.totals_page(),
             Page::RideFile(name) => self.ride_file_page(name),
             Page::DeleteRide(name) => self.delete_ride_page(name),
             Page::Route => self.navigation_page(),
@@ -696,8 +747,9 @@ impl<'a> App<'a> {
             Page::Place(p) => self.place_page(*p),
             Page::Saved(_) | Page::DeletePlace(_) => self.saved_rows(p),
             Page::Wifi => self.wifi_page(),
-            Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_) | Page::Arrange(_) => vec![],
-            Page::WhereTo | Page::Nearby | Page::Found | Page::Plan => self.goal_rows(p),
+            Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Enter(..) | Page::Find(_) | Page::Arrange(_) => vec![],
+            Page::WhereTo | Page::AddStop | Page::Nearby | Page::Found | Page::Plan => self.goal_rows(p),
+            Page::Stop(i) => self.stop_rows(*i),
             Page::Sensors | Page::Sensor(_) => self.sensor_rows(p),
             Page::Phone | Page::PairPhone | Page::ForgetPhone => self.phone_rows(p),
             Page::Music => self.music_rows(),
@@ -707,6 +759,7 @@ impl<'a> App<'a> {
             Page::Developer => vec![],
             Page::Web => self.web_page(),
             Page::About => self.about_page(),
+            Page::Update => self.update_page(),
             _ => self.arrange_rows(p),
         }
     }
@@ -824,7 +877,9 @@ impl<'a> App<'a> {
             return;
         }
         let limit = limit_of(&o.page, &rows);
-        let actionable = can_be_done;
+        // Most are after the latest ride, and not after the totals above it.
+        let fresh = o.selected.is_none() && by > 0;
+        let actionable = |r: &Row| can_be_done(r) && !(fresh && matches!(r.act, Act::Open(Page::Totals)));
         // Step through long read-only pages by a screenful with one line of overlap.
         if !rows.iter().any(actionable) {
             let scroll = match by {
@@ -845,7 +900,7 @@ impl<'a> App<'a> {
             let r = &rows[i];
             gap += height(r);
             let end = (i + 1 == rows.len() && by > 0 && o.scroll < limit) || (i == 0 && by < 0 && o.scroll > 0.0);
-            actionable(r) || end || (limit > 0.0 && gap >= 320 - TITLE_H - 2 * ROW_H && matches!(r.kind, Kind::Info | Kind::Text | Kind::Key(_) | Kind::Pair(..) | Kind::Lap(_)))
+            actionable(r) || end || (limit > 0.0 && gap >= 320 - TITLE_H - 2 * ROW_H && matches!(r.kind, Kind::Info | Kind::Text | Kind::Key(_) | Kind::Share(_) | Kind::Pair(..) | Kind::Lap(_)))
         });
         let grid = matches!(o.page, Page::Menu);
         let below = if pinned(&o.page, &rows) { MAIN_H } else { 0 };
@@ -907,7 +962,7 @@ impl<'a> App<'a> {
                     self.send(Request::LookAtStorage);
                 }
                 let online = match &p {
-                    Page::Wifi | Page::Square(_) => true,
+                    Page::Wifi | Page::Square(_) | Page::Update => true,
                     Page::Regions(_) => self.regions.is_empty(),
                     Page::Region(id) => !self.storage.iter().flat_map(|s| &s.regions).any(|r| r.id == *id),
                     _ => false,

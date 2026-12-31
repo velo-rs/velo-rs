@@ -153,7 +153,7 @@ impl Rounds {
             u.app.on_net(NetEvent::Arriving(a), now);
         }
         self.asked.step(u, now);
-        if let Some(up) = HUB.take_update() {
+        if let Some(up) = HUB.take_update().or_else(|| u.fetched.take()) {
             u.update(up);
         }
         if u.offered.is_some() {

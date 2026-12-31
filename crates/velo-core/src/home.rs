@@ -3,6 +3,7 @@
 use crate::faces::Box4;
 use crate::font::Fonts;
 use crate::icons::{self, Icon};
+use crate::lang::tr;
 use crate::pages::{button, go, Act, Mark, Page, Row};
 use crate::raster::{Canvas, Color, P};
 use crate::ride::Stage;
@@ -53,7 +54,7 @@ impl<'a> App<'a> {
 
     pub(crate) fn menu_rows(&self) -> Vec<Row> {
         let ride = if self.ride.stage == Stage::Waiting {
-            go("Profile", self.setup.profile().name.clone(), Page::Profiles)
+            go("Profile", String::new(), Page::Profiles).reads(crate::setup::profile_name(&self.setup.profile().name))
         } else {
             go("This ride", self.units().length(self.ride.metres), Page::Ride)
         };
@@ -63,7 +64,7 @@ impl<'a> App<'a> {
             go("Where to?", String::new(), Page::WhereTo)
         };
         let map = match self.coming() {
-            Some(p) => format!("{p}%"),
+            Some(p) => crate::units::percent(p),
             None if self.pos.is_some_and(|p| !self.map.maps.covers(p)) => "No map".into(),
             None => String::new(),
         };
@@ -155,9 +156,9 @@ impl<'a> App<'a> {
         let cy = y + h / 2;
         let (name, more) = if let Some(name) = self.destination() {
             let more = match (r.value.is_empty(), self.arrival()) {
-                (false, Some(t)) => format!("{}, arrival {t}", r.value),
-                (false, None) => format!("{} left", r.value),
-                (true, _) => "Route details".into(),
+                (false, Some(t)) => say!("{}, arrival {}", r.value, t),
+                (false, None) => say!("{} left", r.value),
+                (true, _) => tr("Route details").into(),
             };
             (name, more)
         } else {

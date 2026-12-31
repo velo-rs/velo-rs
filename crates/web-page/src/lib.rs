@@ -171,6 +171,8 @@ pub struct Upload {
     pub signature: Vec<u8>,
     /// The address of the computer that sent it.
     pub from: String,
+    /// The rider has said yes already, before it was fetched.
+    pub agreed: bool,
 }
 
 impl Hub {
@@ -612,6 +614,8 @@ fn look(s: &mut Link, Question { what, query, .. }: Question, hub: &Hub) -> std:
         }
         // The names of everything that can be arranged, and how it is arranged now. Nothing secret is in either.
         "words" => reply(s, "200 OK", "application/json", words_json().as_bytes()),
+        // Every text in the language of the unit, beside the English one that the page has.
+        "language" => write_out(s, "application/json", |o| language_json(o)),
         "setup" => {
             let f = hub.setup.lock().unwrap().clone();
             reply(s, "200 OK", "application/octet-stream", &f)

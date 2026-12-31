@@ -11,7 +11,7 @@ use crate::ride::{Ride, Stage};
 use crate::setup::Opt;
 use crate::ui::App;
 use crate::units::span;
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 
 /// How often the chip is written to. An accidental restart costs no more than this.
 pub(crate) const EVERY_MS: u32 = 5_000;
@@ -100,7 +100,7 @@ impl<'a> App<'a> {
             return self.say("Start a ride first", now);
         }
         let (u, r) = (self.units(), &self.ride);
-        let line = format!("{} in {}", u.length(r.metres), span(r.moving_ms));
+        let line = say!("{} in {}", u.length(r.metres), span(r.moving_ms));
         let enough = r.metres >= MIN_SAVE_M;
         self.end_all(true, now);
         self.message = None;
@@ -228,6 +228,8 @@ impl<'a> App<'a> {
         ride.highest = u.highest.map_or(ride.highest, |h| Some(ride.highest.map_or(h, |o| o.max(h))));
         ride.go_on(whole, down, elapsed, u.laps, trail, u.apart);
         ride.effort = u.effort.and(ride.effort);
+        ride.lap_effort = u.lap_effort.and(ride.lap_effort);
+        ride.weighted = u.weighted.and(&ride.weighted);
         // It was started before the restart. Even if it was paused then: riding on unrecorded would be worse.
         ride.stage = Stage::Going;
         // The reminders go on from here, too.
@@ -262,7 +264,7 @@ impl<'a> App<'a> {
             self.relive();
         } else {
             // That ride is over, and with it the way it was on. The next one may have been started already.
-            self.goals.waiting = false;
+            self.goals.waiting = 0;
             self.mark_begun(now);
             if core::mem::take(&mut self.welcome) {
                 self.greet();

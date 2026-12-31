@@ -41,7 +41,7 @@ impl View {
     pub fn to_world(&self, p: P) -> Pt {
         self.transform().places()(p)
     }
-    fn bounds(&self, w: i32, h: i32, margin: f32) -> Rect {
+    pub(crate) fn bounds(&self, w: i32, h: i32, margin: f32) -> Rect {
         let (mut r, place) = (Rect::EMPTY, self.transform().places());
         for (x, y) in [(0, 0), (w, 0), (0, h), (w, h)] {
             let m = |v: i32| if v == 0 { -margin } else { v as f32 + margin };
@@ -62,7 +62,7 @@ pub(crate) struct Transform {
 }
 impl Transform {
     #[inline]
-    fn pt(&self, p: Pt) -> P {
+    pub(crate) fn pt(&self, p: Pt) -> P {
         let (dx, dy) = self.c.delta(p);
         self.rot(dx * self.k, dy * self.k)
     }
@@ -1297,14 +1297,27 @@ pub fn draw_trail(c: &mut Canvas, v: &View, th: &Theme, pts: &[Pt], here: Option
 
 /// The way of a ride that is over, with its beginning and its end.
 pub fn draw_story(c: &mut Canvas, v: &View, th: &Theme, pts: &[Pt]) {
-    let line = trace(&v.transform(), &v.bounds(c.w, c.h, 8.0), pts, 0, |_| 0, None);
-    for (width, ink) in [(5.4, th.route_edge), (2.8, th.route)] {
-        c.path(line.iter().map(|p| p.map(|p| p.0)), width, ink, 32);
-    }
+    draw_thin(c, v, th, pts);
     let ends = [(pts.last(), th.alert), (pts.first(), rgb(0x2E9E4F))];
     for (p, ink) in ends.into_iter().filter_map(|(p, i)| Some((v.to_screen(*p?), i))) {
         c.disc(p.x, p.y, 6.4, th.route_edge);
         c.disc(p.x, p.y, 4.6, ink);
+    }
+}
+
+/// A way that nobody is on now.
+pub fn draw_thin(c: &mut Canvas, v: &View, th: &Theme, pts: &[Pt]) {
+    let line = trace(&v.transform(), &v.bounds(c.w, c.h, 8.0), pts, 0, |_| 0, None);
+    for (width, ink) in [(5.4, th.route_edge), (2.8, th.route)] {
+        c.path(line.iter().map(|p| p.map(|p| p.0)), width, ink, 32);
+    }
+}
+/// The stops with their numbers. The first is on top, where two are close together.
+pub fn draw_stops(c: &mut Canvas, v: &View, th: &Theme, f: &crate::font::Font, stops: &[Pt]) {
+    for (i, p) in stops.iter().enumerate().rev().map(|(i, p)| (i, v.to_screen(*p))) {
+        c.disc(p.x, p.y, 10.0, th.route_edge);
+        c.disc(p.x, p.y, 8.4, th.alert);
+        f.draw_centred(c, p.x as i32, p.y as i32 - f.height / 2, &alloc::format!("{}", i + 1), 0xffff);
     }
 }
 

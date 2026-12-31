@@ -27,6 +27,8 @@ pub struct Unit {
     pub off: Option<(u32, Receiver<()>)>,
     /// An update with a good signature, and its version. The rider has been asked about it.
     pub offered: Option<(Upload, String)>,
+    /// A release from the internet that has just arrived.
+    pub fetched: Option<Upload>,
 }
 
 impl Unit {
@@ -39,6 +41,7 @@ impl Unit {
         credentials::trial();
         let settings = flash::Settings::new(library.as_deref());
         if let Some(l) = &library {
+            l.place_next_page(version, &crate::updates::update_key());
             HUB.set_library(l.clone());
             if velo_core::dev::ENABLED {
                 let _ = HUB.profile.set(profile::command);
@@ -48,8 +51,9 @@ impl Unit {
         }
         let net = Net::start(tx, sysloop, library.clone(), settings.secret());
         let history = library.as_ref().map_or(vec![], |l| l.battery(30 << 10));
-        let mut u = Self { app: new_app(Atlas::default(), None), settings, library, net, ask, power: Power::Asking, power_at: 0, light: None, battery: (None, false), sensors: Default::default(), drive: None, off: None, offered: None };
+        let mut u = Self { app: new_app(Atlas::default(), None), settings, library, net, ask, power: Power::Asking, power_at: 0, light: None, battery: (None, false), sensors: Default::default(), drive: None, off: None, offered: None, fetched: None };
         u.app.set_version(version);
+        u.app.releases = crate::release::takes_releases();
         u.app.power.history = history;
         // After a crash the map is wanted back, not a welcome.
         if !guard::crashed() {
@@ -131,6 +135,7 @@ impl Unit {
                 hci::aloud(&e);
                 self.app.on_phone(e, now);
             }
+            Event::Release(up) => self.fetched = Some(up),
             Event::Net(e) => {
                 if let (NetEvent::Storage(Some(_)), Some(l)) = (&e, &self.library) {
                     log!("storage looked at, in ms: {}", l.looked());
@@ -203,7 +208,14 @@ impl Unit {
                 Request::WholeSize(id) => self.net.send(Cmd::WholeSize(id)),
                 Request::Heights => self.net.send(Cmd::Heights),
                 Request::GetLetters => self.net.send(Cmd::Letters),
+                Request::Release => self.net.send(Cmd::Newest),
+                Request::GetRelease(r) => self.net.send(Cmd::Release(r)),
                 Request::OpenMaps => self.open_maps(),
+                Request::OpenRidden => {
+                    if let Some(l) = &self.library {
+                        self.app.set_ridden(l.ridden());
+                    }
+                }
                 Request::StopDownload => self.net.stop_download(),
                 Request::Save(c) => match self.settings.save(&c) {
                     Ok(()) => log!("settings saved"),

@@ -135,6 +135,28 @@ impl Plan {
         Plan { bounds: b, grids, square: None, skipped: 0, tiles }
     }
 
+    /// What to ask about for its detailed tiles: all of it, or along a route the parts that it goes through.
+    pub fn areas(&self) -> Vec<Rect> {
+        let shift = |z: u8| WORLD_BITS - z as u32;
+        let detailed = || self.tiles.iter().filter(|t| t.level == 0);
+        let mut parts: BTreeMap<(u32, u32), Rect> = BTreeMap::new();
+        for t in detailed() {
+            let s = shift(t.z);
+            let (x, y) = ((t.x << s) as i32, (t.y << s) as i32);
+            let b = parts.entry((t.x >> 4, t.y >> 4)).or_insert(Rect::EMPTY);
+            b.add(Pt::new(x, y));
+            b.add(Pt::new(x + (1 << s) - 1, y + (1 << s) - 1));
+        }
+        let mut all = Rect::EMPTY;
+        parts.values().for_each(|b| [Pt::new(b.x0, b.y0), Pt::new(b.x1, b.y1)].iter().for_each(|p| all.add(*p)));
+        let wide = |a: i32, b: i32| ((b as i64 - a as i64) >> shift(ZOOMS[0])) as usize + 1;
+        // More than half of the whole box: then one question is the simplest.
+        if !parts.is_empty() && 2 * detailed().count() > wide(all.x0, all.x1) * wide(all.y0, all.y1) {
+            return alloc::vec![all];
+        }
+        parts.into_values().collect()
+    }
+
     pub fn too_large(&self) -> bool {
         self.tiles.len() > MAX_TILES
     }
@@ -494,6 +516,24 @@ mod tests {
             assert_eq!(p.tiles[0].z, 9);
         }
         assert!(Plan::around(place(), 150.0).too_large());
+    }
+
+    #[test]
+    fn what_to_ask_about_covers_every_detailed_tile_and_little_more() {
+        let p = place();
+        let along: Vec<Pt> = (0..40).map(|i| Pt::new(p.x + i * 100_000, p.y + i * 70_000)).collect();
+        for (plan, areas) in [(Plan::around(p, 20.0), 1..2), (Plan::square(square_at(p)), 1..2), (Plan::along(&along, 2.0), 5..20)] {
+            let v = plan.areas();
+            assert!(areas.contains(&v.len()), "{v:?}");
+            let wide = |b: &Rect| ((b.x1 - b.x0) as i64 >> 16) * ((b.y1 - b.y0) as i64 >> 16);
+            let (mut n, half) = (0, 1 << 15);
+            for t in plan.tiles.iter().filter(|t| t.level == 0) {
+                assert!(v.iter().any(|b| b.contains(Pt::new(((t.x << 16) + half) as i32, ((t.y << 16) + half) as i32))));
+                n += 1;
+            }
+            assert!(v.iter().map(wide).sum::<i64>() < 4 * n, "{} for {n}", v.iter().map(wide).sum::<i64>());
+        }
+        assert!(Plan::around(p, 20.0).rest(100_000).areas().is_empty());
     }
 
     #[test]

@@ -25,7 +25,7 @@ pub(crate) fn fill(a: &mut App, step: usize) {
     let list = vec![found("Rue de la Gare", Class::Minor, "Annecy"), found("Water", Class::WaterPoint, ""), found("Lyon", Class::City, "")];
     a.goals.hunt = (!step.is_multiple_of(5)).then(|| Hunt { id: 0, label: "gare".into(), list: if step % 5 > 2 { list } else { vec![] }, done: step.is_multiple_of(2), cut: !step.is_multiple_of(2), cramped: step % 4 == 2, what: What::Name("gare".into()) });
     let ways = [Some(Ok(way(step as f32 * 10.0))), (!step.is_multiple_of(3)).then(|| Err(crate::sketch::GAP.into())), None];
-    a.goals.choice = (!step.is_multiple_of(4)).then(|| Choice { name: "Rue de la Gare".into(), about: "Street, Annecy".into(), at: at(800.0, 900.0), from: a.here().map(|p| (p, None)), paved: false, picture: None, ascent: [None; 3], missing: [None; 3], ways, asked: (step.is_multiple_of(2)).then(|| Pending { id: 7, index: 2, owner: alloc::sync::Arc::new(()) }), chosen: step % 3 });
+    a.goals.choice = (!step.is_multiple_of(4)).then(|| Choice { name: "Rue de la Gare".into(), about: "Street, Annecy".into(), at: at(800.0, 900.0), from: a.here().map(|p| (p, None)), paved: false, picture: None, ascent: [None; 3], missing: [None; 3], ways, parts: Parts { more: (0..step % MOST).map(|i| (at(i as f32 * 700.0, -900.0), format!("Village {i}"))).collect(), legs: core::array::from_fn(|_| (0..step % MOST).map(|_| Leg::of(&way(300.0))).collect()), ..Parts::default() }, asked: (step.is_multiple_of(2)).then(|| Pending { id: 7, index: 2, part: 0, owner: alloc::sync::Arc::new(()) }), chosen: step % 3 });
     a.goals.recent = vec![(at(10.0, 5000.0), "Lac".into()); step % (LATELY + 1)];
     if let Some(s) = a.storage.as_mut() {
         s.places = (!step.is_multiple_of(4)).then(|| (0..step % (crate::saved::MOST + 1)).map(|i| (at(i as f32 * 900.0, 900.0), format!("My {i}. place"))).collect());
@@ -213,26 +213,26 @@ fn a_place_is_looked_for_chosen_and_reached() {
     assert!((a.to_go().unwrap() - 1700.0).abs() < 20.0);
     // It is remembered, over a restart too.
     let c = a.config();
-    assert!(c.heading && c.lean == 2 && c.recent == [(at(800.0, 900.0), "Rue de la Gare".into())], "{:?}", c.recent);
+    assert!(c.heading == 1 && c.lean == 2 && c.recent == [(at(800.0, 900.0), "Rue de la Gare".into())], "{:?}", c.recent);
     (0..=150).for_each(|i| ride(&mut a, 0.0, i as f32 * 6.0, 1000 + i * 1000));
     for i in 0..=133 {
         a.on_fix(Fix { pos: Some(at(i as f32 * 6.0, 900.0)), speed_mps: 6.0, course: Some(90.0), ..Fix::default() }, 160_000 + i * 1000);
     }
-    assert!(!a.on_a_way() && !a.config().heading && a.config().recent.len() == 1);
+    assert!(!a.on_a_way() && a.config().heading == 0 && a.config().recent.len() == 1);
 }
 
 #[test]
 fn after_a_restart_the_way_goes_on_only_with_its_ride() {
-    let c = Config { heading: true, recent: vec![(at(0.0, 5000.0), "Lac".into())], ..Config::default() };
+    let c = Config { heading: 1, recent: vec![(at(0.0, 5000.0), "Lac".into())], ..Config::default() };
     for goes_on in [true, false] {
         let mut a = App::new(vec![], None);
         a.restore(c.clone());
         a.goals.go_on = goes_on;
-        a.goals.waiting &= goes_on;
+        a.goals.waiting *= goes_on as u8;
         ride(&mut a, 0.0, 0.0, 1000);
         let n = asked(&mut a).iter().filter(|r| matches!(r, R::FindWay(..))).count();
         assert_eq!(n, usize::from(goes_on));
-        assert!(a.config().heading == goes_on || a.finder.search.is_some());
+        assert!(a.config().heading == goes_on as u8 || a.finder.search.is_some());
     }
 }
 

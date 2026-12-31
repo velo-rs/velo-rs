@@ -50,6 +50,8 @@ pub struct Theme {
     /// A way back to the route, or to a place.
     pub detour: Color,
     pub trail: Color,
+    /// The roads of earlier rides.
+    pub ridden: Color,
     /// The arrow at the next turn.
     pub turn: Color,
     pub rider: Color,
@@ -114,6 +116,7 @@ pub const DAY: Theme = Theme {
     route_edge: rgb(0xFFFFFF),
     detour: rgb(0x005AA4),
     trail: rgb(0xA58BD6),
+    ridden: rgb(0x101010),
     turn: rgb(0xFFD21F),
     rider: rgb(0x0A5BD8),
     panel: rgb(0x101010),
@@ -171,6 +174,7 @@ pub const NIGHT: Theme = Theme {
     route_edge: rgb(0x0C0E12),
     detour: rgb(0x3FA9F0),
     trail: rgb(0x7A66A8),
+    ridden: rgb(0xF2F4F7),
     turn: rgb(0xFFD21F),
     rider: rgb(0x4C9BFF),
     panel: rgb(0x080808),

@@ -597,7 +597,7 @@ fn what_the_first_release_has_written_still_opens() {
     use velo_core::setup::{Action, Opt, Setup};
     let settings = include_bytes!("../samples/settings.sample");
     let (c, sealed) = Config::decode_sealed(settings).unwrap();
-    assert_eq!((c.settings, c.brightness, c.code, c.route.as_str(), c.lean, c.heading, c.wifi), (0x0001_2345, 70, 123_456, "Tour du lac", 1, true, true));
+    assert_eq!((c.settings, c.brightness, c.code, c.route.as_str(), c.lean, c.heading, c.wifi), (0x0001_2345, 70, 123_456, "Tour du lac", 1, 1, true));
     assert_eq!((c.pin, c.recent.len(), c.recent[0].1.as_str(), c.clock), (Some(Pt::from_lat_lon(45.9, 6.13)), 1, "Café du port", Some((7200, 1_784_000_000))));
     assert_eq!((c.sensors.len(), c.sensors[0].wheel_mm, c.sensors[0].name.as_str(), sealed.network, sealed.phone), (1, 2105, "Strap", &b"sealed network"[..], &b"sealed phone"[..]));
     assert!(c.encode_sealed(sealed) == settings);
@@ -625,4 +625,51 @@ fn what_the_first_release_has_written_still_opens() {
     let s = l.story("2026-07-14 09.33", 1000).unwrap();
     assert_eq!((s.ridden.laps, s.ridden.climbed as u32, s.ridden.moving_ms), (2, 99, 399_000));
     assert!(l.ride_as_route("2026-07-14 09.33").is_ok());
+}
+
+/// A ride of some kilometres to the north from here.
+fn ride_from(l: &Library, start: u32, lon: f64) -> String {
+    let mut d = velo_core::log::HEAD.to_vec();
+    let mut o = velo_core::ride::Ride::default();
+    for i in 0..600u32 {
+        o.metres = i as f32 * 8.0;
+        d.extend(velo_core::log::point(&velo_core::log::Point { at: start + i, pos: Pt::from_lat_lon(45.9 + i as f64 * 72e-6, lon), mps: 8.0, height: None, celsius: None, metres: o.metres, body: Default::default() }));
+    }
+    o.moving_ms = 600_000;
+    d.extend(velo_core::log::totals(start + 600, &o));
+    l.append_log([&d[velo_core::log::HEAD.len()..]]).unwrap();
+    l.end_log(true, 0).unwrap().unwrap()
+}
+
+#[test]
+fn ridden_roads_follow_the_rides_on_the_storage() {
+    let t = Chip::new("ridden");
+    let l = t.library();
+    assert_eq!(l.add_ridden(), Ok((0, false)));
+    let size = |l: &Library| l.names(Ridden).iter().map(|n| fs::metadata(l.path(Ridden, n, "vrdn").unwrap()).unwrap().len()).sum::<u64>();
+    let rides = [(1_784_000_000, 6.1), (1_784_100_000, 6.1), (1_784_200_000, 6.2)].map(|(at, lon)| ride_from(&l, at, lon));
+    // The latest first; the one on the road of another one brings nothing new.
+    assert_eq!([0; 4].map(|_| l.add_ridden().unwrap()), [(2, true), (1, true), (0, false), (0, false)]);
+    let both = size(&l);
+    assert_eq!(l.ridden().len(), 1);
+    // The road stays as long as one of its rides does.
+    l.delete(Ride, &rides[0]).unwrap();
+    assert!(l.ridden().is_empty(), "nothing shows where it went");
+    while l.add_ridden().unwrap().0 > 0 {}
+    assert_eq!(size(&l), both);
+    // With a computer, without a word to us.
+    fs::remove_file(l.path(Ride, &rides[2], "fit").unwrap()).unwrap();
+    assert_eq!(l.add_ridden(), Ok((0, true)));
+    assert!(size(&l) < both);
+    // A ride that is not in them yet leaves them alone.
+    let late = ride_from(&l, 1_784_300_000, 6.3);
+    let one = size(&l);
+    l.delete(Ride, &late).unwrap();
+    assert_eq!(size(&l), one);
+    // The power went before the list was written: the same ride once more changes nothing.
+    fs::remove_file(l.root.join(OURS).join("ridden.txt")).unwrap();
+    assert_eq!((l.add_ridden(), size(&l)), (Ok((0, true)), one));
+    // One that is damaged is passed over.
+    fs::write(l.path(Ride, "2026-08-01 10.00", "fit").unwrap(), b"no ride").unwrap();
+    assert_eq!((l.add_ridden(), l.add_ridden()), (Ok((0, false)), Ok((0, false))));
 }

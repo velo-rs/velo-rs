@@ -28,17 +28,24 @@ pub(super) const CATALOGUE: &str = "maps.idx";
 const CATALOGUE_HEAD: &[u8; 5] = b"VIDX\x01";
 
 impl Catalogue {
-    fn encode(&self) -> Vec<u8> {
-        let mut o = Vec::from(*CATALOGUE_HEAD);
+    /// One map after the other: several countries have more of them than fit into one piece of memory.
+    fn write(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let (mut o, mut crc) = (Vec::from(*CATALOGUE_HEAD), 0);
         for (name, k) in &self.maps {
             // One that does not open today may do so after an update of the program.
             let Some((at, len, head)) = &k.map else { continue };
             put_string(&mut o, name);
             [k.bytes as u32, *at, *len, head.len() as u32].iter().for_each(|v| put_var(&mut o, *v));
             o.extend_from_slice(head);
+            if o.len() > 4096 {
+                crc = crc32_update(crc, &o);
+                out.write_all(&o)?;
+                o.clear();
+            }
         }
-        o.extend_from_slice(&crc32_update(0, &o).to_le_bytes());
-        o
+        crc = crc32_update(crc, &o);
+        out.write_all(&o)?;
+        out.write_all(&crc.to_le_bytes())
     }
     fn decode(b: &[u8]) -> Option<BTreeMap<String, Known>> {
         let (b, crc) = b.split_at_checked(b.len().checked_sub(4)?)?;
@@ -67,7 +74,7 @@ impl Library {
     }
     fn save_catalogue(&self, c: &mut Catalogue) {
         // Without it, everything is only slower.
-        let _ = fs::write(self.catalogue_at(), c.encode());
+        let _ = fs::File::create(self.catalogue_at()).and_then(|mut f| c.write(&mut f));
         c.gone = false;
     }
     /// All map files as they are now.
@@ -222,5 +229,35 @@ impl Library {
         }
         self.stock_known.lock().unwrap().clear();
         fs::remove_file(self.root.join(STOCK_MAPS).join(name)).map_err(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_of_a_thousand_maps_is_written_in_small_pieces() {
+        struct Pieces(Vec<u8>, usize);
+        impl Write for Pieces {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.1 = self.1.max(b.len());
+                self.0.extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let known = |i: u32| Known { bytes: 1000 + i as u64, map: (i % 100 != 7).then(|| (48, i, vec![i as u8; 200])) };
+        let c = Catalogue { maps: (0..1000).map(|i| (format!("Map {i:04}"), known(i))).collect(), ..Default::default() };
+        let mut out = Pieces(vec![], 0);
+        c.write(&mut out).unwrap();
+        assert!(out.0.len() > 200_000 && out.1 < 8192, "{} in pieces of {}", out.0.len(), out.1);
+        let back = Catalogue::decode(&out.0).unwrap();
+        assert_eq!(back.len(), 990, "those that do not open are left out");
+        assert!(back.iter().all(|(n, k)| k.bytes == c.maps[n].bytes && k.map == c.maps[n].map));
+        out.0[100_000] ^= 1;
+        assert!(Catalogue::decode(&out.0).is_none(), "a damaged one does not count");
     }
 }

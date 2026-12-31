@@ -10,15 +10,16 @@ Custom cycling computer firmware for the GEOID CC700 Pro, written in Rust from s
 
 ## What it does
 
-- **Finds the way without a network.** Search for towns, streets, passes and what there is nearby. Choose between a balanced, a quiet and a direct way. If you leave the route, it finds a new one.
+- **Finds the way without a network.** Search for towns, streets, passes and what there is nearby. Choose between a balanced, a quiet and a direct way, also through several places. If you leave the route, it finds a new one.
 - **Knows the hills.** The climb page opens by itself, the arrival time counts the climbing ahead, and you are warned before sharp bends.
 - **Shows a map you can read.** Zoom and move it with a finger, in light or dark colours, with relief and contour lines if you like. Get maps [by country, by region or around you](docs/MANUAL.md#three-ways-to-get-maps).
 - **Works with gloves and in rain.** [Three buttons](docs/MANUAL.md#using-the-three-buttons) are enough for everything, even for typing and browsing the map.
 - **Shows what you want to see.** Each profile has its own pages. Arrange them on the unit or [in a browser](docs/MANUAL.md#using-the-web-page).
 - **Listens to your sensors.** Heart rate, power, cadence and speed over ANT+ and Bluetooth, radar and electronic gears over ANT+.
 - **Works with your iPhone.** Answer or decline calls, read messages, and control the [music](docs/MANUAL.md#music).
-- **Keeps your rides.** They are FIT files, written every five seconds. If the unit restarts on the way, the ride goes on.
-- **Keeps to itself.** No account, no app, no statistics. It goes online only for maps and letters, and only when you ask for them.
+- **Keeps your rides.** They are FIT files, written every five seconds. If the unit restarts on the way, the ride goes on. It adds them up, and can show the roads you have ridden on the map.
+- **Speaks your language,** if it is English, German, French or Italian.
+- **Keeps to itself.** No account, no app, and it sends no statistics. It goes online only for maps, letters and updates, and only when you ask for them.
 
 The **[manual](docs/MANUAL.md)** explains everything, from the first ride to the last setting.
 

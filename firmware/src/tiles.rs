@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use library::post::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+use velo_core::extras::Extras;
 use velo_core::memory::NoRoom;
 use velo_core::mvt::{self, BadTile};
 use velo_core::online::TileId;
-use velo_core::tops::Tops;
 
 /// Requests on their way at the same time. The server's terms allow four.
 const LINES: usize = 4;
@@ -104,8 +104,8 @@ pub struct Item {
     pub id: TileId,
     /// In a package: the page to begin with to get it again.
     pub page: u32,
-    /// Peaks and passes that are not in the tile.
-    pub tops: Arc<Tops>,
+    /// What is not in the tile.
+    pub extras: Arc<Extras>,
 }
 /// A tile as it arrived, with its share of the memory; without content where there is nothing.
 type Raw<'a> = (usize, Item, Option<(Vec<u8>, Part<'a>)>);
@@ -249,7 +249,7 @@ fn one(c: &mut mvt::Converter, b: &[u8], item: &Item, work: &Share, times: &Time
     let mut tried = 0;
     loop {
         let t = clock();
-        let r = c.convert_with(b, id.z, &item.tops.within(id.z, id.x, id.y));
+        let r = c.convert_with(b, id.z, &item.extras.within(id.z, id.x, id.y));
         times.converting.fetch_add(((clock() - t) / 1000) as u32, Relaxed);
         match r {
             Err(BadTile::NoRoom) => {
@@ -310,9 +310,8 @@ fn convert<'a>(from: &Mutex<Receiver<Raw<'a>>>, to: &Sender<Ready<'a>>, work: &S
 
 /// Fetches the tiles in their order, several at a time: the next ones are asked for before the answer to the
 /// first is there.
-pub fn collect(url: &str, tiles: &[TileId], lines: &mut Vec<Http>, to: &mut Belt) -> Result<(), String> {
-    let none = Arc::<Tops>::default();
-    let item = |i: usize| Item { id: tiles[i], page: 0, tops: none.clone() };
+pub fn collect(url: &str, tiles: &[TileId], extras: &Arc<Extras>, lines: &mut Vec<Http>, to: &mut Belt) -> Result<(), String> {
+    let item = |i: usize| Item { id: tiles[i], page: 0, extras: extras.clone() };
     let at = |i: usize| {
         let t = &tiles[i];
         url.replace("{z}", &t.z.to_string()).replace("{x}", &t.x.to_string()).replace("{y}", &t.y.to_string())

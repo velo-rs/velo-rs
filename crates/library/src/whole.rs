@@ -9,8 +9,11 @@
 //! package is asked for from there on.
 use crate::{disk as fs, region_file, Draft, Kind, Library};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, BufWriter, Read as _, Write as _};
 use std::sync::Arc;
+use velo_core::both_ways::{self, BothWays};
+use velo_core::extras::Extras;
+use velo_core::geo::Rect;
 use velo_core::map::share;
 use velo_core::online::{square_bounds, Download, Plan, TileId};
 use velo_core::package::{Error, Package, PAGE};
@@ -32,9 +35,14 @@ pub struct Record {
     pub since: u32,
 }
 
-/// The endings of the files with the record, and with the peaks and passes.
+/// The ending of the file with the record.
 const RECORD: &str = "all";
-const TOPS: &str = "tops";
+/// What the packages lack, and is kept until the region is done.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kept {
+    Tops,
+    BothWays,
+}
 /// For the largest square of a city there has to be room before it is begun.
 const ONE_SQUARE: u64 = 30 << 20;
 pub const FULL: &str = "The storage is full";
@@ -53,28 +61,81 @@ impl Library {
         let edition: String = r.edition.chars().filter(|c| !c.is_control()).take(100).collect();
         fs::write(self.path(Kind::Region, &region_file(id), RECORD)?, format!("{}\n{}\n{}\n{edition}\n", r.page, r.done, r.since)).map_err(crate::text)
     }
-    /// Keeps the answer with the peaks and passes until the region is done. `fill` writes it.
-    pub fn save_tops_with(&self, id: &str, fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<(), String> {
-        let p = self.path(Kind::Region, &region_file(id), TOPS)?;
+    fn kept(&self, id: &str, what: Kept) -> Result<std::path::PathBuf, String> {
+        self.path(Kind::Region, &region_file(id), if what == Kept::Tops { "tops" } else { "ways" })
+    }
+    /// Keeps something until the region is done. `fill` writes it.
+    pub fn keep_with(&self, id: &str, what: Kept, fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> Result<(), String> {
+        let p = self.kept(id, what)?;
         let r = fs::File::create(&p).and_then(|mut f| fill(&mut f));
-        // Half of them would look like all of them.
+        // Half of it would look like all of it.
         r.map_err(|e| {
             let _ = fs::remove_file(&p);
             crate::text(e)
         })
     }
-    pub fn save_tops(&self, id: &str, data: &[u8]) -> Result<(), String> {
-        self.save_tops_with(id, |f| std::io::Write::write_all(f, data))
+    /// Keeps the answer of the server. `next` hands over some of it, and says whether that was not the end.
+    pub fn keep(&self, id: &str, what: Kept, next: &mut dyn FnMut(&mut dyn FnMut(&[u8])) -> std::io::Result<bool>) -> Result<(), String> {
+        self.keep_with(id, what, |f| {
+            let mut out = BufWriter::with_capacity(16 << 10, f);
+            let (mut ways, mut r, mut road) = (both_ways::Answer::default(), Ok(()), Vec::new());
+            loop {
+                let more = next(&mut |d| {
+                    let mut write = |b: &[u8]| {
+                        if r.is_ok() {
+                            r = out.write_all(b);
+                        }
+                    };
+                    match what {
+                        Kept::Tops => write(d),
+                        // Only its points: a tenth of what arrives.
+                        Kept::BothWays => ways.feed(d, &mut |w| {
+                            road.clear();
+                            both_ways::put(&mut road, w);
+                            write(&road);
+                        }),
+                    }
+                })?;
+                std::mem::replace(&mut r, Ok(()))?;
+                if !more {
+                    break;
+                }
+            }
+            if what == Kept::BothWays {
+                let whole = ways.end(&mut |w| {
+                    road.clear();
+                    both_ways::put(&mut road, w);
+                    r = out.write_all(&road);
+                });
+                r?;
+                if !whole {
+                    return Err(std::io::Error::other("the answer is not complete"));
+                }
+            }
+            out.flush()
+        })
     }
-    pub fn has_tops(&self, id: &str) -> bool {
-        self.path(Kind::Region, &region_file(id), TOPS).is_ok_and(|p| p.exists())
+    pub fn has_kept(&self, id: &str, what: Kept) -> bool {
+        self.kept(id, what).is_ok_and(|p| p.exists())
     }
-    /// Those of one square.
-    fn tops(&self, id: &str, square: (u32, u32)) -> Tops {
+    /// What is kept for one square.
+    pub(crate) fn extras(&self, id: &str, square: (u32, u32)) -> Extras {
         let b = square_bounds(square);
-        let f = self.path(Kind::Region, &region_file(id), TOPS).ok().and_then(|p| fs::File::open(p).ok());
-        let lines = f.into_iter().flat_map(|f| BufReader::with_capacity(16 << 10, f).split(b'\n')).map_while(Result::ok);
-        Tops::new(lines.filter_map(|l| tops::read(&String::from_utf8_lossy(&l))).filter(|t| b.contains(t.at)).collect())
+        let file = |what| self.kept(id, what).ok().and_then(|p| fs::File::open(p).ok()).map(|f| BufReader::with_capacity(16 << 10, f));
+        let lines = file(Kept::Tops).into_iter().flat_map(|f| f.split(b'\n')).map_while(Result::ok);
+        let tops = Tops::new(lines.filter_map(|l| tops::read(&String::from_utf8_lossy(&l))).filter(|t| b.contains(t.at)).collect());
+        let (mut both_ways, mut road) = (BothWays::default(), Vec::new());
+        if let Some(mut f) = file(Kept::BothWays) {
+            while both_ways::get(&mut road, &mut |b| f.read_exact(b).is_ok()) {
+                let mut r = Rect::EMPTY;
+                road.iter().for_each(|p| r.add(*p));
+                // Without memory for more, the rest of them stay one-way.
+                if r.intersects(&b) && both_ways.add(&road).is_err() {
+                    break;
+                }
+            }
+        }
+        Extras { tops, both_ways }
     }
 
     /// The squares of a region that are still to be fetched, and whether only its share of them. What is older than `since`
@@ -116,12 +177,15 @@ impl Library {
         }
         Ok((Record { edition: old.edition, page: 1, ..Record::default() }, self.wanted(o, update, 0), false))
     }
-    /// Nothing is missing any more. The peaks and passes go first: old ones would get into the next update.
+    /// Nothing is missing any more. What was kept goes first: old peaks would get into the next update.
     fn all_here(&self, id: &str, r: &Record, date: u32) -> Result<(), String> {
-        if let Ok(p) = self.path(Kind::Region, &region_file(id), TOPS) {
+        self.drop_kept(id);
+        self.save_record(id, &Record { done: date.max(1), page: 1, ..r.clone() })
+    }
+    pub fn drop_kept(&self, id: &str) {
+        for p in [Kept::Tops, Kept::BothWays].into_iter().filter_map(|k| self.kept(id, k).ok()) {
             let _ = fs::remove_file(p);
         }
-        self.save_record(id, &Record { done: date.max(1), page: 1, ..r.clone() })
     }
     /// The number for a region's share of a square: the one it had, or the next.
     pub(crate) fn share_piece(&self, square: (u32, u32), mine: u32) -> u8 {
@@ -142,7 +206,7 @@ pub struct Piece {
     pub id: TileId,
     /// Where in the package to begin to get it again.
     pub page: u32,
-    pub tops: Arc<Tops>,
+    pub extras: Arc<Extras>,
     pub data: Vec<u8>,
 }
 
@@ -157,7 +221,7 @@ pub struct Sorter {
     /// Those still to come, and those that are through.
     squares: BTreeSet<(u32, u32)>,
     gone: BTreeSet<(u32, u32)>,
-    tops: ((u32, u32), Arc<Tops>),
+    extras: ((u32, u32), Arc<Extras>),
     /// The square of the last tile.
     now: Option<(u32, u32)>,
     size: u64,
@@ -185,7 +249,7 @@ impl Sorter {
             package: Package::default(),
             squares: squares.collect(),
             gone: BTreeSet::new(),
-            tops: ((0, 0), Arc::default()),
+            extras: ((0, 0), Arc::default()),
             now: None,
             size,
             stretches: VecDeque::new(),
@@ -257,7 +321,7 @@ impl Sorter {
         self.package.seen > 0
     }
     pub fn feed(&mut self, d: &[u8], each: &mut dyn FnMut(Piece)) -> Result<(), Error> {
-        let Self { library, region, package, squares, gone, tops, now, strays, given, .. } = self;
+        let Self { library, region, package, squares, gone, extras, now, strays, given, .. } = self;
         let id = |a: velo_core::package::At| TileId::at(a.z, a.x, a.y);
         let mut want = |a| {
             let Some(s) = id(a).map(|t| t.square()) else { return false };
@@ -273,11 +337,11 @@ impl Sorter {
         };
         package.feed(d, &mut want, &mut |a, page, data| {
             let Some(id) = id(a) else { return };
-            if tops.0 != id.square() {
-                *tops = (id.square(), Arc::new(library.tops(region, id.square())));
+            if extras.0 != id.square() {
+                *extras = (id.square(), Arc::new(library.extras(region, id.square())));
             }
             *given = true;
-            each(Piece { id, page, tops: tops.1.clone(), data });
+            each(Piece { id, page, extras: extras.1.clone(), data });
         })
     }
     /// After an error: if the index may be the reason, reads everything from the front.

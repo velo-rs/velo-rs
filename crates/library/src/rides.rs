@@ -1,4 +1,5 @@
 //! The log of the ride that is going on, and the rides that were saved.
+use velo_core::say;
 use super::*;
 
 /// A ride that is over and not a file yet. Behind this stands how many seconds the clock was ahead of UTC.
@@ -119,7 +120,7 @@ impl Library {
     }
     /// Makes a file of the ride in a log. The log goes only once the file is safe.
     fn save_log(&self, log: &Path, ahead: i32) -> Result<Option<String>, String> {
-        let l = Self::read_ride_log(log).map_err(|e| format!("Could not read the ride log: {e}"))?;
+        let l = Self::read_ride_log(log).map_err(|e| say!("Could not read the ride log: {}", e))?;
         let mut name = None;
         if let (Some(p), Some(size), Some(mut w)) = (l.first, fit::size(&l), fit::Writer::begin(&l)) {
             let n = self.free_name(Ride, &ride_name(p.at, ahead));

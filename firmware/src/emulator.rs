@@ -241,6 +241,9 @@ pub fn trouble(row: i32, u: &mut Unit) -> bool {
             log!("standing still, as asked for");
             std::thread::sleep(Duration::from_secs(3600));
         }
+        // The page for updates, and its button.
+        312 => u.app.open_update(),
+        311 => u.app.want_release(crate::now_ms()),
         // Ways in Innsbruck and around Annecy.
         317 => {
             use velo_core::{geo::Pt, roads::{Goal, Rider}};

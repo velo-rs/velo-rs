@@ -13,6 +13,13 @@ impl Image for Stored {
     }
 }
 
+impl Hub {
+    /// A release that has come from the internet, after a yes on the unit.
+    pub fn stored_update(&self, l: &Library, len: usize, signature: Vec<u8>) -> std::io::Result<Upload> {
+        Ok(Upload { image: Box::new(Stored(l.open_update()?, len)), signature, from: "GitHub".into(), agreed: true })
+    }
+}
+
 /// Read only a signed offer. No allocation for the file, storage writes or body reads before a local yes.
 pub(super) fn authorize(s: &Link, path: &str, head: &str, early: &[u8], hub: &Hub, stop: &AtomicBool) -> Result<(usize, Vec<u8>), &'static str> {
     use library::post::{sync_channel, RecvTimeoutError};
@@ -25,13 +32,7 @@ pub(super) fn authorize(s: &Link, path: &str, head: &str, early: &[u8], hub: &Hu
     let page = path == "part";
     let max = if page { MAX_PART } else { MAX_IMAGE };
     let len = header(head, "content-length").and_then(|v| v.parse::<usize>().ok()).filter(|n| (1..=max).contains(n)).ok_or("the size is wrong")?;
-    let signature = |name| -> Option<Vec<u8>> {
-        let hex = header(head, name)?.as_bytes();
-        if hex.len() != 128 || !hex.iter().all(u8::is_ascii_hexdigit) {
-            return None;
-        }
-        hex.as_chunks::<2>().0.iter().map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect()
-    };
+    let signature = |name| header(head, name).and_then(update::signature).map(|s| s.to_vec());
     let file = signature("x-signature").ok_or("the signature is missing")?;
     let signed = signature("x-offer").ok_or("the offer is missing")?;
     let mut proof = update::Proof::new(&signed, &hub.program.lock().unwrap().1)?;
@@ -123,7 +124,7 @@ pub(super) fn receive(s: &mut Link, len: usize, signature: Vec<u8>, hub: &Hub) -
     };
     *hub.verdict.lock().unwrap() = None;
     let from = s.peer_addr().map_or("?".into(), |a| a.ip().to_string());
-    *hub.update.lock().unwrap() = Some(Upload { image, signature, from });
+    *hub.update.lock().unwrap() = Some(Upload { image, signature, from, agreed: false });
     let v = hub.verdict.lock().unwrap();
     let (mut v, _) = hub.decided.wait_timeout_while(v, Duration::from_millis(DECIDE_MS), |v| v.is_none()).unwrap();
     Ok(v.take().unwrap_or(Err("the unit did not decide in time".into())))

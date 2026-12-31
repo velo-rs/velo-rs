@@ -12,6 +12,7 @@ use velo_core::net::{NetEvent, Request};
 use velo_core::online::{read_source, SOURCE};
 use velo_core::regions::{parse_index, Outline, Region, INDEX};
 use velo_core::roads::{self, Room};
+use velo_core::say;
 use velo_core::search::{search, WANTED};
 use velo_core::sketch::Effort;
 use velo_core::zones;
@@ -48,7 +49,7 @@ impl Desk {
     /// Whether this is one of the things done here.
     pub fn takes(r: &Request) -> bool {
         use Request::*;
-        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | KeepPlace(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters)
+        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | KeepPlace(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters | Ridden)
     }
 
     fn library(&self) -> Result<Arc<Library>, String> {
@@ -62,7 +63,7 @@ impl Desk {
         match self.library.as_ref().map_or(0, |l| l.save_ended()) {
             0 => {}
             1 => tell(NetEvent::Say(SAVED.into())),
-            n => tell(NetEvent::Say(format!("{n} rides are saved"))),
+            n => tell(NetEvent::Say(say!("{} rides are saved", n))),
         }
         tell(NetEvent::Storage(self.library.as_ref().map(|l| l.storage())));
     }
@@ -122,7 +123,7 @@ impl Desk {
                     Ok(Some(_)) => SAVED.into(),
                     Ok(None) if keep => "Too short to save".into(),
                     Ok(None) => "The next ride starts from zero".into(),
-                    Err(e) if keep => format!("The ride is saved later: {e}"),
+                    Err(e) if keep => say!("The ride is saved later: {}", e),
                     Err(e) => e,
                 }));
                 self.storage(&mut tell);
@@ -143,13 +144,18 @@ impl Desk {
                 if let Ok(l) = self.library() {
                     l.zone.store(ahead, std::sync::atomic::Ordering::Relaxed);
                 }
-                let r = self.library().and_then(|l| l.take_rides(|i, n| tell(NetEvent::Say(format!("Copying ride {i} of {n}")))));
+                let r = self.library().and_then(|l| l.take_rides(|i, n| tell(NetEvent::Say(say!("Copying ride {} of {}", i, n)))));
                 tell(NetEvent::Say(match r {
-                    Ok((n, 0)) => format!("{n} rides copied"),
-                    Ok((n, bad)) => format!("{n} rides copied, {bad} not readable"),
+                    Ok((n, 0)) => say!("{} rides copied", n),
+                    Ok((n, bad)) => say!("{} rides copied, {} not readable", n, bad),
                     Err(e) => e,
                 }));
                 self.storage(&mut tell);
+            }
+            Request::Ridden => {
+                // It is tried again when something on the storage changes.
+                let (left, new) = self.library().and_then(|l| l.add_ridden()).unwrap_or_default();
+                tell(NetEvent::Ridden { left, new });
             }
             Request::Story(name) => {
                 let r = self.library().and_then(|l| l.story(&name, STORY_POINTS));
@@ -168,7 +174,7 @@ impl Desk {
                 match self.library.as_ref().map_or(0, |l| l.take_route_files()) {
                     0 => {}
                     1 => tell(NetEvent::Say("1 new route".into())),
-                    n => tell(NetEvent::Say(format!("{n} new routes"))),
+                    n => tell(NetEvent::Say(say!("{} new routes", n))),
                 }
                 self.storage(&mut tell)
             }
@@ -201,7 +207,7 @@ impl Desk {
             }
             Request::DeleteRegions(ids) => {
                 let r = self.library().and_then(|l| l.delete_regions(&ids, &mut told_now_and_then(&mut tell)));
-                tell(NetEvent::Say(r.map_or_else(|e| e, |n| if n == 1 { "One map deleted".into() } else { format!("{n} maps deleted") })));
+                tell(NetEvent::Say(r.map_or_else(|e| e, |n| if n == 1 { "One map deleted".into() } else { say!("{} maps deleted", n) })));
                 self.storage(&mut tell);
             }
             Request::FindWay(id, who, goal, ticket) => {
@@ -358,7 +364,7 @@ fn told_now_and_then(tell: &mut impl FnMut(NetEvent)) -> impl FnMut(usize, usize
     move |n, all| {
         if last.elapsed().as_millis() > 900 {
             last = std::time::Instant::now();
-            tell(NetEvent::Say(format!("Deleting {n} of {all}")));
+            tell(NetEvent::Say(say!("Deleting {} of {}", n, all)));
         }
     }
 }

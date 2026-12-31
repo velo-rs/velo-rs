@@ -3,6 +3,7 @@ use crate::climbs::Climb;
 use crate::guide::Aim;
 use crate::nav::State;
 use crate::setup::Opt;
+use crate::training::Number;
 use crate::ui::App;
 use crate::units::{span, Units};
 use alloc::{format, string::String, vec::Vec};
@@ -72,6 +73,16 @@ figures! {
     Gear Body "Gear";
     BatteryLeft Unit "Battery: hours left";
     MusicView Views "Music";
+    HeartZone Body "Heart rate zone";
+    PowerZone Body "Power zone";
+    MaxHeart Body "Max heart rate";
+    MaxPower Body "Max power";
+    Weighted Body "Weighted power";
+    Work Body "Work";
+    Energy Body "Energy";
+    LapHeart Laps "Lap: heart rate";
+    LapPower Laps "Lap: power";
+    LapCadence Laps "Lap: cadence";
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,8 +139,9 @@ impl Figure {
             LastLapTime => LapTime,
             Street => Heading,
             RouteGraph => HeightGraph,
-            AvgHeart => Heart,
-            AvgPower => Power,
+            AvgHeart | HeartZone | LapHeart => Heart,
+            AvgPower | PowerZone | Weighted | LapPower => Power,
+            LapCadence => Cadence,
             BatteryLeft => Battery,
             _ => return None,
         })
@@ -266,6 +278,12 @@ impl<'a> App<'a> {
         Some(since(set) < since(rise))
     }
 
+    /// The zone and how far one is in it; the highest one of power goes on for ever.
+    fn zone_now(&self, n: Number, v: u16) -> Option<Value> {
+        let (zone, tenth) = n.zone(self.setup.numbers.get(n)?, v);
+        Some(Value(format!("{}", zone + 1), tenth.map_or(String::new(), |t| format!("{t}"))))
+    }
+
     /// The value and what stands above it, or `None` if there is none now.
     pub(crate) fn known(&self, f: Figure) -> Option<(Value, &'static str)> {
         let (r, u) = (&self.ride, self.units());
@@ -355,6 +373,17 @@ impl<'a> App<'a> {
             Figure::Cadence => (whole(self.ride.body.cadence? as f32), "CADENCE"),
             Figure::Power => (whole(self.ride.body.watts? as f32), "WATTS"),
             Figure::AvgPower => (whole(self.ride.effort.watts()?.0 as f32), "AVG W"),
+            Figure::HeartZone => (self.zone_now(Number::Heart, r.body.heart?.into())?, "HR ZONE"),
+            Figure::PowerZone => (self.zone_now(Number::Power, r.body.watts?)?, "PWR ZONE"),
+            Figure::MaxHeart => (whole(r.effort.heart()?.1 as f32), "MAX HEART"),
+            Figure::MaxPower => (whole(r.effort.watts()?.1 as f32), "MAX W"),
+            Figure::Weighted => (whole(r.weighted.watts()? as f32), "WEIGHTED"),
+            Figure::Work => (whole(r.weighted.kilojoules()? as f32), "WORK KJ"),
+            // The body turns about a quarter of it into work, so both numbers are the same: see `fit`.
+            Figure::Energy => (whole(r.weighted.kilojoules()? as f32), "KCAL"),
+            Figure::LapHeart => (whole(r.lap_effort.heart()?.0 as f32), "LAP HEART"),
+            Figure::LapPower => (whole(r.lap_effort.watts()?.0 as f32), "LAP W"),
+            Figure::LapCadence => (whole(r.lap_effort.cadence()?.0 as f32), "LAP RPM"),
             Figure::HeartGraph => (self.ride.body.heart.map_or_else(nothing, |h| whole(h as f32)), "HEART, 20 MIN"),
             Figure::PowerGraph => (self.ride.body.watts.map_or_else(nothing, |w| whole(w as f32)), "WATTS, 20 MIN"),
             Figure::Map | Figure::ClimbView | Figure::RouteView | Figure::LapList | Figure::MusicView => return None,
@@ -414,6 +443,16 @@ impl<'a> App<'a> {
             Figure::Cadence => "CADENCE",
             Figure::Power => "WATTS",
             Figure::AvgPower => "AVG W",
+            Figure::HeartZone => "HR ZONE",
+            Figure::PowerZone => "PWR ZONE",
+            Figure::MaxHeart => "MAX HEART",
+            Figure::MaxPower => "MAX W",
+            Figure::Weighted => "WEIGHTED",
+            Figure::Work => "WORK KJ",
+            Figure::Energy => "KCAL",
+            Figure::LapHeart => "LAP HEART",
+            Figure::LapPower => "LAP W",
+            Figure::LapCadence => "LAP RPM",
             Figure::TopDistance | Figure::TopHeight | Figure::TopGrade => "CLIMB",
             _ => "",
         }
@@ -422,7 +461,7 @@ impl<'a> App<'a> {
     pub(crate) fn now_reads(&self, f: Figure) -> String {
         // The map and the graphs show no single value.
         let none = if f.is_view() || f.group() == Group::Graphs { "" } else { "--" };
-        self.known(f).map_or(none.into(), |(v, _)| if v.1.is_empty() { v.0 } else { format!("{}{}{}", v.0, if v.0.contains(':') { ':' } else { '.' }, v.1) })
+        self.known(f).map_or(none.into(), |(v, _)| if v.1.is_empty() { v.0 } else { format!("{}{}{}", v.0, if v.0.contains(':') { ":" } else { crate::lang::point() }, v.1) })
     }
 }
 
@@ -469,6 +508,11 @@ pub(crate) mod tests {
         r.effort.add(&Body { heart: Some(130), cadence: Some(90), watts: Some(185) });
         r.body = Body { heart: Some(142), cadence: Some(88), watts: Some(215) };
         r.effort.add(&r.body);
+        (r.lap_effort, r.weighted) = Default::default();
+        r.lap_effort.add(&Body { heart: Some(120), cadence: Some(85), watts: Some(180) });
+        r.weighted.add(Some(200), 3000);
+        a.setup.numbers.set(Number::Heart, Some(187));
+        a.setup.numbers.set(Number::Power, Some(245));
         a.gear = Some(Gear { front: Some(2), rear: 7 });
         a.on_battery(73, false);
         // Ten percent in an hour.
@@ -525,6 +569,17 @@ pub(crate) mod tests {
             (HeartGraph, "142", "HEART, 20 MIN", "142", "HEART, 20 MIN"),
             (PowerGraph, "215", "WATTS, 20 MIN", "215", "WATTS, 20 MIN"),
             (Gear, "2-7", "GEAR", "2-7", "GEAR"),
+            // 76 % of the highest heart rate, and 88 % of the threshold power.
+            (HeartZone, "3.5", "HR ZONE", "3.5", "HR ZONE"),
+            (PowerZone, "3.8", "PWR ZONE", "3.8", "PWR ZONE"),
+            (MaxHeart, "142", "MAX HEART", "142", "MAX HEART"),
+            (MaxPower, "215", "MAX W", "215", "MAX W"),
+            (Weighted, "200", "WEIGHTED", "200", "WEIGHTED"),
+            (Work, "600", "WORK KJ", "600", "WORK KJ"),
+            (Energy, "600", "KCAL", "600", "KCAL"),
+            (LapHeart, "120", "LAP HEART", "120", "LAP HEART"),
+            (LapPower, "180", "LAP W", "180", "LAP W"),
+            (LapCadence, "85", "LAP RPM", "85", "LAP RPM"),
         ];
         let mut wrong = vec![];
         let mut same = |i: usize, f: Figure, value: &str, label, other: &str, its| {

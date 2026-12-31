@@ -8,6 +8,7 @@ use library::Library;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use velo_core::geo::Pt;
+use velo_core::log::Unfinished;
 use velo_core::nav::State;
 use velo_core::net::{NetEvent, Request};
 use velo_core::nmea::Fix;
@@ -110,7 +111,7 @@ impl Unit {
         }
     }
     /// A second at a place.
-    fn at(&mut self, p: Pt, course: f32, v: f32) {
+    pub fn at(&mut self, p: Pt, course: f32, v: f32) {
         (self.now, self.clock) = (self.now + 1000, self.clock + 1);
         let (e, k) = (self.err.next(&mut self.d), p.metres_per_unit());
         // Whoever stands seems to creep about, and now and then a little faster.
@@ -126,6 +127,19 @@ impl Unit {
             self.app.tick(self.now + i * 200);
             self.work();
         }
+    }
+    /// The receiver errs by about so many metres.
+    pub fn errs(&mut self, by: f32) {
+        self.err.by = by;
+    }
+    /// Off and on again in the middle of a ride, at this place.
+    pub fn restart(&mut self, library: &Arc<Library>, p: Pt) {
+        let kept = self.app.config();
+        self.app = App::new(library.atlas(), None);
+        self.app.restore(kept);
+        let ride = Unfinished { start: None, at: self.clock, total: Default::default(), laps: vec![], trail: vec![p; 4], apart: 8.0, highest: None, effort: Default::default(), lap_effort: Default::default(), weighted: Default::default() };
+        self.app.on_net(NetEvent::Unfinished(Some(Box::new(ride))), self.now);
+        self.stand(p, 3);
     }
     pub fn stand(&mut self, p: Pt, seconds: u32) {
         (0..seconds).for_each(|_| self.at(p, 0.0, 0.0));

@@ -37,7 +37,7 @@ fn heard(a: &mut App) -> (usize, usize) {
 }
 /// What was written last, for the next start.
 fn kept(a: &mut App) -> crate::net::Config {
-    core::iter::from_fn(|| a.next_request()).filter_map(|r| if let Request::Save(c) = r { Some(c) } else { None }).last().unwrap()
+    core::iter::from_fn(|| a.next_request()).filter_map(|r| if let Request::Save(c) = r { Some(*c) } else { None }).last().unwrap()
 }
 /// Stands still for so many seconds, or has no signal there.
 fn stand(a: &mut App, pos: Option<Pt>, seconds: u32, t: u32) -> u32 {
@@ -64,7 +64,7 @@ fn near_enough_is_there() {
     // Whoever rides on afterwards does so in peace, and it is not gone on with after a restart.
     along(&mut a, &[(980.0, 0.0), (3000.0, 0.0)], t);
     assert_eq!(heard(&mut a), (1, 0));
-    assert!(!a.heading_somewhere());
+    assert_eq!(a.still_to_come(), 0);
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn switched_off_there_it_is_over() {
         a.goals.recent = vec![(at(1000.0, 0.0), "The lake".into())];
         let t = along(&mut a, &[way[0], (to, 0.0)], 0);
         a.switch_off(t);
-        assert_eq!(kept(&mut a).heading, !over, "{to}");
+        assert_eq!(kept(&mut a).heading, !over as u8, "{to}");
     }
 }
 

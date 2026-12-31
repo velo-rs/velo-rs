@@ -1,11 +1,12 @@
 //! Where the battery goes. The unit has no meter for the current, only a gauge that tells the charge in whole percent
 //! and the voltage. So the consumption is what the charge falls by over time, and next to it is written what was on
 //! meanwhile: the light, the radios, the processor. A line every few minutes goes into a file, which outlives restarts.
+use crate::lang::{num, sense};
 use crate::net::{Request, Wifi};
 use crate::pages::{go, head, info, text, Page, Row};
 use crate::setup::Opt;
 use crate::ui::App;
-use crate::units::passed;
+use crate::units::{passed, percent};
 use alloc::{format, string::String, vec::Vec};
 use core::fmt::Write;
 
@@ -255,17 +256,17 @@ impl App<'_> {
             self.saver_rows(&mut v);
             return v;
         };
-        let an_hour = |r: f32| format!("{r:.1}% an hour");
+        let an_hour = |r: f32| say!("{}% an hour", num(r, 1));
         let hours = |m: u32| format!("{}:{:02} h", m / 60, m % 60);
         let mv = self.power.millivolts;
-        v.push(info("Charge", if mv > 0 { format!("{p}%, {}.{:02} V", mv / 1000, mv / 10 % 100) } else { format!("{p}%") }));
+        v.push(info("Charge", if mv > 0 { format!("{}, {} V", percent(p), num(mv as f32 / 1000.0, 2)) } else { percent(p) }));
         let now = self.power.now(self.wifi != Wifi::Off);
         if charging {
             v.push(info("Charging", "Yes".into()));
         } else if let Some((r, fresh)) = now {
             v.push(info(if fresh { "Uses now" } else { "Usually uses" }, an_hour(r)));
             if let Some(m) = self.battery_left() {
-                v.push(info("Lasts about", if m >= 600 { format!("{} hours", (m + 30) / 60) } else { hours(m) }));
+                v.push(info("Lasts about", if m >= 600 { say!("{} hours", (m + 30) / 60) } else { hours(m) }));
             }
         } else {
             self.paragraph(&mut v, "How much it uses is known after about an hour: the battery tells its charge in whole percent.");
@@ -277,12 +278,12 @@ impl App<'_> {
         if s.secs >= 600 {
             v.push(head("Since it was charged"));
             v.push(info("On for", hours(s.secs / 60)));
-            v.push(info("Used", format!("{}%", s.from)));
-            v.push(info("Screen light", format!("{}%", s.light)));
-            v.push(info("Processor busy", format!("{}%", s.busy)));
-            v.push(info("Wi-Fi on", format!("{}%", s.wifi)));
+            v.push(info(sense("Used", "battery"), percent(s.from)));
+            v.push(info("Screen light", percent(s.light)));
+            v.push(info("Processor busy", percent(s.busy)));
+            v.push(info("Wi-Fi on", percent(s.wifi)));
             if s.bluetooth > 0 {
-                v.push(info("Bluetooth on", format!("{}%", s.bluetooth)));
+                v.push(info("Bluetooth on", percent(s.bluetooth)));
             }
         }
         if let (Some(a), Some(b)) = (self.power.usual(Some(true)), self.power.usual(Some(false))) {

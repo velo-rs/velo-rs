@@ -5,6 +5,7 @@ use crate::log::{Log, Point};
 use crate::memory;
 use crate::ride::{halve, Lap};
 use crate::sensors::Effort;
+use crate::training::{Study, Training};
 use alloc::{boxed::Box, vec, vec::Vec};
 use miniz_oxide::inflate::core::{decompress, inflate_flags::*, DecompressorOxide};
 use miniz_oxide::inflate::TINFLStatus;
@@ -53,7 +54,9 @@ const FILE_ID: Kind = (0, &[(0, ENUM), (1, U16), (2, U16), (3, U32Z), (4, U32)])
 const EVENT: Kind = (21, &[(253, U32), (0, ENUM), (1, ENUM)]);
 const RECORD: Kind = (20, &[(253, U32), (0, I32), (1, I32), (2, U16), (5, U32), (6, U16), (13, I8), (3, U8), (4, U8), (7, U16)]);
 const LAP: Kind = (19, &[(253, U32), (254, U16), (0, ENUM), (1, ENUM), (2, U32), (7, U32), (8, U32), (9, U32), (13, U16), (14, U16), (21, U16), (15, U8), (16, U8), (17, U8), (18, U8), (19, U16), (20, U16)]);
-const SESSION: Kind = (18, &[(253, U32), (254, U16), (0, ENUM), (1, ENUM), (2, U32), (5, ENUM), (6, ENUM), (7, U32), (8, U32), (9, U32), (14, U16), (15, U16), (22, U16), (23, U16), (25, U16), (26, U16), (16, U8), (17, U8), (18, U8), (19, U8), (20, U16), (21, U16)]);
+const SESSION: Kind = (18, &[(253, U32), (254, U16), (0, ENUM), (1, ENUM), (2, U32), (5, ENUM), (6, ENUM), (7, U32), (8, U32), (9, U32), (14, U16), (15, U16), (22, U16), (23, U16), (25, U16), (26, U16), (16, U8), (17, U8), (18, U8), (19, U8), (20, U16), (21, U16), (34, U16), (48, U32), (11, U16)]);
+/// It ended here before there was anything to say about training.
+const SESSION_1: usize = length(&SESSION) - 8;
 const ACTIVITY: Kind = (34, &[(253, U32), (0, U32), (1, U16), (2, ENUM), (3, ENUM), (4, ENUM)]);
 const KINDS: [Kind; 6] = [FILE_ID, EVENT, RECORD, LAP, SESSION, ACTIVITY];
 
@@ -171,7 +174,9 @@ impl Writer {
         let whole = &l.totals.lap;
         let gone = (last - first).saturating_mul(1000);
         let [a, b, c, d, e, f] = body(&l.whole_effort());
-        self.message(4, &[time(last), 0, 8, 1, time(first), 2, 0, gone.max(whole.moving_ms), whole.moving_ms, (whole.metres * 100.0) as u32, speed(whole.average()), speed(whole.fastest), whole.climbed as u32, l.totals.descended as u32, 0, laps.len() as u32, a, b, c, d, e, f]);
+        let even = l.weighted.watts().map_or(0xffff, u32::from);
+        let (joules, kcal) = l.weighted.kilojoules().map_or((u32::MAX, 0xffff), |k| (k.saturating_mul(1000), k.min(0xfffe)));
+        self.message(4, &[time(last), 0, 8, 1, time(first), 2, 0, gone.max(whole.moving_ms), whole.moving_ms, (whole.metres * 100.0) as u32, speed(whole.average()), speed(whole.fastest), whole.climbed as u32, l.totals.descended as u32, 0, laps.len() as u32, a, b, c, d, e, f, even, joules, kcal]);
         self.message(5, &[time(last), whole.moving_ms, 1, 0, 26, 1]);
         let all = crc_on(self.crc, &self.ready);
         self.ready.extend_from_slice(&all.to_le_bytes());
@@ -210,7 +215,11 @@ const fn length(k: &Kind) -> usize {
 pub const TAIL: usize = length(&SESSION) + length(&ACTIVITY) + 2;
 /// The totals from the last `TAIL` bytes; `None` if some other program has written the file.
 pub fn totals(tail: &[u8]) -> Option<Ridden> {
-    let m = tail.get(..length(&SESSION)).filter(|_| tail.len() == TAIL)?;
+    // The rides from before the training figures end the same way, only shorter.
+    [0, length(&SESSION) - SESSION_1].into_iter().find_map(|from| session(tail, from))
+}
+fn session(tail: &[u8], from: usize) -> Option<Ridden> {
+    let m = tail.get(from..length(&SESSION)).filter(|_| tail.len() == TAIL)?;
     if m[0] != 4 || tail[length(&SESSION)] != 5 {
         return None;
     }
@@ -218,7 +227,7 @@ pub fn totals(tail: &[u8]) -> Option<Ridden> {
         let mut at = 1;
         for (k, t) in SESSION.1 {
             let s = size_of(*t);
-            if *k == n {
+            if *k == n && at + s <= m.len() {
                 return m[at..at + s].iter().rev().fold(0u32, |v, b| v << 8 | *b as u32);
             }
             at += s;
@@ -356,6 +365,9 @@ pub struct Story {
     /// The lowest and the highest place, in metres.
     pub heights: Option<(f32, f32)>,
     pub laps: Vec<Lap>,
+    /// Mean heart rate, power and cadence of each of them, 0 without a sensor.
+    pub bodies: Vec<[u16; 3]>,
+    pub training: Training,
     /// How far the clock on the wall was ahead of UTC, in seconds, if the file tells.
     pub ahead: Option<i32>,
 }
@@ -418,12 +430,15 @@ pub struct Reader {
     until: u32,
     metres: f32,
     sums: [Sum; 4],
+    study: Study,
+    /// Weighted power and work by the file's own summary.
+    even: (Option<u32>, Option<u32>),
 }
 
 impl Reader {
     /// It keeps at most so many points of the way.
     pub fn new(most: usize) -> Self {
-        Self { unpack: Unpacker::default(), buf: vec![], most, head: 0, left: 0, sum: 0, done: false, defs: [const { None }; 16], story: Story::default(), apart: 4.0, near: 0.0, last: None, bare: 0, session: false, begun: None, until: 0, metres: 0.0, sums: Default::default() }
+        Self { unpack: Unpacker::default(), buf: vec![], most, head: 0, left: 0, sum: 0, done: false, defs: [const { None }; 16], story: Story::default(), apart: 4.0, near: 0.0, last: None, bare: 0, session: false, begun: None, until: 0, metres: 0.0, sums: Default::default(), study: Study::default(), even: (None, None) }
     }
 
     pub fn feed(&mut self, d: &[u8]) -> Result<(), &'static str> {
@@ -544,10 +559,13 @@ impl Reader {
                 s.heart = o[0].both(field(16), field(17));
                 s.cadence = o[1].both(field(18), field(19));
                 s.watts = o[2].both(field(20), field(21));
+                // As above: what the file says itself comes first.
+                self.even = (field(34).filter(|w| *w > 0), field(48).filter(|j| *j > 0).map(|j| (j + 500) / 1000));
             }
             19 if self.story.laps.len() < 200 => {
                 let l = Lap { metres: field(9).map_or(0.0, |v| v as f32 / 100.0), moving_ms: field(8).unwrap_or(0), climbed: field(21).unwrap_or(0) as f32, fastest: thousandth(field(111).or(field(14))) };
                 self.story.laps.push(l);
+                self.story.bodies.push([15, 19, 17].map(|n| field(n).unwrap_or(0) as u16));
             }
             20 => self.record(field),
             34 => {
@@ -580,6 +598,10 @@ impl Reader {
         if let Some(h) = height.map(|h| h as f32 / 5.0 - 500.0) {
             let (a, b) = self.story.heights.unwrap_or((h, h));
             self.story.heights = Some((a.min(h), b.max(h)));
+        }
+        if let Some(t) = field(253).filter(|_| self.most > 0) {
+            let beat = |n: u8| field(n).filter(|v| *v < 3000).map(|v| v as u16);
+            self.study.point(t, self.metres, height.map(|h| h as f32 / 5.0 - 500.0), beat(3), beat(7));
         }
         let (Some(la), Some(lo)) = (field(0), field(1)) else { return };
         if self.most == 0 || la == 0x7fff_ffff || lo == 0x7fff_ffff {
@@ -643,6 +665,13 @@ impl Reader {
         if s.fastest <= 0.0 {
             s.fastest = self.sums[3].2;
         }
+        s.training = self.study.end();
+        let t = &mut s.training;
+        (t.weighted, t.kilojoules) = (self.even.0.or(t.weighted), self.even.1.or(t.kilojoules));
+        // The body turns about a quarter of what it uses into work, and a kilocalorie is 4.2 kilojoules: so both are the same number.
+        if s.kcal == 0 {
+            s.kcal = t.kilojoules.unwrap_or(0);
+        }
         Ok(s)
     }
 }
@@ -693,6 +722,10 @@ mod tests {
         assert!(read(&f, false).unwrap().pts.is_empty());
         assert_eq!(totals(&f[f.len() - TAIL..]), Some(read(&f, false).unwrap()));
         assert_eq!((totals(&f[..TAIL]), totals(b"")), (None, None));
+        // The end of a file from before the training figures: so much shorter, with the end of its last point in front.
+        let (tail, more) = (&f[f.len() - TAIL..], length(&SESSION) - SESSION_1);
+        let old = [&f[f.len() - TAIL - more..f.len() - TAIL], &tail[..SESSION_1], &tail[length(&SESSION)..]].concat();
+        assert_eq!((old.len(), totals(&old)), (TAIL, totals(tail)));
         for n in 0..f.len() {
             assert!(read(&f[..n], true).is_err());
         }

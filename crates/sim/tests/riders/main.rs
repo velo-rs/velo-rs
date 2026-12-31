@@ -98,10 +98,11 @@ impl Rider {
             rounds += 1;
             assert!(rounds < 100, "repeated request {r:?}");
             match r {
-                Request::Save(c) => self.saved = c,
+                Request::Save(c) => self.saved = *c,
                 Request::Play(s) => self.heard.push(s),
                 Request::WifiOff => {}
                 Request::OpenMaps => app.set_maps(self.library.atlas(), self.library.heights()),
+                Request::OpenRidden => app.set_ridden(self.library.ridden()),
                 Request::Scan => app.on_net(NetEvent::Networks(vec![Network { name: "Home".into(), bars: 4, locked: true }]), now),
                 Request::Join(name, _) => app.on_net(NetEvent::Online { name }, now),
                 Request::Zone(p) => {

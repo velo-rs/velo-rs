@@ -7,7 +7,7 @@ fn latin() -> Vec<char> {
     (0x20u32..0x7f).chain(0xa0..0x180).filter_map(char::from_u32).chain("–—‘’“”…€°•ȘșȚț".chars()).collect()
 }
 fn digits() -> Vec<char> {
-    "0123456789.:-–% ".chars().collect()
+    "0123456789.,:-–% ".chars().collect()
 }
 
 fn build(font: &Font, px: f32, mut chars: Vec<char>, tight: bool) -> Vec<u8> {

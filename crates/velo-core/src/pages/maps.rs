@@ -1,26 +1,27 @@
 //! What the pages of the maps say: what is there, what can be downloaded, and what can be deleted.
+use crate::lang::num;
 use super::*;
 
 impl App<'_> {
     pub(super) fn maps_page(&self) -> Vec<Row> {
-        let percent = self.progress.map(|(d, t, _)| format!("{}%", d * 100 / t.max(1)));
+        let percent = self.progress.map(|(d, t, _)| crate::units::percent(d * 100 / t.max(1)));
         let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
         let used = s.total.saturating_sub(s.free);
-        let mut v = vec![row("Storage", format!("{} free", size(s.free)), Kind::Progress(used as f32 / s.total.max(1) as f32), Act::Open(Page::Storage))];
+        let mut v = vec![row("Storage", say!("{} free", size(s.free)), Kind::Progress(used as f32 / s.total.max(1) as f32), Act::Open(Page::Storage))];
         if let Some(p) = &percent {
             let waiting = self.queue.len() + self.updates.len();
-            let more = if waiting == 0 { String::new() } else { format!(", {waiting} waiting") };
+            let more = if waiting == 0 { String::new() } else { say!(", {} waiting", waiting) };
             let page = self.getting.as_ref().map_or(Page::Download, |g| Page::Whole(g.w.id.clone()));
             v.push(go("Downloading", format!("{p}{more}"), page));
         }
         if let Some(a) = &self.arriving {
-            let left = a.minutes.map_or(String::new(), |m| format!(", {m} min"));
-            v.push(go("Receiving", format!("{}%{left}", a.percent()), Page::Web));
+            let left = a.minutes.map_or(String::new(), |m| say!(", {} min", m));
+            v.push(go("Receiving", format!("{}{left}", crate::units::percent(a.percent())), Page::Web));
         }
         if !s.maps.is_empty() || !s.regions.is_empty() {
             v.push(head("Downloaded"));
         }
-        v.extend(self.regions_in("").map(|r| two(&r.name, self.region_state(r), Page::Region(r.id.clone()))));
+        v.extend(self.regions_in("").map(|r| two("", self.region_state(r), Page::Region(r.id.clone())).named(&r.name)));
         let other = s.single().count();
         if other > 0 {
             v.push(go("Single maps", format!("{other}"), Page::AllMaps));
@@ -57,7 +58,7 @@ impl App<'_> {
         }
         if self.nav.is_some() {
             let n = self.route_squares().len();
-            v.push(go("Route maps", if n == 0 { "Downloaded".into() } else { format!("{n} missing") }, Page::RouteMaps));
+            v.push(go("Route maps", if n == 0 { "Downloaded".into() } else { say!("{} missing", n) }, Page::RouteMaps));
         }
         v.push(go("Country or region", String::new(), Page::Regions(String::new())));
         self.wifi_row(&mut v);
@@ -68,19 +69,19 @@ impl App<'_> {
         v
     }
     pub(super) fn route_maps_page(&self) -> Vec<Row> {
-        let percent = self.progress.map(|(d, t, _)| format!("{}%", d * 100 / t.max(1)));
+        let percent = self.progress.map(|(d, t, _)| crate::units::percent(d * 100 / t.max(1)));
         let Some(n) = &self.nav else { return vec![text("No active route.")] };
         let missing = self.route_squares();
-        let mut v = vec![text(n.route.name.clone())];
+        let mut v = vec![line(n.route.name.clone())];
         if self.progress.is_some() {
             v.push(go("Downloading", percent.clone().unwrap_or_default(), Page::Maps));
         }
         self.wifi_row(&mut v);
         if missing.is_empty() {
-            v.push(text("All maps for this route are downloaded."));
+            v.push(text("All maps of this route are here."));
         } else {
             v.push(row("Download corridor", self.along_text(), Kind::Main(self.along_plan().is_some() && self.wifi_ready()), Act::AlongRoute));
-            self.paragraph(&mut v, &format!("Covers {CORRIDOR_KM:.0} km on each side. Download full maps for longer detours."));
+            self.paragraph(&mut v, &say!("Covers {} km on each side. Download full maps for longer detours.", num(CORRIDOR_KM, 0)));
             v.push(head("Full maps"));
             v.extend(missing.iter().map(|s| go(&self.square_title(*s), if self.queue.contains(s) { "Waiting" } else { "" }.into(), Page::Square(*s))));
         }
@@ -95,7 +96,7 @@ impl App<'_> {
             return v;
         }
         if let Some(r) = self.regions.iter().find(|r| r.id == *parent && !r.parent.is_empty()) {
-            v.push(go(&format!("All of {}", r.name), String::new(), Page::Region(r.id.clone())));
+            v.push(go(&say!("All of {}", r.name), String::new(), Page::Region(r.id.clone())));
         }
         for r in self.regions.iter().filter(|r| r.parent == *parent) {
             let parts = self.regions.iter().filter(|x| x.parent == r.id).count();
@@ -123,9 +124,9 @@ impl App<'_> {
         let sum = self.storage.as_ref().and_then(|s| s.sum(id));
         let own = sum.map_or(0, |s| s.goes);
         let complete = self.region_complete(id, squares);
-        let mut v = vec![info("Map squares", format!("{here} of {all}"))];
+        let mut v = vec![info("Map squares", say!("{} of {}", here, all))];
         if let Some((n, of)) = self.region_parts(id) {
-            v.insert(0, info("Complete regions", format!("{n} of {of}")));
+            v.insert(0, info("Complete regions", say!("{} of {}", n, of)));
         }
         if let Some(d) = sum.map(|s| s.oldest).filter(|d| *d > 0 && *d < u32::MAX) {
             v.push(info("Oldest map", month(d)));
@@ -148,7 +149,7 @@ impl App<'_> {
         }
         if inner > 0 {
             v.push(head("Regions"));
-            v.extend(self.regions_in(id).map(|r| two(&r.name, self.region_state(r), Page::Region(r.id.clone()))));
+            v.extend(self.regions_in(id).map(|r| two("", self.region_state(r), Page::Region(r.id.clone())).named(&r.name)));
         }
         v
     }
@@ -181,7 +182,7 @@ impl App<'_> {
             0 => "Select maps".into(),
             _ if all => "Delete all maps".into(),
             1 if ids[0] == SINGLE => "Delete maps".into(),
-            n => format!("Delete {}", count(n, "region")),
+            n => say!("Delete {}", count(n, "region")),
         };
         let bytes: u64 = if ids.is_empty() { 0 } else { s.only_of(&ids).iter().map(|m| m.bytes).sum() };
         let ready = !ids.is_empty() && self.progress.is_none();
@@ -192,13 +193,13 @@ impl App<'_> {
         let Some(s) = &self.storage else { return vec![text("Storage unavailable.")] };
         let maps = s.only_of(ids);
         let all = maps.len() == s.maps.len();
-        let mut v = vec![head(&format!("{}, {}", if all { format!("All {}", count(maps.len(), "map")) } else { count(maps.len(), "map") }, size(maps.iter().map(|m| m.bytes).sum())))];
+        let mut v = vec![head(&format!("{}, {}", if all { say!("All {}", count(maps.len(), "map")) } else { count(maps.len(), "map") }, size(maps.iter().map(|m| m.bytes).sum())))];
         let names = ids.iter().map(|id| s.regions.iter().find(|r| r.id == *id).map_or("Single maps", |r| &r.name));
         const FEW: usize = 5;
         let shown = if ids.len() > FEW { FEW - 1 } else { FEW };
         v.extend(names.take(shown).map(|n| info(n, String::new())));
         if ids.len() > shown {
-            v.push(info(&format!("and {} more", ids.len() - shown), String::new()));
+            v.push(info(&say!("and {} more", ids.len() - shown), String::new()));
         }
         answers(&mut v, "Cancel", "Delete maps", self.progress.is_none(), Act::DeleteRegions(ids.to_vec()));
         self.paragraph(&mut v, if all { "Navigation needs maps. Your saved routes and rides will stay." } else { "Maps shared with other regions will stay." });
@@ -208,20 +209,20 @@ impl App<'_> {
         let mut v = Vec::new();
         if let Some((w, minutes)) = self.getting.as_ref().filter(|g| g.w.id == *id).map(|g| (&g.w, g.minutes)) {
             if w.kb.1 == 0 {
-                v.push(text(if w.peaks { "Reading the names of peaks…" } else { "Asking the server…" }));
+                v.push(text(if w.details { "Reading more details…" } else { "Asking the server…" }));
             } else {
-                v.push(row(&format!("{} of {} MB", w.kb.0 / 1000, w.kb.1.div_ceil(1000)), format!("{}%", w.kb.0 as u64 * 100 / w.kb.1 as u64), Kind::Progress(w.kb.0 as f32 / w.kb.1 as f32), Act::None));
-                v.push(info("Map squares", format!("{} of {}", w.squares.0, w.squares.1)));
+                v.push(row(&say!("{} of {} MB", w.kb.0 / 1000, w.kb.1.div_ceil(1000)), format!("{}%", w.kb.0 as u64 * 100 / w.kb.1 as u64), Kind::Progress(w.kb.0 as f32 / w.kb.1 as f32), Act::None));
+                v.push(info("Map squares", say!("{} of {}", w.squares.0, w.squares.1)));
             }
             if w.relief.1 > 0 {
-                v.push(info("Elevation", format!("{} of {}", w.relief.0, w.relief.1)));
+                v.push(info("Elevation", say!("{} of {}", w.relief.0, w.relief.1)));
             }
             if w.part.1 > 1 {
-                v.push(info("Part", format!("{} of {}", w.part.0, w.part.1)));
-                v.push(text(w.name.clone()));
+                v.push(info("Part", say!("{} of {}", w.part.0, w.part.1)));
+                v.push(line(w.name.clone()));
             }
             if let Some(m) = minutes {
-                v.push(info(if w.part.1 > 1 { "Time for this part" } else { "Time left" }, if m < 60 { format!("{m} min") } else { format!("{}:{:02} h", m / 60, m % 60) }));
+                v.push(info(if w.part.1 > 1 { "Time for this part" } else { "Time left" }, if m < 60 { say!("{} min", m) } else { format!("{}:{:02} h", m / 60, m % 60) }));
             }
             v.push(button("Stop download", true, Act::StopDownload));
             self.paragraph(&mut v, "Bluetooth sensors pause during download.");
@@ -232,9 +233,9 @@ impl App<'_> {
         let room = self.storage.as_ref().map(|s| s.free.saturating_sub(crate::storage::KEEP_FREE));
         let (mut full, complete) = (false, self.region_complete(id, squares));
         if let Some((n, of)) = self.region_parts(id) {
-            v.push(info("Complete regions", format!("{n} of {of}")));
+            v.push(info("Complete regions", say!("{} of {}", n, of)));
         }
-        v.push(info("Map squares", format!("{here} of {all}")));
+        v.push(info("Map squares", say!("{} of {}", here, all)));
         match self.whole_size.as_ref().filter(|w| w.0 == *id).map(|w| &w.1) {
             Some(Ok(n)) => {
                 v.push(info("Download size", size(*n)));
@@ -271,7 +272,7 @@ impl App<'_> {
         let waiting = self.queue.contains(&s);
         if self.loading(s) {
             let (d, t, b) = self.progress.unwrap_or_default();
-            v.push(row(&format!("{d} of {t} tiles"), size(b as u64), Kind::Progress(d as f32 / t.max(1) as f32), Act::None));
+            v.push(row(&say!("{} of {} tiles", d, t), size(b as u64), Kind::Progress(d as f32 / t.max(1) as f32), Act::None));
             v.push(button("Stop download", true, Act::StopDownload));
         } else {
             self.wifi_row(&mut v);
@@ -303,7 +304,7 @@ impl App<'_> {
         let mut v: Vec<Row> = maps
             .map(|m| match m.square {
                 Some(s) => two(m.title(), format!("{}, {}", size(m.bytes), month(m.date)), Page::Square(s)),
-                None => two(&m.name, size(m.bytes), Page::Map(m.name.clone())),
+                None => two("", size(m.bytes), Page::Map(m.name.clone())).named(&m.name),
             })
             .collect();
         if v.is_empty() {
@@ -315,9 +316,9 @@ impl App<'_> {
         let Some(m) = self.storage.iter().flat_map(|s| &s.maps).find(|m| m.name == *name) else {
             return vec![text("Map unavailable.")];
         };
-        let mut v = vec![text(m.name.clone())];
+        let mut v = vec![line(m.name.clone())];
         if m.km.0 > 0.0 {
-            v.push(info("Area", format!("{:.0} x {:.0} km", m.km.0, m.km.1)));
+            v.push(info("Area", say!("{} x {} km", num(m.km.0, 0), num(m.km.1, 0))));
             v.push(info("Map date", day(m.date)));
         } else {
             v.push(text("This map cannot be opened."));
@@ -336,8 +337,9 @@ impl App<'_> {
             Some((done, total, bytes)) => {
                 let what = match self.auxiliary {
                     Some(Auxiliary::Letters) => "More letters".into(),
-                    Some(Auxiliary::Heights) => format!("Elevation: {done} of {total}"),
-                    None => format!("{done} of {total} tiles"),
+                    Some(Auxiliary::Release) => "Update".into(),
+                    Some(Auxiliary::Heights) => say!("Elevation: {} of {}", done, total),
+                    None => say!("{} of {} tiles", done, total),
                 };
                 let mut v = vec![row(&what, size(bytes as u64), Kind::Progress(done as f32 / total.max(1) as f32), Act::None)];
                 if let Some(q) = self.fetching {
@@ -376,9 +378,9 @@ impl App<'_> {
     fn region_state(&self, r: &RegionFile) -> String {
         let sum = self.storage.as_ref().and_then(|s| s.sum(&r.id)).cloned().unwrap_or_default();
         if sum.here == 0 {
-            return format!("Missing, {}", count(r.squares.len(), "square"));
+            return say!("Missing, {}", count(r.squares.len(), "square"));
         }
-        let what = if sum.complete { "Downloaded".into() } else { format!("{} of {}", sum.here, r.squares.len()) };
+        let what = if sum.complete { "Downloaded".into() } else { say!("{} of {}", sum.here, r.squares.len()) };
         format!("{what}, {}, {}", size(sum.bytes), month(sum.oldest))
     }
     /// What is marked to be deleted. Without any region on the list, "single" are all maps there are.
@@ -401,7 +403,7 @@ impl App<'_> {
         match self.along_plan() {
             _ if self.progress.is_some() => "Wait".into(),
             Some(_) if !self.wifi_ready() => "No Wi-Fi".into(),
-            Some(p) => format!("{} tiles", p.tiles.len()),
+            Some(p) => say!("{} tiles", p.tiles.len()),
             None => "Too long".into(),
         }
     }
@@ -459,6 +461,8 @@ impl App<'_> {
                 self.back(false);
             }
             Act::GetLetters => self.get_letters(now),
+            Act::CheckRelease => self.check_release(),
+            Act::GetRelease => self.want_release(now),
             Act::DeleteLetters => self.send(Request::DeleteLetters),
             Act::DeleteMap(n) => {
                 self.send(Request::DeleteMaps(vec![n]));
@@ -478,13 +482,20 @@ impl App<'_> {
 /// "Dec 2026"
 fn month(date: u32) -> String {
     let (_, m, y) = calendar(date);
-    format!("{} {y}", MONTHS[(m as usize).clamp(1, 12) - 1])
+    format!("{} {y}", tr(MONTHS[(m as usize).clamp(1, 12) - 1]))
 }
 /// "14 Dec 2026"
 fn day(date: u32) -> String {
-    format!("{} {}", calendar(date).0, month(date))
+    say!("{} {}", calendar(date).0, month(date))
 }
 /// "1 map", "12 maps".
 fn count(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+    match (what, n) {
+        ("map", 1) => say!("1 map"),
+        ("map", _) => say!("{} maps", n),
+        ("region", 1) => say!("1 region"),
+        ("region", _) => say!("{} regions", n),
+        (_, 1) => say!("1 square"),
+        _ => say!("{} squares", n),
+    }
 }

@@ -3,17 +3,22 @@
 use crate::http::{Head, Stream};
 use crate::net::Worker;
 use crate::tiles::{self, clock, Belt, Item, Times};
-use library::whole::{Keeper, Sorter};
+use library::whole::{Keeper, Kept, Sorter};
 use library::Library;
-use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Duration;
+use velo_core::both_ways;
+use velo_core::extras::{Extras, SERVER};
+use velo_core::geo::{Pt, Rect};
 use velo_core::net::{NetEvent, Whole};
 use velo_core::package::PAGE;
 use velo_core::regions::{packages, Outline, Region, HOST};
+use velo_core::say;
 use velo_core::tops;
 
+/// What is asked of another server, before the package.
+const DETAILS: [Kept; 2] = [Kept::Tops, Kept::BothWays];
 const NO_ANSWER: &str = "The map server does not answer";
 const GONE: &str = "The map server does not have this file now";
 /// So often is a server asked again before it is given up, with a pause that grows. Some of those behind the
@@ -79,7 +84,7 @@ impl Worker {
         let parts = self.parts(id)?;
         // For a country of many parts it would take too long to ask for each.
         if parts.len() > 12 {
-            return Err(format!("It comes in {} parts", parts.len()));
+            return Err(say!("It comes in {} parts", parts.len()));
         }
         let library = self.library.clone().ok_or("The storage chip is not available")?;
         let mut all = 0;
@@ -107,7 +112,7 @@ impl Worker {
         // As for single squares: the whole antenna.
         self.bluetooth.off();
         self.lines.clear();
-        self.no_tops = false;
+        self.lacks = false;
         let fast = crate::clocks::Hurry::now();
         let (mut here, mut all, mut new, mut renewed) = (0, 0, 0, false);
         let mut run = || {
@@ -142,13 +147,13 @@ impl Worker {
             low = self.ground(&bare, stop, &mut |n| drop(events.send(crate::Event::Net(NetEvent::Whole(Whole { relief: (n as u32, bare.len() as u32), ..w.clone() }))))).is_err();
         }
         Ok(if stop.load(Relaxed) {
-            format!("{here} of {all} squares downloaded")
+            say!("{} of {} squares downloaded", here, all)
         } else if low {
             "Downloaded, some elevation missing".into()
         } else if new == 0 && bare.is_empty() {
             if update { "The maps are up to date" } else { "Already downloaded" }.into()
-        } else if self.no_tops {
-            "Downloaded, without names of peaks".into()
+        } else if self.lacks {
+            "Downloaded, some details missing".into()
         } else {
             "Region downloaded".into()
         })
@@ -182,8 +187,8 @@ impl Worker {
         }
         if update && !begun {
             record.since = head.date;
-            // Without the names of its peaks, an update gets everything once more.
-            missing = library.wanted(&o, true, if library.has_tops(&r.id) { record.since } else { u32::MAX });
+            // Without its details, an update gets everything once more.
+            missing = library.wanted(&o, true, if DETAILS.iter().all(|k| library.has_kept(&r.id, *k)) { record.since } else { u32::MAX });
             told.squares = (0, missing.len() as u32);
         }
         if missing.is_empty() {
@@ -193,22 +198,22 @@ impl Worker {
         // Of an update only what is here already is counted.
         let (had, all) = if update { (0, wanted as u32) } else { (all - wanted as u32, all) };
         log!("region: {} squares to fetch out of {} MB, from page {}", wanted, head.size >> 20, record.page);
-        if !library.has_tops(&r.id) {
+        for what in DETAILS.into_iter().filter(|k| !library.has_kept(&r.id, *k)) {
             // Behind this server's name there are several, and one that is busy refuses at once: so ask again soon. But the map
-            // must not wait long for it. Without the names of its peaks and passes it is still a map.
-            told.peaks = true;
+            // must not wait long for it. Without its peaks it is still a map.
+            told.details = true;
             self.tell(NetEvent::Whole(told.clone()));
             let t = clock();
-            while let Err(e) = fetch_tops(&library, &o, stop) {
-                log!("region: no peaks and passes: {e}");
+            while let Err(e) = fetch_details(&library, &o, what, stop) {
+                log!("region: no {what:?}: {e}");
                 if clock() - t > 20_000_000 || stop.load(Relaxed) {
-                    self.no_tops = true;
+                    self.lacks = true;
                     break;
                 }
                 self.meanwhile();
                 std::thread::sleep(Duration::from_millis(1500));
             }
-            told.peaks = false;
+            told.details = false;
         }
         let mut sorter = Sorter::new(library.clone(), &r.id, missing.keys().copied(), record.page, head.size);
         sorter.wait = Some(tiles::wait_for_room);
@@ -266,7 +271,7 @@ impl Worker {
         if whole.load(Relaxed) && !stop.load(Relaxed) && result.is_ok() {
             return Ok((all, all, done));
         }
-        result.map_err(|e| if done > 0 { format!("{e}: {} of {all} squares downloaded", had + done) } else { e })?;
+        result.map_err(|e| if done > 0 { say!("{}: {} of {} squares downloaded", e, had + done, all) } else { e })?;
         Ok((had + done, all, done))
     }
 }
@@ -315,7 +320,7 @@ fn feed(first: Stream, url: &str, head: &Head, sorter: &mut Sorter, position: &P
             at += d.len() as u64;
             let bad = sorter.feed(d, &mut |p| {
                 let part = belt.room(p.data.len());
-                wants &= belt.put(Item { id: p.id, page: p.page, tops: p.tops }, Some((p.data, part)));
+                wants &= belt.put(Item { id: p.id, page: p.page, extras: p.extras }, Some((p.data, part)));
             });
             if let Err(e) = bad {
                 let again = e != velo_core::package::Error::NoRoom && sorter.go_back();
@@ -371,24 +376,43 @@ fn look_up(line: &mut Stream, sorter: &mut Sorter) {
     log!("region: the index is {}, {asked} questions in {} ms{}", if known { "understood" } else { "not understood" }, (clock() - t) / 1000, trouble.map_or(String::new(), |e| format!(": {e}")));
 }
 
-/// Peaks and passes with their names and heights, which the packages lack.
-fn fetch_tops(library: &Arc<Library>, o: &Outline, stop: &AtomicBool) -> Result<(), String> {
-    let t = clock();
-    let mut s = Stream::open(tops::SERVER, 0, None, "", Some((&tops::question(o.bounds()), &|| stop.load(Relaxed))))?;
-    if s.head.status != 200 {
-        return Err(format!("answer {}", s.head.status));
-    }
-    let mut all = 0;
-    library.save_tops_with(&o.id, |f| loop {
-        match s.read() {
-            Ok([]) => return Ok(()),
-            Ok(d) => {
-                all += d.len();
-                f.write_all(d)?;
-            }
-            Err(e) => return Err(std::io::Error::other(e)),
-        }
+/// What the packages lack: peaks and passes with their names and heights, and one-way roads that are open to bicycles.
+fn fetch_details(library: &Arc<Library>, o: &Outline, what: Kept, stop: &AtomicBool) -> Result<(), String> {
+    let (t, mut all) = (clock(), 0);
+    let question = if what == Kept::Tops { tops::question(o.bounds()) } else { both_ways::question(&[o.bounds()]) };
+    let mut s = ask(&question, stop)?;
+    library.keep(&o.id, what, &mut |f| {
+        let d = s.read().map_err(std::io::Error::other)?;
+        all += d.len();
+        f(d);
+        Ok(!d.is_empty())
     })?;
-    log!("region: peaks and passes: {} KB in {} ms", all >> 10, (clock() - t) / 1000);
+    log!("region: {what:?}: {} KB in {} ms", all >> 10, (clock() - t) / 1000);
     Ok(())
+}
+/// Asks OpenStreetMap's query service.
+fn ask(question: &str, stop: &AtomicBool) -> Result<Stream, String> {
+    let s = Stream::open(SERVER, 0, None, "", Some((question, &|| stop.load(Relaxed))))?;
+    if s.head.status == 200 { Ok(s) } else { Err(format!("answer {}", s.head.status)) }
+}
+/// The same for a map that is fetched tile by tile: the server of the tiles does not know which one-way roads are open.
+pub fn both_ways_in(areas: &[Rect], stop: &AtomicBool) -> Result<Extras, String> {
+    let (t, mut all) = (clock(), 0);
+    let mut s = ask(&both_ways::question(areas), stop)?;
+    let (mut answer, mut found) = (both_ways::Answer::default(), Extras::default());
+    let mut full = false;
+    let mut add = |r: &[Pt]| full |= found.both_ways.add(r).is_err();
+    loop {
+        let d = s.read()?;
+        if d.is_empty() {
+            break;
+        }
+        all += d.len();
+        answer.feed(d, &mut add);
+    }
+    if !answer.end(&mut add) || full {
+        return Err("not all of it arrived".into());
+    }
+    log!("map: {} one-way roads are open to bicycles: {} KB in {} ms", found.both_ways.len(), all >> 10, (clock() - t) / 1000);
+    Ok(found)
 }

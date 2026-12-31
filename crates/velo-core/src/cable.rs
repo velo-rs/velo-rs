@@ -1,6 +1,7 @@
 //! While the unit is a USB drive: what the screen says, and when that ends. The unit runs nothing else meanwhile, because
 //! two programs that write to one file system destroy it. It starts anew for this, and again afterwards.
 use crate::font::Fonts;
+use crate::lang::{num, tr};
 use crate::nrf::{Button, Press};
 use crate::raster::{Canvas, P};
 use crate::theme::Theme;
@@ -111,14 +112,14 @@ impl Cable {
         let linked = self.t.mounted && self.over.is_none();
         self.picture(c, th, linked, now);
         let ink = if self.failed.is_some() || warn || self.writing(now) { th.card_accent } else { th.bar_text };
-        f.title.draw_centred(c, 120, 154, title, ink);
+        f.title.draw_centred(c, 120, 154, tr(title), ink);
         for (i, l) in lines.iter().enumerate() {
-            f.small.draw_centred(c, 120, 188 + i as i32 * 19, l, th.bar_dim);
+            f.small.draw_centred(c, 120, 188 + i as i32 * 19, tr(l), th.bar_dim);
         }
-        let mb = |kb: u32| if kb < 10_240 { format!("{:.1} MB", kb as f32 / 1024.0) } else { format!("{} MB", kb / 1024) };
+        let mb = |kb: u32| if kb < 10_240 { format!("{} MB", num(kb as f32 / 1024.0, 1)) } else { format!("{} MB", kb / 1024) };
         let mut y = 238;
         let mut say = |a: &str, b: String| {
-            f.small.draw(c, 16, y, a, th.bar_dim);
+            f.small.draw(c, 16, y, tr(a), th.bar_dim);
             f.small.draw_right(c, 224, y, &b, th.bar_text);
             y += 19;
         };
@@ -129,9 +130,9 @@ impl Cable {
             }
         }
         if let Some(b) = self.battery {
-            say("Battery", format!("{b}%"));
+            say("Battery", crate::units::percent(b));
         }
-        f.small.draw_centred(c, 120, 300, if self.over.is_some() { "" } else { "Left or right button: stop" }, th.bar_dim);
+        f.small.draw_centred(c, 120, 300, if self.over.is_some() { "" } else { tr("Left or right button: stop") }, th.bar_dim);
     }
 
     /// The unit, a cable, and a computer.

@@ -43,7 +43,9 @@ h4 { font-size: 13px; font-weight: 400; margin: 18px 0 0; color: var(--dim); }
 .story polyline { fill: none; stroke: var(--text); stroke-width: 4; stroke-linejoin: round; stroke-linecap: round; } .story polygon { fill: var(--edge); }
 .story .first { fill: var(--green); } .story .last { fill: var(--red); } .story h3 { margin-top: 20px; }
 .figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 20px; } .figures div { border-bottom: 1px solid var(--rule); padding: 7px 0; } .figures span { display: block; color: var(--dim); font-size: 13px; } .figures b { font-size: 20px; line-height: 1.25; }
-table { border-collapse: collapse; width: 100%; max-width: 460px; } td, th { text-align: right; padding: 6px 0 6px 10px; border-bottom: 1px solid var(--rule); } th { color: var(--dim); font-size: 13px; font-weight: 400; } td:first-child, th:first-child { text-align: left; padding-left: 0; }
+table { border-collapse: collapse; width: 100%; max-width: 460px; } td, th { text-align: right; white-space: nowrap; padding: 6px 0 6px 10px; border-bottom: 1px solid var(--rule); } th { color: var(--dim); font-size: 13px; font-weight: 400; } td:first-child, th:first-child { text-align: left; padding-left: 0; }
+.zones td:nth-child(2) { width: 45%; } .zones i { display: block; height: 12px; background: var(--text); }
+.set .number { flex-wrap: wrap; align-content: start; } .set .number input { width: 90px; margin-top: 6px; padding: 6px 8px; font: inherit; color: inherit; background: none; border: 1px solid var(--edge); text-align: right; } .set .number small { flex: 1 1 100%; color: var(--dim); padding-bottom: 10px; }
 #battery > * { flex: 1 1 100%; margin: 0; } .charge { position: relative; } .charge svg { display: block; width: 100%; max-width: 760px; height: auto; touch-action: pan-y; } .charge polyline { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .charge .grid { stroke: var(--rule); } .charge .plug { fill: var(--soft); } .charge .hair { stroke: var(--edge); } .charge circle { fill: var(--red); stroke: var(--bg); stroke-width: 2; } .charge text { fill: var(--dim); font-size: 12px; } .charge text.end { fill: var(--text); font-weight: 600; }
 .charge .tip { position: absolute; top: 0; pointer-events: none; background: var(--bg); border: 1px solid var(--text); padding: 6px 9px; font-size: 13px; white-space: nowrap; }
 .drop { display: block; border: 1px dashed var(--edge); padding: 20px; cursor: pointer; margin: 12px 0; }
@@ -62,7 +64,7 @@ details { margin: 18px 0; } summary { cursor: pointer; padding: 6px 0; font-weig
 #grid rect.busy, .key.busy { fill: var(--red); background: var(--red); } #grid rect.wait { fill: color-mix(in srgb, var(--red) 40%, var(--bg)); }
 .key { display: inline-block; width: 12px; height: 12px; margin: 0 5px 0 14px; } .key:first-child { margin-left: 0; }
 .cells { position: relative; background: var(--edge); border: 1px solid var(--edge); overflow: hidden; }
-.cells div { position: absolute; border: 1px solid var(--edge); background: var(--bg); display: grid; place-items: center; text-align: center; font-size: 13px; line-height: 1.2; overflow: hidden; padding: 2px; }
+.cells div { position: absolute; border: 1px solid var(--edge); background: var(--bg); display: grid; place-items: center; text-align: center; font-size: 13px; line-height: 1.2; overflow: hidden; padding: 2px; hyphens: auto; overflow-wrap: anywhere; }
 .cells div.view { background: var(--soft); }
 .cells div.on { outline: 3px solid var(--text); outline-offset: -3px; font-weight: 600; } .cells div.over { outline: 3px dashed var(--text); outline-offset: -3px; }
 .cells i { position: absolute; background: var(--red); }
@@ -102,7 +104,7 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
 <main>
   <div id="live">
     <canvas id="picture" width="240" height="320"></canvas>
-    <div class="line"><button data-k="left">Left</button><button data-k="power">Power</button><button data-k="right">Right</button></div>
+    <div class="line"><button data-k="left">Left</button><button data-k="power" id="powerkey">Power</button><button data-k="right">Right</button></div>
     <p class="dim">Tap or click the screen. On the map, drag to move, and pinch or use the mouse wheel to zoom.</p>
     <label class="line" id="demo-control" hidden style="flex-wrap: nowrap; align-items: start"><input type="checkbox" id="demo" disabled style="flex: none; margin-top: 4px"> <span>Demo: a made-up ride up to Alpe d'Huez instead of the GPS</span></label>
   </div>
@@ -136,6 +138,7 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
       <p class="dim">To start, pause or finish a ride, open the control centre on the unit.</p>
       <div class="line" id="stockrides" hidden><button class="main" id="copyrides"></button><span class="dim">The originals stay as they are.</span></div>
       <label class="drop"><b>Add rides</b><br><span class="dim">Drop FIT files of any bike computer here, or click to select them.</span><input type="file" class="file" id="addride" accept=".fit" multiple></label>
+      <div id="totals" hidden><h3>Totals</h3><table id="sums"></table><h3>Records</h3><table id="records"></table><h3>Saved rides</h3></div>
       <div id="myrides"></div>
     </section>
     <section id="t-pages" hidden>
@@ -172,14 +175,36 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
 <script>
 const $ = id => document.getElementById(id), base = location.pathname;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// ---- the language ----
+// The texts in here are English, and the unit sends the others, which are looked up by them. Values take the places of the {} in a
+// text, {2} that of the second one. What riders have named themselves is left as it is.
+let lang = 'en', texts = new Map();
+const T = (t, ...v) => { let i = 0; t = texts.get(t) ?? t; return v.length ? t.replace(/{(\d*)}/g, (_, n) => v[(i = n ? +n : i + 1) - 1]) : t; };
+const sense = (t, what) => texts.get(`${t} (${what})`) ?? T(t);
+const many = (n, one, more, ...v) => n === 1 ? T(one, ...v) : T(more, n, ...v);
+const num = (v, decimals) => (decimals == null ? `${v}` : v.toFixed(decimals)).replace('.', lang === 'en' ? '.' : ',');
+const percent = v => T('{}%', v);
+const date = (seconds, how) => new Date(seconds * 1000).toLocaleDateString(lang === 'en' ? undefined : lang, how);
+async function language() {
+  // An older program knows of no languages.
+  try { const l = await (await fetch(base + 'language')).json(); lang = l.code; texts = new Map(l.texts); } catch {}
+  document.documentElement.lang = lang;
+  const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; n = all.nextNode();) { const t = n.data.trim(); if (texts.has(t)) n.data = n.data.replace(t, () => texts.get(t)); }
+  for (const a of ['placeholder', 'aria-label']) document.querySelectorAll(`[${a}]`).forEach(e => e.setAttribute(a, T(e.getAttribute(a))));
+  $('powerkey').textContent = sense('Power', 'button');
+  document.body.hidden = false;
+}
+document.body.hidden = true;
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 // While the unit is out of reach, that stays at the bottom: nothing that is pressed arrives, and a narrow page has no room for it above.
 const lost = 'No answer from the unit.';
 let quiet = 0, missed = 0;
 // The unit's own answers are short notes without a capital letter or a full stop.
 const sentence = t => t && t[0].toUpperCase() + t.slice(1) + (/[.!?…%]$/.test(t) ? '' : '.');
-const say = (t, keep) => { t = sentence(t); $('said').textContent = t; clearTimeout(quiet); if (!keep) quiet = setTimeout(() => $('said').textContent = missed > 1 ? lost : '', 3500 + t.length * 40); };
-const button = (label, f, may = true, title) => { const b = el('button', label); b.onclick = f; b.disabled = !may; if (title) b.title = title; return b; };
+const say = (t, keep) => { t = sentence(T(t)); $('said').textContent = t; clearTimeout(quiet); if (!keep) quiet = setTimeout(() => $('said').textContent = missed > 1 ? T(lost) : '', 3500 + t.length * 40); };
+const button = (label, f, may = true, title) => { const b = el('button', T(label)); b.onclick = f; b.disabled = !may; if (title) b.title = T(title); return b; };
+const sure = (question, more) => confirm(`${T(question)}\n\n${more}`);
 
 // ---- tabs ----
 // The address names the open one. No element may have such an id, or the browser scrolls to it and hides what is above.
@@ -247,7 +272,7 @@ let paused = false;
 async function screen() {
   let last = performance.now();
   for (;;) {
-    if (paused) { $('state').textContent = 'Waiting for the transfer'; await sleep(300); continue; }
+    if (paused) { $('state').textContent = T('Waiting for the transfer'); await sleep(300); continue; }
     try {
       const response = await fetch(base + 'screen');
       if (!response.ok) throw new Error('Screen unavailable');
@@ -261,12 +286,12 @@ async function screen() {
       if (o !== img.data.length) throw new Error('Incomplete screen');
       cx.putImageData(img, 0, 0);
       const now = performance.now();
-      $('state').textContent = `Connected, ${(1000 / (now - last)).toFixed(0)} frames a second`;
+      $('state').textContent = T('Connected, {} frames a second', (1000 / (now - last)).toFixed(0));
       last = now; missed = 0;
-      if ($('said').textContent === lost) say('');
+      if ($('said').textContent === T(lost)) say('');
       await sleep(document.hidden ? 1000 : 30);
     } catch {
-      $('state').textContent = lost;
+      $('state').textContent = T(lost);
       // Once is no more than a hiccup.
       if (++missed === 2) say(lost, true);
       await sleep(1500);
@@ -326,16 +351,16 @@ for (const k of document.querySelectorAll('[data-k]')) {
 $('play').onclick = () => fetch(base + 'input?tone=' + $('tone').value, { method: 'POST' });
 
 // ---- what is on the storage chip ----
-const size = b => b < 1e6 ? Math.ceil(b / 1e3) + ' KB' : b < 1e8 ? (b / 1e6).toFixed(1) + ' MB' : b < 1e9 ? (b / 1e6).toFixed(0) + ' MB' : (b / 1e9).toFixed(1) + ' GB';
+const size = b => b < 1e6 ? T('{} KB', Math.ceil(b / 1e3)) : b < 1e9 ? T('{} MB', num(b / 1e6, b < 1e8 ? 1 : 0)) : T('{} GB', num(b / 1e9, 1));
 const card = (name, about, ...buttons) => { const c = el('div', null, 'card'), d = el('div'); d.append(el('b', name), el('small', about)); c.append(d, ...buttons); return c; };
-const fill = (id, cards, none) => $(id).replaceChildren(...(cards.length ? cards : [el('p', none, 'dim')]));
+const fill = (id, cards, none) => $(id).replaceChildren(...(cards.length ? cards : [el('p', T(none), 'dim')]));
 const post = async (what, name) => { say(await (await fetch(`${base}${what}?${encodeURIComponent(name)}`, { method: 'POST' })).text()); setTimeout(storage, 600); };
 const save = (what, name, end) => { const a = el('a'); a.href = `${base}${what}?${encodeURIComponent(name)}`; a.download = name + end; a.click(); };
 $('whereto').onsubmit = e => { e.preventDefault(); const t = $('place').value.trim(); if (t) { post('find', t); if (innerWidth <= 820) show('screen'); } };
 const forGood = 'This cannot be undone.';
-const remove = (what, name, ask) => { const b = button('Delete', () => confirm(ask) && post(what, name)); b.className = 'bad'; return b; };
+const remove = (what, name, question, more) => { const b = button('Delete', () => sure(question, more) && post(what, name)); b.className = 'bad'; return b; };
 const rename = async old => {
-  const to = (prompt('Name of the route', old) || '').trim();
+  const to = (prompt(T('Name of the route'), old) || '').trim();
   if (!to || to === old) return;
   say(await (await fetch(`${base}rename-route?${encodeURIComponent(old)}`, { method: 'POST', body: to })).text());
   setTimeout(storage, 400);
@@ -344,8 +369,10 @@ const rename = async old => {
 let store = null, bySquare = new Map();
 const filesOf = q => bySquare.get(q) ?? [];
 // A ride is called by its beginning. It is shown as on the unit.
-const when = n => { const t = n.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)(.*)$/); return t && +t[2] >= 1 && +t[2] <= 12 ? `${+t[3]} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[t[2] - 1]} ${t[1]}, ${+t[4]}:${t[5]}${t[6]}` : n; };
-const month = d => new Date(d * 1000).toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+const when = n => { const t = n.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)(.*)$/); return t && +t[2] >= 1 && +t[2] <= 12 ? `${T('{} {}', +t[3], T('Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[t[2] - 1]))} ${t[1]}, ${+t[4]}:${t[5]}${t[6]}` : n; };
+const month = d => date(d, { month: 'short', year: 'numeric' });
+const squares = n => many(n, '1 map square', '{} map squares'), someSquares = (n, all) => all === 1 ? T('{} of 1 map square', n) : T('{} of {} map squares', n, all);
+const noWifi = 'The unit needs Wi-Fi for this.', stays = 'Maps shared with other regions will stay.';
 // The regions on the list, each with what is here of it and what can be done.
 function saved(s) {
   const at = q => filesOf(q.join()).filter(m => !m.part);
@@ -353,9 +380,9 @@ function saved(s) {
   const chosen = new Set(picked().map(t => t.value)), inner = r => s.regions.filter(o => r.within.includes(o.share)), one = (r, of) => {
     const files = r.squares.map(q => at(q).filter(m => !m.share || m.share === r.share || r.within.includes(m.share))), here = files.filter(f => f.length), all = r.squares.length, done = r.parts[1] ? r.parts[0] === r.parts[1] : here.length === all;
     const bytes = here.flat().reduce((a, m) => a + m.bytes, 0), old = Math.min(...here.flat().map(m => m.date).filter(d => d));
-    const about = here.length ? [r.parts[1] ? `${r.parts[0]} of ${r.parts[1]} regions` : '', here.length === all ? (all === 1 ? "1 map square" : `all ${all} map squares`) : `${here.length} of ${all} map squares`, size(bytes), Number.isFinite(old) ? 'map date ' + month(old) : ''].filter(x => x).join(', ') : `${all === 1 ? "1 map square" : all + " map squares"}, not downloaded`;
-    const get = (what, label) => { const b = button(label, () => start(what, r.id), !!state?.online && !state?.progress, state?.online ? '' : 'The unit needs Wi-Fi for this'); b.dataset.net = 1; return b; };
-    const away = r.goes ? button('Delete', () => confirm(`Delete maps?\n\n${r.name}, ${size(r.goes)}. Maps shared with other regions will stay.`) && drop([r.id])) : button('Remove from list', () => post('forget-region', r.id));
+    const about = here.length ? [r.parts[1] ? T('{} of {} regions', ...r.parts) : '', here.length === all ? many(all, '1 map square', 'all {} map squares') : someSquares(here.length, all), size(bytes), Number.isFinite(old) ? T('map date {}', month(old)) : ''].filter(x => x).join(', ') : T('{}, not downloaded', squares(all));
+    const get = (what, label) => { const b = button(label, () => start(what, r.id), !!state?.online && !state?.progress, state?.online ? '' : noWifi); b.dataset.net = 1; return b; };
+    const away = r.goes ? button('Delete', () => sure('Delete maps?', `${r.name}, ${size(r.goes)}. ${T(stays)}`) && drop([r.id])) : button('Remove from list', () => post('forget-region', r.id));
     if (r.goes) away.className = 'bad';
     const c = card(r.name, about, button('Show', () => { region(r.id); $('load').scrollIntoView({ behavior: 'smooth', block: 'center' }); }), !done ? get('whole', here.length ? 'Resume download' : 'Download') : get('update-whole', 'Update'), away);
     const l = el('label'), t = el('input'); t.type = 'checkbox'; t.className = 'pick'; t.value = r.id; t.checked = chosen.has(r.id); t.ariaLabel = r.name;
@@ -365,11 +392,11 @@ function saved(s) {
   const open = new Set([...document.querySelectorAll('#saved details[open]')].map(d => d.id));
   fill('saved', s.regions.filter(r => !s.regions.some(o => o.within.includes(r.share))).flatMap(r => {
     const parts = inner(r); if (!parts.length) return [one(r, '')];
-    const d = el('details'); d.id = 'in-' + r.id; d.open = open.has(d.id); d.append(el('summary', `${parts.length} ${parts.length === 1 ? 'region' : 'regions'} of ${r.name}`), ...parts.map(p => one(p, r.id))); return [one(r, ''), d];
+    const d = el('details'); d.id = 'in-' + r.id; d.open = open.has(d.id); d.append(el('summary', many(parts.length, '1 region of {}', '{} regions of {}', r.name)), ...parts.map(p => one(p, r.id))); return [one(r, ''), d];
   }), 'No maps downloaded.');
   $('several').disabled = !s.maps.length; count();
-  $('heights').hidden = !s.bare; $('heights').textContent = `Add elevation (${s.bare === 1 ? '1 map square' : s.bare + ' map squares'})`;
-  $('heights').title = 'For relief, contour lines and climbs';
+  $('heights').hidden = !s.bare; $('heights').textContent = T('Add elevation ({})', squares(s.bare));
+  $('heights').title = T('For relief, contour lines and climbs');
 }
 // Several at once: a tick at a country is one at each of its regions.
 let picking = false;
@@ -383,7 +410,7 @@ $('every').onchange = () => { ticks().forEach(t => { t.checked = $('every').chec
 function count() {
   const top = picked().filter(t => !t.dataset.of || !ticks().some(o => o.checked && o.value === t.dataset.of)), n = top.length, bytes = top.reduce((a, t) => a + +t.dataset.goes, 0);
   const every = $('every').checked, all = store?.maps.reduce((a, m) => a + m.bytes, 0);
-  $('gone').disabled = !n && !every || !!state?.progress; $('gone').textContent = every ? `Delete all maps (${size(all)})` : n ? `Delete ${n === 1 ? top[0].dataset.name : n + ' regions'} (${size(bytes)})` : 'Delete';
+  $('gone').disabled = !n && !every || !!state?.progress; $('gone').textContent = every ? T('Delete all maps ({})', size(all)) : n > 1 ? T('Delete {} regions ({})', n, size(bytes)) : n ? T('Delete {} ({})', top[0].dataset.name, size(bytes)) : T('Delete');
 }
 $('several').onclick = () => pick(true); $('keep').onclick = () => pick(false);
 $('saved').onchange = e => {
@@ -397,7 +424,7 @@ $('saved').onchange = e => {
 $('gone').onclick = async () => {
   const every = $('every').checked, names = picked().filter(t => !t.dataset.of || !ticks().some(o => o.checked && o.value === t.dataset.of)).map(t => t.dataset.name), ids = picked().map(t => t.value);
   if (every) ids.push('');
-  if (!confirm(every ? `Delete all maps?\n\nNavigation needs maps. Your saved routes and rides will stay.` : `Delete maps?\n\n${names.join(', ')}. Maps shared with other regions will stay.`)) return;
+  if (!(every ? sure('Delete all maps?', T('Navigation needs maps. Your saved routes and rides will stay.')) : sure('Delete maps?', `${names.join(', ')}. ${T(stays)}`))) return;
   pick(false); await drop(ids);
 };
 // It takes the unit a while: it is asked now and then what is still there.
@@ -407,8 +434,8 @@ async function drop(ids) {
   const left = () => store.regions.some(r => ids.includes(r.id)) || ids.includes('') && store.maps.length > 0, before = store.maps.length;
   for (let i = 0; i < 200; i++) {
     await new Promise(r => setTimeout(r, 1500)); await storage();
-    if (!left()) return say(`${before - store.maps.length} maps deleted.`);
-    say(`Deleting… ${before - store.maps.length} of the maps are gone.`, true);
+    if (!left()) return say(many(before - store.maps.length, '1 map deleted.', '{} maps deleted.'));
+    say(T('Deleting… {} of {}', before - store.maps.length, before), true);
   }
 }
 const start = async (what, id = '') => { await fetch(`${base}${what}?${encodeURIComponent(id)}`, { method: 'POST' }); setTimeout(progress, 700); };
@@ -422,33 +449,48 @@ async function storage() {
 async function readStorage() {
   let s;
   try { s = await (await fetch(base + 'storage')).json(); } catch { return; }
-  if (!s) { $('room').textContent = 'Storage unavailable.'; return; }
+  if (!s) { $('room').textContent = T('Storage unavailable.'); return; }
   store = s; bySquare = new Map();
   for (const m of s.maps) if (m.square) { const q = m.square.join(); bySquare.has(q) ? bySquare.get(q).push(m) : bySquare.set(q, [m]); }
   const ours = s.maps.reduce((a, m) => a + m.bytes, 0), used = s.total - s.free;
   $('bar').replaceChildren(...[used - ours, ours].map(b => { const i = el('i'); i.style.width = 100 * b / s.total + '%'; return i; }));
-  $('room').textContent = `${size(s.free)} of ${size(s.total)} free. Maps use ${size(ours)}.`;
-  fill('myroutes', s.routes.map(r => card(r.name, r.km + ' km' + (r.climb == null ? '' : `, ${r.climb} m up`),
+  $('room').textContent = T('{} of {} free. Maps use {}.', size(s.free), size(s.total), size(ours));
+  fill('myroutes', s.routes.map(r => card(r.name, r.climb == null ? `${num(r.km)} km` : T('{} km, {} m up', num(r.km), r.climb),
     button('Start route', () => post('ride', r.name)), button('Ride in reverse', () => post('ride', '<' + r.name)), button('Save GPX file', () => save('route', r.name, '.gpx')), button('Rename', () => rename(r.name)),
-    remove('delete-route', r.name, `Delete route?\n\n${r.name}. ${forGood}`))), 'No saved routes.');
+    remove('delete-route', r.name, 'Delete route?', `${r.name}. ${T(forGood)}`))), 'No saved routes.');
   const long = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')} h`;
+  totals(s.rides, long);
   $('stockrides').hidden = !s.stockRides;
-  $('copyrides').textContent = s.stockRides === 1 ? 'Copy 1 stock ride' : `Copy ${s.stockRides} stock rides`;
-  fill('myrides', s.rides.map(r => card(when(r.name), `${r.km} km in ${long(r.seconds)}, ${r.climb} m up`,
+  $('copyrides').textContent = many(s.stockRides, 'Copy 1 stock ride', 'Copy {} stock rides');
+  fill('myrides', s.rides.map(r => card(when(r.name), T('{} km in {}, {} m up', num(r.km), long(r.seconds), r.climb),
     button('Details', e => story(e.target.closest('.card'), r.name)), button('Save FIT file', () => save('activity', r.name, '.fit')), button('Save as route', () => post('again', r.name)),
-    remove('delete-ride', r.name, `Delete ride?\n\n${when(r.name)}. ${forGood}`))), 'No saved rides.');
-  $('mapcount').textContent = `Map files (${s.maps.length})`;
+    remove('delete-ride', r.name, 'Delete ride?', `${when(r.name)}. ${T(forGood)}`))), 'No saved rides.');
+  $('mapcount').textContent = T('Map files ({})', s.maps.length);
   listMaps();
   saved(s);
   paint();
   $('old').hidden = !s.stockMaps.length;
-  fill('stockmaps', s.stockMaps.map(m => card(m.name, size(m.bytes), remove('delete-stock', m.name, `Delete map?\n\n${m.name}. To get it back, use the app for the stock firmware.`))), '');
-  fill('stock', s.stock.map(f => card(f.name, `${f.files === 1 ? '1 file' : f.files + ' files'}, ${size(f.bytes)}`)), '');
+  fill('stockmaps', s.stockMaps.map(m => card(m.name, size(m.bytes), remove('delete-stock', m.name, 'Delete map?', `${m.name}. ${T('To get it back, use the app for the stock firmware.')}`))), '');
+  fill('stock', s.stock.map(f => card(f.name, `${many(f.files, '1 file', '{} files')}, ${size(f.bytes)}`)), '');
+}
+// The same sums as on the unit. A week begins on Monday.
+function totals(rides, long) {
+  $('totals').hidden = !rides.length;
+  if (!rides.length) return;
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), day = (y, m, d) => { const t = new Date(Date.UTC(y, m, d)); return t.toISOString().slice(0, 10); };
+  const from = [['Week', day(y, m, now.getDate() - (now.getDay() + 6) % 7)], ['Month', day(y, m, 1)], ['Year', day(y, 0, 1)], ['All', '']];
+  const line = (cells, kind) => { const r = el('tr'); r.append(...cells.map(c => el(kind, c))); return r; };
+  $('sums').replaceChildren(line(['', 'km', T('Time'), T('Up {}', 'm'), T('Rides')], 'th'), ...from.map(([name, first]) => {
+    const v = rides.filter(r => r.day >= first), sum = k => v.reduce((a, r) => a + r[k], 0);
+    return line([T(name), num(sum('km'), 1), long(sum('seconds')), sum('climb'), v.length], 'td');
+  }));
+  const most = (k, name, text) => { const r = rides.reduce((a, r) => r[k] >= a[k] ? r : a); return r[k] > 0 ? [line([T(name), text(r[k]), when(r.name).split(',')[0]], 'td')] : []; };
+  $('records').replaceChildren(...most('km', 'Longest ride', v => num(v) + ' km'), ...most('climb', 'Most climbing', v => v + ' m'), ...most('seconds', 'Longest time', long));
 }
 // A country has hundreds: they are only made when somebody wants to see them.
 function listMaps() {
-  if (store && $('mapcount').parentNode.open) fill('mapfiles', store.maps.map(m => card(m.title + (m.part ? ' (partial)' : ''), [size(m.bytes), m.km[0] ? `${m.km[0]} × ${m.km[1]} km` : 'cannot be opened', m.date ? 'map date ' + new Date(m.date * 1000).toLocaleDateString() : ''].filter(x => x).join(', '),
-    button('Save map file', () => save('map', m.name, '.vpak')), remove('delete', m.name, `Delete map?\n\n${m.title}`))), 'No maps downloaded.');
+  if (store && $('mapcount').parentNode.open) fill('mapfiles', store.maps.map(m => card(m.part ? T('{} (partial)', m.title) : m.title, [size(m.bytes), m.km[0] ? `${m.km[0]} × ${m.km[1]} km` : T('cannot be opened'), m.date ? T('map date {}', date(m.date)) : ''].filter(x => x).join(', '),
+    button('Save map file', () => save('map', m.name, '.vpak')), remove('delete', m.name, 'Delete map?', m.title))), 'No maps downloaded.');
 }
 $('mapcount').parentNode.ontoggle = listMaps;
 $('copyrides').onclick = async () => {
@@ -456,17 +498,17 @@ $('copyrides').onclick = async () => {
   $('copyrides').disabled = true;
   await fetch(base + 'copy-rides', { method: 'POST' }).catch(() => null);
   // One after the other: the list grows while they come.
-  for (let i = 0; i < 90 && store.stockRides; i++) { say(`Copying… ${all - store.stockRides} of ${all}`, true); await new Promise(r => setTimeout(r, 1000)); await storage(); }
+  for (let i = 0; i < 90 && store.stockRides; i++) { say(T('Copying… {} of {}', all - store.stockRides, all), true); await new Promise(r => setTimeout(r, 1000)); await storage(); }
   $('copyrides').disabled = false;
-  say(store.stockRides ? 'Some rides could not be copied.' : all === 1 ? '1 ride copied.' : `${all} rides copied.`);
+  say(store.stockRides ? 'Some rides could not be copied.' : many(all, '1 ride copied.', '{} rides copied.'));
 };
 // The way of a ride as a line, its heights, and its figures.
 async function story(at, name) {
   const old = at.querySelector('.story');
   if (old) return old.remove();
-  const box = el('div', 'Reading it…', 'story'); at.append(box);
+  const box = el('div', T('Reading it…'), 'story'); at.append(box);
   const r = await fetch(`${base}story?${encodeURIComponent(name)}`).catch(() => null);
-  if (!r?.ok) { box.textContent = r ? sentence(await r.text()) : lost; return; }
+  if (!r?.ok) { box.textContent = r ? sentence(T(await r.text())) : T(lost); return; }
   const t = await r.json(), svg = (w, h, inside) => { const d = el('div'); d.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet">${inside}</svg>`; return d.firstChild; };
   const parts = [];
   if (t.way.length > 3) {
@@ -479,10 +521,16 @@ async function story(at, name) {
       parts.push(svg(600, 110, `<polygon points="0,110 ${far.map((x, i) => `${(600 * x / d).toFixed(1)},${(104 - 94 * (t.heights[i] - lo) / (hi - lo)).toFixed(1)}`).join(' ')} 600,110"/>`));
     }
   }
-  const table = rows => { const g = el('div', null, 'figures'); rows.forEach(([n, v]) => { const c = el('div'); c.append(el('span', n), el('b', v)); g.append(c); }); return g; };
+  const table = rows => { const g = el('div', null, 'figures'); rows.forEach(([n, v]) => { const c = el('div'); c.append(el('span', T(n)), el('b', v)); g.append(c); }); return g; };
   parts.push(table(t.figures));
+  for (const [name, zones] of t.zones) {
+    const g = el('table', null, 'zones');
+    for (const [n, time, part] of zones) { const r = el('tr'), bar = el('td'), b = el('i'); b.style.width = `${100 * part}%`; bar.append(b); r.append(el('td', n), bar, el('td', time)); g.append(r); }
+    parts.push(el('h3', T(name)), g);
+  }
+  if (t.climbs.length) parts.push(el('h3', words.climbs[0]), table(t.climbs), el('p', words.climbs[1], 'dim'));
   // The first line says what the columns are.
-  if (t.laps.length > 2) { const g = el('table'); t.laps.forEach((l, i) => { const r = el('tr'); r.append(...l.map(c => el(i ? 'td' : 'th', c))); g.append(r); }); parts.push(el('h3', 'Laps'), g); }
+  if (t.laps.length > 2) { const g = el('table'); t.laps.forEach((l, i) => { const r = el('tr'); r.append(...l.map(c => i ? el('td', c) : el('th', T(c)))); g.append(r); }); parts.push(el('h3', T('Laps')), g); }
   const l = el('div', null, 'line'); l.append(button('Show on the unit', () => post('show-ride', name))); parts.push(l);
   box.replaceChildren(...parts);
 }
@@ -492,31 +540,31 @@ async function battery() {
   if (!state) await progress();
   const now = state?.battery;
   let rows = r?.ok ? (await r.text()).trim().split('\n').slice(1).map(l => l.split(',').map(Number)).filter(q => q.length === 10 && q.every(Number.isFinite)) : [];
-  const h = m => m >= 600 ? `${Math.round(m / 60)} hours` : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`;
-  const rate = f => { const q = rows.filter(q => !q[5] && f(q)), s = q.reduce((a, q) => a + q[1], 0), p = q.reduce((a, q) => a + Math.max(0, q[2] - q[3]), 0); return s >= 1800 && p >= 3 ? `${(p * 3600 / s).toFixed(1)}% an hour` : null; };
-  const tiles = [['Charge', now && `${now[0]}%${now[1] ? `, ${(now[1] / 1000).toFixed(2)} V` : ''}${now[2] ? ', charging' : ''}`], ['Uses now', now?.[3] != null && `${now[3]}% an hour`], ['Lasts about', now?.[4] != null && h(now[4])], ['With Wi-Fi', rate(q => q[7] > 80)], ['Without Wi-Fi', rate(q => q[7] < 20)]].filter(t => t[1]);
-  const g = el('div', null, 'figures'); tiles.forEach(([n, v]) => { const c = el('div'); c.append(el('span', n), el('b', v)); g.append(c); });
+  const h = m => m >= 600 ? T('{} hours', Math.round(m / 60)) : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')} h`;
+  const rate = f => { const q = rows.filter(q => !q[5] && f(q)), s = q.reduce((a, q) => a + q[1], 0), p = q.reduce((a, q) => a + Math.max(0, q[2] - q[3]), 0); return s >= 1800 && p >= 3 ? T('{}% an hour', num(p * 3600 / s, 1)) : null; };
+  const tiles = [['Charge', now && [percent(now[0]), now[1] ? num(now[1] / 1000, 2) + ' V' : '', now[2] ? T('charging') : ''].filter(x => x).join(', ')], ['Uses now', now?.[3] != null && T('{}% an hour', num(now[3]))], ['Lasts about', now?.[4] != null && h(now[4])], ['With Wi-Fi', rate(q => q[7] > 80)], ['Without Wi-Fi', rate(q => q[7] < 20)]].filter(t => t[1]);
+  const g = el('div', null, 'figures'); tiles.forEach(([n, v]) => { const c = el('div'); c.append(el('span', T(n)), el('b', v)); g.append(c); });
   // The last 24 hours of use.
   let all = 0, from = rows.length; while (from && all < 86400) all += rows[--from][1];
   rows = rows.slice(from);
-  if (rows.length < 2) return box.replaceChildren(g, el('p', 'A chart appears here after 15 minutes of use.', 'dim'));
+  if (rows.length < 2) return box.replaceChildren(g, el('p', T('A chart appears here after 15 minutes of use.'), 'dim'));
   let t = 0; const at = [[0, rows[0][2], null]]; rows.forEach(q => at.push([t += q[1], q[3], q]));
   const W = Math.max(280, Math.min(760, box.clientWidth - 30)), H = 200, L = 42, B = 174, X = s => L + (W - L - 44) * s / t, Y = p => B - (B - 12) * p / 100;
-  const grid = [0, 50, 100].map(p => `<line class="grid" x1="${L}" x2="${W - 44}" y1="${Y(p)}" y2="${Y(p)}"/><text x="${L - 6}" y="${Y(p) + 4}" text-anchor="end">${p}%</text>`).join('');
+  const grid = [0, 50, 100].map(p => `<line class="grid" x1="${L}" x2="${W - 44}" y1="${Y(p)}" y2="${Y(p)}"/><text x="${L - 6}" y="${Y(p) + 4}" text-anchor="end">${percent(p)}</text>`).join('');
   let s0 = 0; const plugs = []; rows.forEach(q => { const p = plugs.at(-1); if (q[5]) p && p[1] === s0 ? p[1] += q[1] : plugs.push([s0, s0 + q[1]]); s0 += q[1]; });
   const step = [0.25, 0.5, 1, 2, 4, 6].find(k => t / 3600 / k <= W / 75) ?? 12, ticks = []; for (let k = 0; k * 3600 <= t; k += step) ticks.push(`<text x="${X(k * 3600)}" y="${H - 6}" text-anchor="middle">${k} h</text>`);
   const end = at.at(-1), c = el('div', null, 'charge');
-  c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Charge over the last ${(t / 3600).toFixed(1)} hours of use, now ${end[1]} percent">${plugs.map(p => `<rect class="plug" x="${X(p[0])}" y="12" width="${Math.max(2, X(p[1]) - X(p[0]))}" height="${B - 12}"/>${X(p[1]) - X(p[0]) > 60 ? `<text x="${(X(p[0]) + X(p[1])) / 2}" y="${B - 8}" text-anchor="middle">charging</text>` : ''}`).join('')}${grid}${ticks.join('')}<polyline points="${at.map(q => `${X(q[0]).toFixed(1)},${Y(q[1]).toFixed(1)}`).join(' ')}"/><line class="hair" y1="12" y2="${B}" visibility="hidden"/><circle r="5" cx="${X(end[0])}" cy="${Y(end[1])}"/><text class="end" x="${X(end[0]) + 9}" y="${Y(end[1]) + 4}">${end[1]}%</text></svg><div class="tip" hidden></div>`;
+  c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${T('Charge over the last {} hours of use, now {}', num(t / 3600, 1), percent(end[1]))}">${plugs.map(p => `<rect class="plug" x="${X(p[0])}" y="12" width="${Math.max(2, X(p[1]) - X(p[0]))}" height="${B - 12}"/>${X(p[1]) - X(p[0]) > 60 ? `<text x="${(X(p[0]) + X(p[1])) / 2}" y="${B - 8}" text-anchor="middle">${T('charging')}</text>` : ''}`).join('')}${grid}${ticks.join('')}<polyline points="${at.map(q => `${X(q[0]).toFixed(1)},${Y(q[1]).toFixed(1)}`).join(' ')}"/><line class="hair" y1="12" y2="${B}" visibility="hidden"/><circle r="5" cx="${X(end[0])}" cy="${Y(end[1])}"/><text class="end" x="${X(end[0]) + 9}" y="${Y(end[1]) + 4}">${percent(end[1])}</text></svg><div class="tip" hidden></div>`;
   const svg = c.firstChild, tip = c.lastChild, hair = svg.querySelector('.hair'), dot = svg.querySelector('circle');
   svg.onpointermove = e => {
     const b = svg.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, q = at.reduce((a, q) => Math.abs(X(q[0]) - x) < Math.abs(X(a[0]) - x) ? q : a), i = q[2];
     hair.setAttribute('x1', X(q[0])); hair.setAttribute('x2', X(q[0])); hair.setAttribute('visibility', 'visible'); dot.setAttribute('cx', X(q[0])); dot.setAttribute('cy', Y(q[1]));
-    tip.replaceChildren(el('b', `${q[1]}%`), el('div', `after ${(q[0] / 3600).toFixed(1)} h`)); if (i) tip.append(el('div', i[5] ? 'charging' : `light ${i[6]}%, busy ${i[9]}%${i[7] ? ', Wi-Fi' : ''}${i[8] ? ', Bluetooth' : ''}`));
+    tip.replaceChildren(el('b', percent(q[1])), el('div', T('after {} h', num(q[0] / 3600, 1)))); if (i) tip.append(el('div', i[5] ? T('charging') : `${T('light {}, busy {}', percent(i[6]), percent(i[9]))}${i[7] ? `, ${T('Wi-Fi')}` : ''}${i[8] ? ', Bluetooth' : ''}`));
     tip.hidden = false; const px = X(q[0]) * b.width / W; tip.style.left = `${Math.max(0, px > b.width / 2 ? px - 12 - tip.offsetWidth : px + 12)}px`;
   };
   svg.onpointerleave = () => { hair.setAttribute('visibility', 'hidden'); tip.hidden = true; dot.setAttribute('cx', X(end[0])); dot.setAttribute('cy', Y(end[1])); };
-  const save = el('a', 'Save as CSV file'); save.href = base + 'battery'; save.download = 'battery.csv'; const l = el('div', null, 'line'); l.append(save);
-  box.replaceChildren(g, el('p', 'Charge over the last hours of use', 'dim'), c, l);
+  const save = el('a', T('Save as CSV file')); save.href = base + 'battery'; save.download = 'battery.csv'; const l = el('div', null, 'line'); l.append(save);
+  box.replaceChildren(g, el('p', T('Charge over the last hours of use'), 'dim'), c, l);
 }
 const transfer = (what, body, each, head = {}) => new Promise(done => {
   const x = new XMLHttpRequest();
@@ -527,9 +575,9 @@ const transfer = (what, body, each, head = {}) => new Promise(done => {
   x.send(body);
 });
 async function upload(f, ride) {
-  if (!/\.(gpx|fit)$/i.test(f.name)) return `${f.name}: only GPX files, FIT files and maps can be used.`;
-  const [status, text] = await transfer(`${ride && /\.fit$/i.test(f.name) ? 'activity' : 'route'}?${encodeURIComponent(f.name.replace(/\.\w+$/, ''))}`, f, (n, of) => say(`Sending ${f.name}: ${Math.floor(100 * n / of)}%`, true));
-  return status === 200 ? `${text} is on the unit.` : `${f.name}: ${text || 'the transfer stopped'}`;
+  if (!/\.(gpx|fit)$/i.test(f.name)) return T('{}: only GPX files, FIT files and maps can be used.', f.name);
+  const [status, text] = await transfer(`${ride && /\.fit$/i.test(f.name) ? 'activity' : 'route'}?${encodeURIComponent(f.name.replace(/\.\w+$/, ''))}`, f, (n, of) => say(T('Sending {}: {}', f.name, percent(Math.floor(100 * n / of))), true));
+  return status === 200 ? T('{} is on the unit.', text) : T('{}: {}', f.name, T(text || 'the transfer stopped'));
 }
 // Maps go many at a time, in parcels as the computer's tool makes them (crates/library/src/parcel.rs). What the unit has stays here.
 const KINDS = new Map([['vpak', 1], ['vhgt', 2], ['vrgn', 3]]), kind = f => KINDS.get(f.name.split('.').pop().toLowerCase()) ?? 0;
@@ -543,7 +591,7 @@ async function sendMaps(files) {
     if (s) {
       const there = new Set([...s.maps.map(m => `${m.square ?? m.name}/${m.bytes}`), ...s.heights.map(String)]);
       const missing = files.filter(f => [1, 2].includes(kind(f)) && !there.has(key(f)));
-      if (!missing.length) return whole ? `The maps are on the unit: ${size(whole)}.` : 'The unit has all of these maps already.';
+      if (!missing.length) return whole ? T('The maps are on the unit: {}.', size(whole)) : T('The unit has all of these maps already.');
       // The outlines first: then what arrives has its place on the list.
       const items = await Promise.all([...files.filter(f => kind(f) === 3), ...missing].map(async f => {
         let name = kind(f) === 1 ? bare(f) : '';
@@ -553,22 +601,22 @@ async function sendMaps(files) {
         return { parts: [h, n, f], len: 10 + n.length + f.size };
       }));
       const bytes = items.reduce((a, i) => a + i.len, 0);
-      if (bytes + 60e6 > s.free) return `Not enough space: the maps need ${size(bytes)}, and ${size(s.free)} are free.`;
+      if (bytes + 60e6 > s.free) return T('Not enough space: the maps need {}, and {} are free.', size(bytes), size(s.free));
       whole = Math.max(whole, bytes);
       let before = whole - bytes;
       for (error = ''; items.length && !error;) {
         const parts = [];
         let len = 0;
         do { const i = items.shift(); parts.push(...i.parts); len += i.len; } while (items.length && len + items[0].len <= 16e6);
-        const [status, text] = await transfer('maps', new Blob(parts), n => say(`Sending maps: ${Math.floor(100 * (before + n) / whole)}% of ${size(whole)}`, true), { 'X-Before': before, 'X-All': whole, ...(items.length ? { 'X-More': 1 } : {}) });
+        const [status, text] = await transfer('maps', new Blob(parts), n => say(T('Sending maps: {} of {}', percent(Math.floor(100 * (before + n) / whole)), size(whole)), true), { 'X-Before': before, 'X-All': whole, ...(items.length ? { 'X-More': 1 } : {}) });
         if (status === 200) { before += len; tries = 0; }
-        else if (status && !text.startsWith('it did not arrive')) return `The unit says: ${text}`;
+        else if (status && !text.startsWith('it did not arrive')) return T('The unit says: {}', T(text));
         else error = 'the connection broke';
       }
       if (!error) continue;
     }
-    if (++tries > 6) return `Sending maps: ${error}. What has arrived stays. Select the folder again to go on.`;
-    say(`Sending maps: ${error}. Trying again…`, true);
+    if (++tries > 6) return T('Sending maps: {}. What has arrived stays. Select the folder again to go on.', T(error));
+    say(T('Sending maps: {}. Trying again…', T(error)), true);
     await sleep(2000 * tries);
   }
 }
@@ -580,7 +628,7 @@ async function uploadAll(files, ride) {
     for (const f of files) if (!maps || /\.(gpx|fit)$/i.test(f.name)) said.push(await upload(f, ride));
     say(said.join(' '));
   } catch (e) {
-    say(`The transfer stopped${e?.message ? `: ${e.message}` : '.'}`);
+    say(e?.message ? T('The transfer stopped: {}', e.message) : 'The transfer stopped.');
   } finally {
     paused = false;
     storage();
@@ -615,17 +663,17 @@ let list = null, shape = null, state = null, asked = '';
 const wait = async (what, note) => {
   for (let i = 0; i < 40; i++) {
     if (!paused) { const v = await (await fetch(base + what)).json().catch(() => null); if (v) return v; }
-    $('load').textContent = note + (state && !state.online ? ' The unit needs Wi-Fi for this.' : ''); await sleep(1500);
+    $('load').textContent = T(note) + (state && !state.online ? ' ' + T(noWifi) : ''); await sleep(1500);
   }
-  $('load').textContent = 'The list did not arrive. Try again.'; return null;
+  $('load').textContent = T('The list did not arrive. Try again.'); return null;
 };
-const label = r => { const p = list.find(q => q[0] === r[2]); return r[1] + (p ? `, ${p[1]}` : ''); };
+const label = r => { const p = list.find(q => q[0] === r[2]); return r[1] + (p ? `, ${T(p[1])}` : ''); };
 let reading = null;
 const places = () => reading ??= (async () => {
   list = await wait('regions', 'Reading the list of regions…');
   if (!list) { reading = null; return; }
   $('places').replaceChildren(...list.filter(r => r[2]).map(r => new Option(label(r))));
-  if (!shape) $('load').textContent = 'Enter a country or region. Download all of it, or click the map squares you want.';
+  if (!shape) $('load').textContent = T('Enter a country or region. Download all of it, or click the map squares you want.');
 })();
 $('find').onfocus = places;
 async function search() {
@@ -634,7 +682,7 @@ async function search() {
   await places();
   if (!list) return;
   const v = list.filter(r => r[2]), r = v.find(r => label(r).toLowerCase() === t) ?? v.find(r => r[1].toLowerCase() === t) ?? v.find(r => r[1].toLowerCase().startsWith(t)) ?? v.find(r => r[1].toLowerCase().includes(t));
-  if (r) region(r[0]); else $('load').textContent = `No region is called "${$('find').value}". Try its name in the language of the country.`;
+  if (r) region(r[0]); else $('load').textContent = T('No region is called "{}". Try its name in the language of the country.', $('find').value);
 }
 $('show').onclick = search;
 $('find').onkeydown = e => { if (e.key === 'Enter') search(); };
@@ -668,7 +716,7 @@ function draw() {
     r.dataset.q = q.join(); r.append(svg('title', {}));
     r.onclick = async () => {
       const here = filesOf(r.dataset.q).some(m => !m.part);
-      if (here && !confirm('Download again?\n\nThis map square is on the unit already.')) return;
+      if (here && !sure('Download again?', T('This map square is on the unit already.'))) return;
       await fetch(`${base}square?${r.dataset.q}`, { method: 'POST' }); setTimeout(progress, 300);
     };
     g.append(r);
@@ -688,32 +736,33 @@ function paint() {
     r.setAttribute('class', busy ? 'busy' : waits ? 'wait' : here ? 'here' : files.some(m => m.part) ? 'part' : '');
     n += here;
     const [x, y] = r.dataset.q.split(',').map(Number), lat = Math.atan(Math.sinh(Math.PI * (1 - (2 * y + 1) / 512))) * 180 / Math.PI;
-    r.firstChild.textContent = (last ? last.title + ', ' + size(files.reduce((a, m) => a + m.bytes, 0)) : 'Missing') + ` (${lat.toFixed(1)}, ${((x + .5) / 512 * 360 - 180).toFixed(1)})`;
+    r.firstChild.textContent = (last ? last.title + ', ' + size(files.reduce((a, m) => a + m.bytes, 0)) : T('Missing')) + ` (${lat.toFixed(1)}, ${((x + .5) / 512 * 360 - 180).toFixed(1)})`;
   }
   const w = state?.whole, all = shape.squares.length, ask = state?.size?.[0] === shape.id ? state.size[1] : null;
   const have = n;
   const parts = known()?.parts ?? [0, 0], done = parts[1] ? parts[0] === parts[1] : have === all;
   $('allline').hidden = !!w; $('all').disabled = !!state?.progress || !state?.online;
-  $('all').textContent = done ? 'Check for updates' : have ? 'Resume download' : 'Download region';
+  $('all').textContent = T(done ? 'Check for updates' : have ? 'Resume download' : 'Download region');
   $('all').dataset.what = done ? 'update-whole' : 'whole';
-  $('allnote').textContent = !state?.online ? 'The unit needs Wi-Fi for this.' : typeof ask === 'string' ? ask + '.' : ask ? `Download size ${size(ask)}` + (have < all ? `, about ${size(ask / 3 * (all - have) / all)} on the unit. ` : '. ') + (store ? `${size(store.free)} free.` : '') : 'Asking for the size…';
-  $('load').textContent = `${shape.name}: ${parts[1] ? `${parts[0]} of ${parts[1]} regions, ` : ''}${n} of ${shape.squares.length} map ${shape.squares.length === 1 ? 'square' : 'squares'} downloaded.` + (state?.progress ? '' : ' Click a square to download only that one.');
+  $('allnote').textContent = !state?.online ? T(noWifi) : typeof ask === 'string' ? sentence(T(ask)) : !ask ? T('Asking for the size…')
+    : `${have < all ? T('Download size {}, about {} on the unit.', size(ask), size(ask / 3 * (all - have) / all)) : T('Download size {}.', size(ask))} ${store ? T('{} free.', size(store.free)) : ''}`;
+  $('load').textContent = T('{}: {} downloaded.', shape.name, (parts[1] ? T('{} of {} regions', ...parts) + ', ' : '') + someSquares(n, all)) + (state?.progress ? '' : ' ' + T('Click a square to download only that one.'));
 }
 $('stop').onclick = () => fetch(base + 'stop', { method: 'POST' });
 // What is on its way, whatever it is.
 function going() {
   const p = state?.progress, w = state?.whole; $('going').hidden = !p;
   if (!p) return;
-  const mb = k => Math.ceil(k / 1000), left = w?.minutes ? `, about ${w.minutes} min left` : '';
-  let part = p[1] ? p[0] / p[1] : 0, name = 'Map square', about = p[1] ? `${p[0]} of ${p[1]} parts` : 'Asking the server…';
-  if (state.heights) [name, about] = ['Elevation data', p[1] ? `${p[0]} of ${p[1]} map squares` : 'Asking the server…'];
+  const mb = k => Math.ceil(k / 1000), left = w?.minutes ? T(', about {} min left', w.minutes) : '', server = 'Asking the server…';
+  let part = p[1] ? p[0] / p[1] : 0, name = 'Map square', about = p[1] ? T('{} of {} parts', p[0], p[1]) : T(server);
+  if (state.heights) [name, about] = ['Elevation data', p[1] ? someSquares(p[0], p[1]) : T(server)];
   if (w) {
     name = w.name || 'Region'; part = w.kb[1] ? w.kb[0] / w.kb[1] : 0;
-    about = w.relief[1] ? `Elevation data: ${w.relief[0]} of ${w.relief[1]} map squares` : w.peaks ? 'Reading the names of peaks…' : w.kb[1] ? `${mb(w.kb[0])} of ${mb(w.kb[1])} MB, ${w.squares[0]} of ${w.squares[1]} map squares` + (w.part[1] > 1 ? `, part ${w.part[0]} of ${w.part[1]}` : '') + left : 'Asking the server…';
+    about = w.relief[1] ? T('Elevation data: {}', someSquares(...w.relief)) : w.details ? T('Reading more details…') : w.kb[1] ? T('{} of {} MB', ...w.kb.map(mb)) + ', ' + someSquares(...w.squares) + (w.part[1] > 1 ? T(', part {} of {}', ...w.part) : '') + left : T(server);
     if (w.relief[1]) part = w.relief[0] / w.relief[1];
   }
   const more = (state.waiting?.length || 0) + (state.updates || 0);
-  $('goingto').textContent = name; $('goingat').textContent = about + (more ? `, ${more} more waiting` : ''); $('goingbar').style.width = 100 * part + '%';
+  $('goingto').textContent = T(name); $('goingat').textContent = about + (more ? T(', {} more waiting', more) : ''); $('goingbar').style.width = 100 * part + '%';
 }
 let had = false, waiting = false;
 async function progress() {
@@ -721,6 +770,7 @@ async function progress() {
   waiting = true;
   try { state = await (await fetch(base + 'state')).json(); } catch { return; } finally { waiting = false; }
   if (state) {
+    if (state.language && state.language !== lang) return location.reload();
     const developer = !!state.developer, tab = $('tab-developer');
     const startText = developer && tab.hidden;
     tab.hidden = $('demo-control').hidden = !developer;
@@ -735,7 +785,6 @@ async function progress() {
   if (had && !state?.progress) setTimeout(storage, 800);
   had = !!state?.progress; paint();
 }
-setInterval(progress, 2000);
 
 // ---- pages and settings: the unit sends its setup as the file one can also save. It is taken apart here, and
 // sent back whole after every change ----
@@ -762,6 +811,9 @@ function unpack(b) {
     }
     s.profiles.push(p);
   }
+  // The highest heart rate and the threshold power, 0 for none.
+  s.numbers = [0, 0];
+  if (i < b.length - 4) for (let k = 0, n = u8(); k < n; k++) s.numbers[k] = u8() | u8() << 8;
   return s;
 }
 function pack(s) {
@@ -774,6 +826,7 @@ function pack(s) {
       for (const [x, y, w, h, f] of g.cells) { const v = x | y << 3 | w << 6 | h << 9; o.push(v & 255, v >> 8, f); }
     }
   }
+  if (s.numbers.some(n => n)) o.push(s.numbers.length, ...s.numbers.flatMap(n => [n & 255, n >> 8]));
   return new Uint8Array([...o, ...four(crc32(o))]);
 }
 async function sendSetup(b, note) {
@@ -788,20 +841,24 @@ async function sendSetup(b, note) {
     try {
       const r = await fetch(base + 'setup', { method: 'POST', body: change.b });
       if (!r.ok) say(await r.text()); else if (change.note) say(change.note);
-    } catch { say(lost + ' The change did not arrive.'); }
+    } catch { say(T(lost) + ' ' + T('The change did not arrive.')); }
   }
   savingSetup = false; unsure = true;
   // Give the unit's screen loop time to publish the applied setup.
   refreshSetup = setTimeout(() => { refreshSetup = 0; readSetup(); }, 1500);
 }
 const changed = () => { arrange(); sendSetup(pack(setup)); };
+const tell = x => typeof x === 'string' ? T(x) : Array.isArray(x) ? x.map(tell) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, tell(v)])) : x;
+// Only the names of these profiles are ours, and they are kept in English.
+const called = n => words.ideas.includes(n) ? sense(n, 'profile') : n;
 async function readSetup() {
   const at = document.activeElement;
   if (paused || savingSetup || refreshSetup || drag || (!unsure && at.matches('select, input') && at.closest('#t-pages, #t-settings'))) return;
   const revision = setupRevision;
   try {
     if (!words) {
-      words = await (await fetch(base + 'words')).json();
+      const w = await (await fetch(base + 'words')).json();
+      words = { ...tell(w), slots: w.slots.map(n => sense(n, 'button')), ideas: w.profiles.map(q => q.name) };
       $('tone').replaceChildren(...words.tones.map((t, i) => new Option('Tone ' + i + (t && ': ' + t), i)));
     }
     const b = new Uint8Array(await (await fetch(base + 'setup')).arrayBuffer());
@@ -811,9 +868,8 @@ async function readSetup() {
     if (parsed) { held = received; setup = parsed; unsure = false; arrange(); }
   } catch {}
 }
-setInterval(readSetup, 4000);
 const choose = (names, now, f) => { const s = el('select'); names.forEach((n, i) => s.append(new Option(n, i))); s.value = now; s.onchange = () => { f(+s.value); changed(); }; return s; };
-const adder = (id, title, names, f) => { const s = $(id); s.replaceChildren(new Option(title, ''), ...names.map((n, i) => new Option(n, i))); s.value = ''; s.onchange = () => { if (s.value !== '') { f(+s.value); changed(); } }; };
+const adder = (id, title, names, f) => { const s = $(id); s.replaceChildren(new Option(T(title), ''), ...names.map((n, i) => new Option(n, i))); s.value = ''; s.onchange = () => { if (s.value !== '') { f(+s.value); changed(); } }; };
 const copy = x => JSON.parse(JSON.stringify(x));
 
 // The grid: the same rules as on the unit, where they are explained (cells.rs).
@@ -935,30 +991,30 @@ function figureChooser(v, i) {
 }
 function arrange() {
   const s = setup, p = s.profiles[s.used], limit = words.most;
-  $('profile').replaceChildren(...s.profiles.map((q, i) => new Option(q.name, i))); $('profile').value = s.used;
+  $('profile').replaceChildren(...s.profiles.map((q, i) => new Option(called(q.name), i))); $('profile').value = s.used;
   $('profile').onchange = () => { s.used = +$('profile').value; page = 0; cell = -1; changed(); };
-  $('rename').onclick = () => { const n = prompt('Name of the profile', p.name)?.trim(); if (n) { p.name = n; changed(); } };
-  adder('moreprofiles', 'Add profile…', ['Copy ' + p.name, ...words.profiles.map(q => q.name)], i => {
-    const q = i ? copy(words.profiles[i - 1]) : copy(p), name = q.name; delete q.help;
+  $('rename').onclick = () => { const n = prompt(T('Name of the profile'), called(p.name))?.trim(); if (n && n !== called(p.name)) { p.name = n; changed(); } };
+  adder('moreprofiles', 'Add profile…', [T('Copy {}', called(p.name)), ...words.ideas.map(called)], i => {
+    const q = i ? { ...copy(words.profiles[i - 1]), name: words.ideas[i - 1] } : copy(p), name = called(q.name); delete q.help;
     for (let n = 2; s.profiles.some(o => o.name === q.name); n++) q.name = `${name.slice(0, limit[2] - 3)} ${n}`;
     s.used = s.profiles.push(q) - 1; page = 0; cell = -1;
   });
   $('moreprofiles').disabled = s.profiles.length >= limit[0];
   $('lessprofiles').disabled = s.profiles.length < 2;
-  $('lessprofiles').onclick = () => { if (confirm(`Delete profile?\n\n${p.name}, with its pages and settings.`)) { s.profiles.splice(s.used, 1); s.used = page = 0; changed(); } };
+  $('lessprofiles').onclick = () => { if (sure('Delete profile?', T('{}, with its pages and settings.', called(p.name)))) { s.profiles.splice(s.used, 1); s.used = page = 0; changed(); } };
 
   page = Math.min(page, p.pages.length - 1);
   const g = p.pages[page], v = g.cells;
   if (cell >= v.length) cell = -1;
   const map = q => q.on && q.cells.some(c => c[4] === words.map), last = map(g) && p.pages.filter(map).length < 2;
-  const title = q => { const w = q.cells.filter(c => words.figures[c[4]]?.[2]).sort((a, b) => b[2] * b[3] - a[2] * a[3])[0] ?? (q.cells.length < 2 ? q.cells[0] : null); return w ? words.figures[w[4]][0] : `${q.cells.length} figures`; };
+  const title = q => { const w = q.cells.filter(c => words.figures[c[4]]?.[2]).sort((a, b) => b[2] * b[3] - a[2] * a[3])[0] ?? (q.cells.length < 2 ? q.cells[0] : null); return w ? words.figures[w[4]][0] : T('{} figures', q.cells.length); };
   $('strip').replaceChildren(...p.pages.map((q, i) => {
     const b = el('button', null, q.on ? 'thumb' : 'thumb off'), t = el('div', null, 'cells');
     cellsInto(t, q.cells); b.append(t, title(q)); b.setAttribute('aria-pressed', i === page);
     b.onclick = () => { page = i; cell = -1; arrange(); }; return b;
   }));
   if (p.pages.length < limit[1]) {
-    const a = el('select'); a.append(new Option('Add page…', ''), ...words.pages.map((q, i) => new Option(q.name, i)));
+    const a = el('select'); a.append(new Option(T('Add page…'), ''), ...words.pages.map((q, i) => new Option(q.name, i)));
     a.onchange = () => { page = p.pages.push(copy(words.pages[a.value].page)) - 1; cell = -1; changed(); };
     $('strip').append(a);
   }
@@ -966,25 +1022,25 @@ function arrange() {
   const move = by => () => { [p.pages[page], p.pages[page + by]] = [p.pages[page + by], p.pages[page]]; page += by; changed(); };
   const line = (...x) => { const d = el('div', null, 'line'); d.append(...x); return d; };
   const fields = $('field');
-  fields.replaceChildren(new Option('Choose a field…', ''), ...v.map((c, i) => new Option(`${i + 1}. ${words.figures[c[4]][0]}`, i)));
+  fields.replaceChildren(new Option(T('Choose a field…'), ''), ...v.map((c, i) => new Option(`${i + 1}. ${words.figures[c[4]][0]}`, i)));
   fields.value = cell < 0 ? '' : cell;
   fields.onchange = () => { cell = fields.value === '' ? -1 : +fields.value; arrange(); };
   const box = [];
   if (cell >= 0) {
     const fixed = last && v[cell][4] === words.map;
-    box.push(el('h3', 'This field'));
-    box.push(fixed ? el('p', 'Keep at least one map visible. Drag it to move it.', 'dim') : line(figureChooser(v, cell)));
+    box.push(el('h3', T('This field')));
+    box.push(fixed ? el('p', T('Keep at least one map visible. Drag it to move it.'), 'dim') : line(figureChooser(v, cell)));
     box.push(line(button('Split field', () => { split(v, cell); cell++; changed(); }, canSplit(v, v[cell])),
       button('Remove field', () => { take(v, cell); cell = -1; changed(); }, !fixed && v.length > 1 && !!heirs(v, cell))));
   }
-  const on = el('label', ' Show this page'), tick = el('input'); tick.type = 'checkbox'; tick.checked = g.on; tick.disabled = last; tick.onchange = () => { g.on = tick.checked; changed(); }; on.prepend(tick);
-  box.push(el('h3', 'This page'), line(on), line(button('Move left', move(-1), page > 0), button('Move right', move(1), page + 1 < p.pages.length),
+  const on = el('label', ' ' + T('Show this page')), tick = el('input'); tick.type = 'checkbox'; tick.checked = g.on; tick.disabled = last; tick.onchange = () => { g.on = tick.checked; changed(); }; on.prepend(tick);
+  box.push(el('h3', T('This page')), line(on), line(button('Move left', move(-1), page > 0), button('Move right', move(1), page + 1 < p.pages.length),
     button('Remove page', () => { p.pages.splice(page, 1); cell = -1; changed(); }, !last, last ? 'Keep at least one map visible.' : '')));
   $('cell').replaceChildren(...box);
 
   const areas = (v, id) => $(id).replaceChildren(...v.flatMap(a => {
     if (!a.items.length) return [];
-    const out = [el('h3', a.name + (id === 'mine' ? `, profile ${p.name}` : ''))];
+    const out = [el('h3', a.name + (id === 'mine' ? T(', profile {}', called(p.name)) : ''))];
     let group = null;
     for (const x of a.items) {
       if (x.head) { out.push(el('h4', x.head)); group = null; continue; }
@@ -993,7 +1049,12 @@ function arrange() {
       if ('opt' in x) {
         const o = words.options[x.opt], from = o.mine ? p.options : s.options;
         l.title = o.help; l.append(o.name, choose(o.choices, from[x.opt], v => from[x.opt] = v));
-      } else l.append(x.name, choose(['Off', 'On'], p.switches >>> x.bit & 1, v => p.switches = (p.switches & ~(1 << x.bit) | v << x.bit) >>> 0));
+      } else if ('number' in x) {
+        const n = words.numbers[x.number], i = el('input'), [least, most] = n.range;
+        l.title = n.help; l.className = 'number'; i.type = 'number'; i.min = least; i.max = most; i.placeholder = T('Off'); i.value = s.numbers[x.number] || '';
+        i.onchange = () => { if (!i.checkValidity()) { say(T('{}: {} to {} {}, or empty.', n.name, least, most, n.unit)); i.value = s.numbers[x.number] || ''; return; } s.numbers[x.number] = +i.value; changed(); };
+        l.append(`${n.name} (${n.unit})`, i, el('small', n.help));
+      } else l.append(x.name, choose([T('Off'), T('On')], p.switches >>> x.bit & 1, v => p.switches = (p.switches & ~(1 << x.bit) | v << x.bit) >>> 0));
       group.append(l);
     }
     return out;
@@ -1003,11 +1064,11 @@ function arrange() {
   adder('keysets', 'Button preset…', words.keySets.map(k => `${k.name}: ${k.help}`), i => s.keys = copy(words.keySets[i].keys));
 }
 $('export').onclick = () => { if (!setup) return; const a = el('a'); a.href = URL.createObjectURL(new Blob([pack(setup)])); a.download = 'velo-setup.vset'; a.click(); };
-$('import').onchange = async () => { const f = $('import').files[0]; $('import').value = ''; if (f) sendSetup(new Uint8Array(await f.arrayBuffer()), `Setup loaded from ${f.name}.`); };
+$('import').onchange = async () => { const f = $('import').files[0]; $('import').value = ''; if (f) sendSetup(new Uint8Array(await f.arrayBuffer()), T('Setup loaded from {}.', f.name)); };
 
 // ---- the log on the storage chip ----
 $('alllog').onclick = () => { const a = el('a'); a.href = base + 'log'; a.download = 'velo-log.txt'; a.click(); };
-$('nolog').onclick = async () => { if (confirm(`Delete log?\n\n${forGood}`)) { await fetch(base + 'delete-log', { method: 'POST' }); say('Log deleted.'); } };
-screen(); progress(); storage(); readSetup();
+$('nolog').onclick = async () => { if (sure('Delete log?', T(forGood))) { await fetch(base + 'delete-log', { method: 'POST' }); say('Log deleted.'); } };
+language().then(() => { screen(); progress(); storage(); readSetup(); setInterval(progress, 2000); setInterval(readSetup, 4000); });
 </script>
 </html>

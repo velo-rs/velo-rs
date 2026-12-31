@@ -8,6 +8,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use velo_core::release::{self, Release};
 use velo_core::update::{check, part_head};
 
 const VERSION: &str = "1.2.3";
@@ -49,6 +50,7 @@ impl Folder {
         d[48..53].copy_from_slice(VERSION.as_bytes());
         d[80..87].copy_from_slice(b"velo-fw");
         d[50_000..50_065].copy_from_slice(&self.read(public));
+        d[60_000..60_000 + release::MARK.len()].copy_from_slice(release::MARK.as_bytes());
         d.resize(d.len() + 16 - d.len() % 16 + 32, 0);
         std::fs::write(self.at("out/velo-fw.bin"), d).unwrap();
         std::fs::write(self.at("out/velo-page.bin"), [&part_head("page", page_of)[..], b"the page"].concat()).unwrap();
@@ -148,6 +150,15 @@ fn a_release_is_sent_with_the_commands_of_the_manual_and_without_a_key() {
     assert!(first[0] == image, "the firmware itself stays as it was built");
     assert!(f.ota(&["sign", "out"], Some(&key)).status.success());
     assert!(files.map(|n| f.read(n)) == first, "signing again makes the same files");
+    // What a unit finds that looks for the newest release by itself.
+    let public = f.public("firmware/release-ota.pub");
+    let list = f.read(&format!("out/{}", release::list_name(release::VARIANT)));
+    let r = Release::read(&list, release::VARIANT, &public).unwrap();
+    assert!(r.version == VERSION && r.image as usize == image.len() && r.page as usize == first[2].len());
+    assert!(check(&mut &image[..], &r.signature, &public).is_ok());
+    let there = release::file_names(release::VARIANT).map(|n| f.read(&format!("out/{n}")));
+    assert!(there[0] == image && there[1] == first[2], "the same two files under names of their own");
+    assert!(Release::read(&list, release::VARIANT, &[7; 32]).is_err());
 
     let u = Unit::new(f.public("firmware/release-ota.pub"));
     for (n, line) in manual(&u.address).iter().enumerate() {

@@ -6,7 +6,7 @@ members = ["crates/velo-core", "crates/mapc", "crates/sim", "crates/web-page", "
 exclude = ["firmware"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 license = "CC0-1.0"
 

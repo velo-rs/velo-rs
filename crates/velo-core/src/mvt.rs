@@ -8,7 +8,8 @@ use crate::bytes::Reader;
 use crate::geo::Pt;
 use crate::map::{flag, Class};
 use crate::memory::{room, NoRoom};
-use crate::tops::Top;
+use crate::both_ways::stretches;
+use crate::extras::Extra;
 use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 use miniz_oxide::inflate::{core::{decompress, inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF, DecompressorOxide}, TINFLStatus};
 
@@ -80,12 +81,12 @@ impl Work {
 impl Converter {
     /// `data` as received: gzip or plain. The result is our tile, empty if there is nothing to show.
     pub fn convert(&mut self, data: &[u8], zoom: u8) -> Result<Vec<u8>, BadTile> {
-        self.convert_with(data, zoom, &[])
+        self.convert_with(data, zoom, &Extra::default())
     }
-    /// The same with peaks and passes that are not in the tile itself, in the steps of the tile.
-    pub fn convert_with(&mut self, data: &[u8], zoom: u8, tops: &[(&Top, (i32, i32))]) -> Result<Vec<u8>, BadTile> {
+    /// The same with what is not in the tile itself.
+    pub fn convert_with(&mut self, data: &[u8], zoom: u8, extra: &Extra) -> Result<Vec<u8>, BadTile> {
         if !data.starts_with(&[0x1f, 0x8b]) {
-            return tile(data, zoom, &mut self.work, tops);
+            return tile(data, zoom, &mut self.work, extra);
         }
         let clock = self.clock;
         let now = || clock.map_or(0, |c| c());
@@ -93,7 +94,7 @@ impl Converter {
         let start = now();
         let r = self.unpack(data);
         let between = now();
-        let r = r.and_then(|_| tile(&self.raw, zoom, &mut self.work, tops));
+        let r = r.and_then(|_| tile(&self.raw, zoom, &mut self.work, extra));
         let [lines, joining, writing] = self.work.spent;
         self.spent = [between.wrapping_sub(start), now().wrapping_sub(between), lines, joining, writing];
         if r == Err(BadTile::NoRoom) || self.raw.capacity() + self.work.held() > KEEP {
@@ -565,7 +566,7 @@ fn stop_word(class: &[u8], sub: &[u8]) -> Option<Class> {
 
 type LineKey<'a> = (Class, u8, &'a str, String);
 
-fn tile(d: &[u8], zoom: u8, w: &mut Work, tops: &[(&Top, (i32, i32))]) -> Result<Vec<u8>, BadTile> {
+fn tile(d: &[u8], zoom: u8, w: &mut Work, extra: &Extra) -> Result<Vec<u8>, BadTile> {
     // In tile units. One unit is 0.4 m on the finest level and 13 m on the coarsest.
     let (tolerance, smallest) = if zoom >= 13 { (2.6, 1600.0) } else { (3.2, 5000.0) };
     let mut out = TileOut::default();
@@ -611,14 +612,19 @@ fn tile(d: &[u8], zoom: u8, w: &mut Work, tops: &[(&Top, (i32, i32))]) -> Result
                     if f.word(Key::Surface) == b"unpaved" {
                         flags |= flag::UNPAVED;
                     }
-                    if f.word(Key::Bicycle) == b"no" || matches!(f.word(Key::Access), b"no" | b"private") {
+                    // What it says about bicycles counts more than what it says about everybody.
+                    let closed = match f.word(Key::Bicycle) {
+                        b"" => matches!(f.word(Key::Access), b"no" | b"private"),
+                        b => matches!(b, b"no" | b"use_sidepath"),
+                    };
+                    if closed {
                         flags |= flag::NO_BIKES;
                     }
                     let one = f.number(Key::Oneway).unwrap_or(0.0);
                     if one != 0.0 {
                         flags |= flag::ONEWAY;
                     }
-                    w.collect(&f, &mut lines, (c, flags, "", String::new()), one < 0.0)?;
+                    w.collect_road(&f, &mut lines, (c, flags), one < 0.0, &extra.both_ways)?;
                 }
                 ("streets", 2) => {
                     let Some(c) = street(f.word(Key::Kind), &f).filter(|c| keep(*c, zoom)) else { continue };
@@ -631,7 +637,7 @@ fn tile(d: &[u8], zoom: u8, w: &mut Work, tops: &[(&Top, (i32, i32))]) -> Result
                     if back || f.yes(Key::Oneway) {
                         flags |= flag::ONEWAY;
                     }
-                    w.collect(&f, &mut lines, (c, flags, "", String::new()), back)?;
+                    w.collect_road(&f, &mut lines, (c, flags), back, &extra.both_ways)?;
                 }
                 ("street_labels", 2) => {
                     let Some(c) = street(f.word(Key::Kind), &f).filter(|c| *c != Class::Rail && keep(*c, zoom)) else { continue };
@@ -752,7 +758,7 @@ fn tile(d: &[u8], zoom: u8, w: &mut Work, tops: &[(&Top, (i32, i32))]) -> Result
         w.count(1, t);
     }
     let t = w.now();
-    for (t, at) in tops {
+    for (t, at) in &extra.tops {
         if keep(t.class, zoom) {
             let height = t.ele.map_or(String::new(), |e| format!("{e} m"));
             out.place(t.class, &t.name, &height, t.ele.unwrap_or(0).max(0) as u32, *at);
@@ -780,6 +786,60 @@ impl Work {
                 self.pts[s[0]..s[1]].reverse();
             }
             self.parts.push((id, s[0] as u32, s[1] as u32));
+        }
+        self.count(0, t);
+        Ok(())
+    }
+    /// The same for a road. The stretches of a one-way road that bicycles may ride both ways are roads of their own.
+    fn collect_road<'a>(&mut self, f: &Feature<'a, '_>, lines: &mut BTreeMap<LineKey<'a>, u32>, (c, flags): (Class, u8), turned: bool, open: &[[Pt; 2]]) -> Result<(), BadTile> {
+        let first = self.parts.len();
+        self.collect(f, lines, (c, flags, "", String::new()), turned)?;
+        if flags & flag::ONEWAY == 0 || open.is_empty() {
+            return Ok(());
+        }
+        let t = self.now();
+        for i in first..self.parts.len() {
+            let (id, from, to) = self.parts[i];
+            let found = stretches(&self.pts[from as usize..to as usize], open)?;
+            if found.is_empty() {
+                continue;
+            }
+            let next = lines.len() as u32;
+            let free = *lines.entry((c, flags & !flag::ONEWAY, "", String::new())).or_insert(next);
+            // What is open, and what is between that, one after the other. The last of them takes the place of the whole.
+            let ends = found.iter().flat_map(|f| [(f.0, id), (f.1, free)]).chain([(f32::MAX, id)]);
+            room(&mut self.pts, (to - from) as usize + 4 * found.len() + 2)?;
+            room(&mut self.parts, 2 * found.len() + 1)?;
+            let (mut j, mut at) = (from as usize, 0.0);
+            let mut start = self.pts.len();
+            self.pts.push(self.pts[j]);
+            for (end, id) in ends {
+                while j + 1 < to as usize {
+                    let (a, b) = (self.pts[j], self.pts[j + 1]);
+                    let l = a.units_to(b);
+                    if at + l > end + 0.5 {
+                        let p = a.lerp(b, ((end - at) / l).clamp(0.0, 1.0));
+                        if self.pts[self.pts.len() - 1] != p {
+                            self.pts.push(p);
+                        }
+                        break;
+                    }
+                    if self.pts[self.pts.len() - 1] != b {
+                        self.pts.push(b);
+                    }
+                    (j, at) = (j + 1, at + l);
+                }
+                if self.pts.len() - start > 1 {
+                    self.parts.push((id, start as u32, self.pts.len() as u32));
+                    let last = self.pts[self.pts.len() - 1];
+                    room(&mut self.pts, 1)?;
+                    start = self.pts.len();
+                    self.pts.push(last);
+                }
+            }
+            if let Some(p) = self.parts.pop() {
+                self.parts[i] = p;
+            }
         }
         self.count(0, t);
         Ok(())
@@ -958,6 +1018,25 @@ mod tests {
         assert_eq!((of(Class::Water).len(), of(Class::Cycleway).len(), of(Class::WaterPoint).len(), of(Class::Town).len()), (1, 1, 1, 1));
         let coarse = Tile::decode(&convert(&town(), 9).unwrap());
         assert!(coarse.features.iter().all(|f| f.class != Class::Cycleway && f.class != Class::WaterPoint));
+    }
+
+    #[test]
+    fn what_a_road_says_about_bicycles_counts_more_than_what_it_says_about_everybody() {
+        let closed = |tags: &[(&str, &str)]| {
+            let tags: Vec<_> = [("class", "minor")].iter().chain(tags).copied().collect();
+            let t = Tile::decode(&convert(&sample(&[("transportation", &[(2, &tags, &[(0, 1000), (1000, 1000)])])]), 14).unwrap());
+            t.features[0].flags & flag::NO_BIKES != 0
+        };
+        for (tags, right) in [
+            (&[][..], false),
+            (&[("access", "no")], true),
+            (&[("access", "no"), ("bicycle", "yes")], false),
+            (&[("access", "private"), ("bicycle", "designated")], false),
+            (&[("bicycle", "no")], true),
+            (&[("access", "yes"), ("bicycle", "use_sidepath")], true),
+        ] {
+            assert_eq!(closed(tags), right, "{tags:?}");
+        }
     }
 
     #[test]

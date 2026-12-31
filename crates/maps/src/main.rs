@@ -2,7 +2,7 @@
 mod unit;
 
 use library::Library;
-use maps::{convert, curl, download, has_peaks, head, heights, outline, peaks, Job, NO_ANSWER};
+use maps::{convert, curl, download, extras, head, heights, outline, Job, NO_ANSWER};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -155,9 +155,9 @@ fn get(o: &Options, words: &[String]) -> Result<(), String> {
     for (i, r) in all.iter().enumerate() {
         let n = if all.len() > 1 { format!("{}/{} ", i + 1, all.len()) } else { String::new() };
         match one(o, &l, r, &packages, threads) {
-            Ok((t, peaks)) => {
+            Ok((t, all)) => {
                 println!("{n}{}: {t}", r.name);
-                if !peaks {
+                if !all {
                     bare.push(r);
                 }
             }
@@ -171,17 +171,17 @@ fn get(o: &Options, words: &[String]) -> Result<(), String> {
             }
         }
     }
-    // The server of the peaks may have more time by now. Their packages are still here.
+    // The server of the peaks and the one-way roads may have more time by now. The packages are still here.
     bare.retain(|r| match one(o, &l, r, &packages, threads) {
         Ok((t, true)) => {
-            println!("{}: now with the names of its peaks: {t}", r.name);
+            println!("{}: now with all details: {t}", r.name);
             false
         }
         _ => true,
     });
     if !bare.is_empty() && bad.is_empty() {
         let ids: Vec<&str> = bare.iter().map(|r| r.id.as_str()).collect();
-        println!("Complete, but without the names of peaks and passes, as their server is busy: {}", ids.join(" "));
+        println!("Complete, but some names of peaks or one-way roads open to bicycles are missing, as their server is busy: {}", ids.join(" "));
         println!("To add them, run the same again later: tools/maps.sh get {}", ids.join(" "));
     }
     if !bad.is_empty() {
@@ -189,24 +189,18 @@ fn get(o: &Options, words: &[String]) -> Result<(), String> {
     }
     show(o)
 }
-/// One package. What came of it, in words, and false if the names of its peaks could not be had.
+/// One package. What came of it, in words, and false if the server of the peaks and the one-way roads did not answer.
 fn one(o: &Options, l: &Arc<Library>, r: &Region, packages: &Path, threads: usize) -> Result<(String, bool), String> {
     let region = outline(l, r)?;
     let mut said = "it was here already".to_string();
-    // The names of peaks and passes are not in the package. A map without them is a map all the same, and gets them later:
-    // then all of it is made once more. If that was interrupted, they are still here.
+    // Peaks, and one-way roads that are open to bicycles, are not in the package. A map without them is a map all the same, and
+    // gets them later: then all of it is made once more. This file says that they are missing.
     let here = l.missing(&region, 0).is_empty();
-    let (mut named, mut again) = (true, false);
-    if here && !o.update && (l.has_tops(&r.id) || !has_peaks(l, &region)) {
-        match peaks(&region) {
-            // There are none.
-            Some(t) if !t.contains(&b'\t') => {}
-            Some(t) => {
-                l.save_tops(&r.id, &t)?;
-                again = true;
-            }
-            None => named = false,
-        }
+    let later = packages.join(format!("{}.later", r.id.replace('/', "+")));
+    let mut all = !later.exists();
+    let mut again = false;
+    if here && !o.update && !all {
+        again = extras(l, &region);
     }
     if o.update || !here || again {
         let head = head(&r.package_url())?;
@@ -225,14 +219,10 @@ fn one(o: &Options, l: &Arc<Library>, r: &Region, packages: &Path, threads: usiz
             p.end();
             done?;
         }
-        if !l.has_tops(&r.id) {
-            match peaks(&region) {
-                Some(t) => l.save_tops(&r.id, &t)?,
-                None => {
-                    eprintln!("  {}: the names of its peaks come later, their server is busy", r.name);
-                    named = false;
-                }
-            }
+        all = extras(l, &region);
+        if !all {
+            eprintln!("  {}: peaks and one-way roads come later, their server is busy", r.name);
+            std::fs::write(&later, "").map_err(|e| e.to_string())?;
         }
         let mut p = Progress::new(&format!("{}: converting", r.name), 0);
         let job = |update| Job { region: &region, package: &file, head: head.clone(), update, again: again && !update, index: true, threads };
@@ -254,8 +244,11 @@ fn one(o: &Options, l: &Arc<Library>, r: &Region, packages: &Path, threads: usiz
         if made.lost + made.strays > 0 {
             said += &format!("; {} tiles were damaged", made.lost + made.strays);
         }
-        if !o.keep && named {
-            let _ = std::fs::remove_file(&file);
+        if all {
+            let _ = std::fs::remove_file(&later);
+            if !o.keep {
+                let _ = std::fs::remove_file(&file);
+            }
         }
     }
     let flat: Vec<_> = l.without_heights().into_iter().filter(|s| region.squares.contains(s)).collect();
@@ -271,7 +264,7 @@ fn one(o: &Options, l: &Arc<Library>, r: &Region, packages: &Path, threads: usiz
             Err(e) => format!("; not all heights: {e}"),
         };
     }
-    Ok((said, named))
+    Ok((said, all))
 }
 
 fn show(o: &Options) -> Result<(), String> {

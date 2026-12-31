@@ -34,6 +34,7 @@ mod credentials;
 mod net;
 mod profile;
 mod region;
+mod release;
 mod pair;
 #[cfg(any(not(feature = "emulator"), feature = "bluetooth"))]
 mod phone;
@@ -89,6 +90,8 @@ pub enum Event {
     Power(Power),
     Fix(Fix),
     Net(NetEvent),
+    /// The newest release is on the storage chip, to be installed.
+    Release(web_page::Upload),
     Sensor(SensorEvent),
     /// The co-processor's clock.
     Clock(u32),
@@ -172,6 +175,7 @@ fn main() {
     // SAFETY: the description is part of the program and ends with a zero.
     let version = unsafe { std::ffi::CStr::from_ptr((*esp_app_get_description()).version.as_ptr()) }.to_string_lossy();
     log!("velo-rs {version} starting: {why}");
+    log!("{}", velo_core::release::MARK);
     // SAFETY: the random number generator, as a name for this start.
     HUB.version(format!("{version} (start {:08x})", unsafe { esp_random() }));
     HUB.program(&version, updates::update_key());

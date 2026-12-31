@@ -7,7 +7,7 @@ impl App<'_> {
         let ours: u64 = s.maps.iter().map(|m| m.bytes).sum();
         let used = s.total.saturating_sub(s.free);
         let mut v = vec![
-            row("Used", format!("{} of {}", size(used), size(s.total)), Kind::Progress(used as f32 / s.total.max(1) as f32), Act::None),
+            row("Used", say!("{} of {}", size(used), size(s.total)), Kind::Progress(used as f32 / s.total.max(1) as f32), Act::None),
             row("Free", size(s.free), Kind::Info, Act::None),
             row("Maps", size(ours), Kind::Go, Act::Open(Page::Maps)),
         ];
@@ -15,7 +15,7 @@ impl App<'_> {
             v.push(row("Stock maps", size(s.stock_maps.iter().map(|m| m.1).sum()), Kind::Go, Act::Open(Page::StockMaps)));
         }
         self.paragraph(&mut v, "Files of the stock firmware. Only its maps can be deleted here.");
-        v.extend(s.stock.iter().map(|f| row(&f.name, format!("{} file{}, {}", f.files, if f.files == 1 { "" } else { "s" }, size(f.bytes)), Kind::Info, Act::None)));
+        v.extend(s.stock.iter().map(|f| row(&f.name, if f.files == 1 { say!("1 file, {}", size(f.bytes)) } else { say!("{} files, {}", f.files, size(f.bytes)) }, Kind::Info, Act::None)));
         v
     }
     pub(super) fn cable_page(&self) -> Vec<Row> {
@@ -45,22 +45,22 @@ impl App<'_> {
         let on = self.wifi != Wifi::Off;
         let mut v = vec![row("Wi-Fi", "", Kind::Switch(on), Act::WifiSwitch)];
         if let Wifi::Failed(why) = &self.wifi {
-            self.paragraph(&mut v, &if self.again.is_some() { format!("{why}. Trying again…") } else { why.clone() });
+            self.paragraph(&mut v, &if self.again.is_some() { say!("{}. Trying again…", why) } else { why.clone() });
         }
         match &self.wifi {
             Wifi::Scanning => v.push(text("Looking for networks…")),
-            Wifi::Joining(n) => v.push(text(format!("Joining {n}…"))),
+            Wifi::Joining(n) => v.push(text(say!("Joining {}…", n))),
             _ if on && self.networks.is_empty() => v.push(text("No networks found.")),
             _ => {}
         }
         if on {
             for (i, n) in self.networks.iter().enumerate() {
                 let here = matches!(&self.wifi, Wifi::Online(o) if *o == n.name);
-                v.push(row(&n.name, if here { "Connected" } else { "" }, Kind::Signal(n.bars, n.locked), Act::Join(i)));
+                v.push(row("", if here { "Connected" } else { "" }, Kind::Signal(n.bars, n.locked), Act::Join(i)).named(&n.name));
             }
         }
         if let Some((n, _)) = &self.known {
-            v.push(row("Forget network", n.clone(), Kind::Button(true), Act::Forget));
+            v.push(row("Forget network", "", Kind::Button(true), Act::Forget).reads(n));
         }
         v
     }
@@ -82,8 +82,8 @@ impl App<'_> {
     pub(super) fn web_page(&self) -> Vec<Row> {
         let mut v = vec![switch("Web page", self.web_page_on(), Act::Toggle(Setting::WebPage))];
         if let Some(a) = &self.arriving {
-            let left = a.minutes.map_or(String::new(), |m| format!(", {m} min"));
-            v.push(row("Receiving", format!("{}%{left}", a.percent()), Kind::Progress(a.percent() as f32 / 100.0), Act::None));
+            let left = a.minutes.map_or(String::new(), |m| say!(", {} min", m));
+            v.push(row("Receiving", format!("{}{left}", crate::units::percent(a.percent())), Kind::Progress(a.percent() as f32 / 100.0), Act::None));
         }
         if self.web_page_on() {
             match (&self.web_at, &self.wifi) {
@@ -100,7 +100,7 @@ impl App<'_> {
                     v.push(info(&format!("/{code}"), String::new()));
                     self.paragraph(&mut v, "The browser warns the first time. Check the address, then continue.");
                     if !self.visitors.is_empty() {
-                        v.push(text(format!("Used by {}", self.visitors.join(", "))));
+                        v.push(text(say!("Used by {}", self.visitors.join(", "))));
                     }
                     v.push(button("Change code", true, Act::NewCode));
                 }
@@ -115,13 +115,14 @@ impl App<'_> {
     pub(super) fn about_page(&self) -> Vec<Row> {
         let mut v = vec![head(&format!("vélo-rs {}", self.version))];
         self.paragraph(&mut v, "Map, navigation and ride computer, in Rust.");
+        v.push(self.update_row());
         v.push(head("Maps"));
-        self.paragraph(&mut v, &format!("{} {} contributors (ODbL). Time zones: timezone-boundary-builder", CREDIT[0], CREDIT[1]));
+        self.paragraph(&mut v, &say!("{} {} contributors (ODbL). Time zones: timezone-boundary-builder", CREDIT[0], CREDIT[1]));
         self.paragraph(&mut v, &crate::heights::CREDIT.join(" "));
         v.push(head("Typefaces and icons"));
         self.paragraph(&mut v, "Inter and Barlow (SIL OFL). Material Symbols (Apache 2.0)");
         if let Some((a, b)) = self.meter.free {
-            v.push(info("Free memory", format!("{a} + {b} KB")));
+            v.push(info("Free memory", say!("{} + {} KB", a, b)));
         }
         v.push(go("Start over", String::new(), Page::StartOver));
         v

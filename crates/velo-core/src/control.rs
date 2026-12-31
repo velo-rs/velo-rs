@@ -8,6 +8,7 @@ use crate::dev::Setting;
 use crate::faces::Box4;
 use crate::home::ground;
 use crate::icons::{self, Icon, Size};
+use crate::lang::{sense, tr};
 use crate::pages::Page;
 use crate::raster::{mix, Canvas, P};
 use crate::ride::Stage;
@@ -259,10 +260,11 @@ impl<'a> App<'a> {
     /// What is written on its button. Some names are too long for one.
     fn label(&self, item: Item) -> &'static str {
         match item {
-            Item::Quiet => "DND",
-            Item::Mark => "Mark",
-            Item::WholeRoute => "Route",
-            _ => self.name_of(item),
+            Item::Quiet => tr("DND"),
+            Item::Mark => sense("Mark", "button"),
+            Item::WholeRoute => sense("Route", "button"),
+            // Some have a shorter name here than elsewhere.
+            _ => sense(self.name_of(item), "button"),
         }
     }
     /// What the manual calls it.
@@ -417,22 +419,29 @@ mod tests {
     fn every_name_fits_its_button() {
         let mut app = App::new(alloc::vec![], None);
         app.control_full = true;
-        for stage in [Stage::Waiting, Stage::Going, Stage::Paused] {
-            app.ride.stage = stage;
-            let mut named = 0;
-            for (i, item) in app.items().into_iter().enumerate() {
-                let Some((x, y, w, h)) = app.button(i) else { continue };
-                let name = app.label(item);
-                assert!(Size::Large.has(app.describe(item).0), "{name}");
-                assert!(!name.is_empty() && app.fonts.small.width(name) <= w - 4, "{name}");
-                assert!(NAME + app.fonts.small.height <= h - LINE + 2);
-                // The finger finds it where it is drawn.
-                let a = app.area(i);
-                assert!(a.0 <= x && a.1 <= y && x + w <= a.0 + a.2 && y + h <= a.1 + a.3, "{name}");
-                named += 1;
+        let mut bad = alloc::collections::BTreeSet::new();
+        for language in 0..crate::lang::LANGUAGES.len() as u8 {
+            app.set_opt(crate::setup::Opt::Language, language);
+            for stage in [Stage::Waiting, Stage::Going, Stage::Paused] {
+                app.ride.stage = stage;
+                let mut named = 0;
+                for (i, item) in app.items().into_iter().enumerate() {
+                    let Some((x, y, w, h)) = app.button(i) else { continue };
+                    let name = app.label(item);
+                    assert!(Size::Large.has(app.describe(item).0), "{name}");
+                    if name.is_empty() || app.fonts.small.width(name) > w - 4 {
+                        bad.insert(alloc::format!("{}: {name}, {} of {}", crate::lang::code(), app.fonts.small.width(name), w - 4));
+                    }
+                    assert!(NAME + app.fonts.small.height <= h - LINE + 2);
+                    // The finger finds it where it is drawn.
+                    let a = app.area(i);
+                    assert!(a.0 <= x && a.1 <= y && x + w <= a.0 + a.2 && y + h <= a.1 + a.3, "{name}");
+                    named += 1;
+                }
+                assert_eq!(named, app.items().len() - 2, "all but the brightness and its sun");
             }
-            assert_eq!(named, app.items().len() - 2, "all but the brightness and its sun");
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// Pulled up again it fills the screen, and goes down in the same two steps.

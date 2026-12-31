@@ -1,0 +1,167 @@
+# Texts of the sources that stay English in every language: names, and what no rider sees. One on each line, ⏎ for a new line.
+
+# Names of apps on the iPhone
+Airmail
+Alipay
+Bluesky
+DingTalk
+Discord
+Douyin
+Element
+Facebook
+Fastmail
+Feishu
+Gmail
+Google Calendar
+Google Chat
+Instagram
+KakaoTalk
+Mastodon
+Messenger
+NetEase Mail
+Outlook
+Proton Mail
+QQ Mail
+Reddit
+Signal
+Slack
+Snapchat
+Spark
+Strava
+Teams
+Telegram
+Threads
+Threema
+TikTok
+Viber
+WeChat
+WeCom
+Weibo
+WhatsApp
+WhatsApp Business
+Xiaohongshu
+Yahoo Mail
+YouTube
+
+# Names of languages, letters and sources
+Copernicus EU-DEM, USGS SRTM and others
+Deutsch
+Elevation: Terrain Tiles on AWS,
+English
+Français
+GitHub
+Inter and Barlow (SIL OFL). Material Symbols (Apache 2.0)
+Italiano
+Map: OpenFreeMap
+NotoColorEmoji
+NotoSansCJKsc-Regular
+Regions: Geofabrik
+
+# Made up for the demo
+Cadence 1203
+Paris
+Pedals 77
+Route du Col
+Rue Haute
+Strap 4821
+Wheel 09
+
+# For developers
+a message is cut: {} | {} ({})
+asking {:.1}, first {:.1}, rest {:.1}, handing on {:.1}; processor: fetching {:.1}, converting {:.1};
+Below
+control centre
+Delete log?
+Demo: a made-up ride up to Alpe d'Huez instead of the GPS
+Enter
+Every
+Frame rate
+Incomplete screen
+Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec
+last frame: draw {:.1} ms, send {:.1} ms⏎{}⏎free memory: {a} KB internal, {b} KB external, {} bytes of stack⏎of it, in KB: {}⏎running for {} s, power {:?}, light {} (sensor {})
+Log deleted.
+Log to storage
+Map, GPS and touch
+map: collect {:.1}, areas {:.1}, hills {:.1}, roads {:.1}, route {:.1}, names {:.1} ms
+memory: {fast} KB internal, never less than {least}; {slow} KB external, largest piece {piece}; {}; stack never used: main {}{}; power {:?}, battery {:?}
+no map page is left
+pages are piling up
+pairing question
+Redraw non-stop
+requests are piling up
+riding page {} of {}
+Screen unavailable
+scrolled beyond the end
+select, input
+switching off?
+the distance makes no sense
+the iPhone was to be quiet
+the page that is shown does not exist
+the scale is out of range
+the setup does not come back as it was
+thumb off
+Tone
+too many profiles or pages
+update confirmation
+waiting {:.1}, converting {:.1} ({:.1} MB: unpacking {:.1}, shapes {:.1}, joining {:.1}, output {:.1}), writing {:.1}; stacks left {} and {}
+web page on with Wi-Fi off
+Wi-Fi on while the unit is off
+{:.1} fps now
+{:.1} fps possible
+{:.1} m/s, no course
+{} + {} KB
+{} page
+{} sats, hdop {:.1}
+{} shapes with {} points
+{} x {} km
+
+# Between programs, and in the log
+, it has forgotten the unit
+404 Not Found
+422 Unprocessable Content
+<p><a href="log">Log of the unit</a></p>⏎
+a loose contact
+Accept-Encoding
+all saved
+already finished
+an outline
+bad address
+bad name
+Cache-Control: no-store⏎X-Content-Type-Options: nosniff⏎X-Frame-Options: DENY⏎Referrer-Policy: no-referrer⏎Cross-Origin-Resource-Policy: same-origin⏎Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'⏎
+Connection: close⏎
+Connection: keep-alive⏎
+Content-Type
+drawing letters
+If-Range
+it starts at byte {from}, not at {had}
+it was declined on the unit
+looking for a place
+maps: {files} from a computer, {mb:.1} MB in {took:.1} s: {:.2} MB/s; waiting for it {waited:.1}, storing {:.1}
+new map
+new region
+no password
+nobody said yes on the unit
+not all of it arrived
+not everything was saved
+not understood
+nothing yet
+only to be read
+power off
+Range
+sent on too often
+stock files
+The
+the list of regions
+the page differs from the offer
+the page is there until it is closed: the storage chip is not available
+the page of {version} is stored
+the power is gone
+the space is full; the edge is left out
+the storage chip
+too many open files
+Unsupported input
+velo-rs build: developer
+velo-rs build: standard
+velo-rs release 1
+velo-rs upload 1⏎{path}⏎{size}⏎
+with changes

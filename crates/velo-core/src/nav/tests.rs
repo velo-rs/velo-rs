@@ -623,3 +623,15 @@ fn a_route_that_passes_its_start_again_is_joined_where_the_rider_is() {
     assert!(lost(&s) < 5, "{}", lost(&s));
     assert!((s.last().unwrap().remaining - 3500.0).abs() < 30.0, "{:?}", s.last());
 }
+
+#[test]
+fn a_way_from_here_begins_at_its_start() {
+    // On to where one can turn round, and back past here on the other side of the street.
+    let line = [(0.0, 0.0), (400.0, 0.0), (400.0, 12.0), (-3000.0, 12.0)];
+    let mut n = Navigator::new(route(&line, &[]));
+    n.begin_here(at(0.0, 11.0));
+    let s = *n.status().unwrap();
+    assert!(s.state == State::On && s.along < 1.0, "{s:?}");
+    let s = ride(&mut n, &[(0.0, 4.0), (390.0, 4.0)]);
+    assert!(s.iter().all(|s| s.state == State::On && !s.backwards), "nobody has to turn round before that");
+}

@@ -5,6 +5,7 @@
 # PLAIN=8280 offers the port that the web page had before it was encrypted, which leads to the one it has now.
 # MON=7100 offers the emulator's own console there: "info registers -a" says where both processors are.
 # GDB=7200 is the port for a debugger, after "gdbserver tcp:0.0.0.0:7002" in that console.
+# If WORK_DIR has a folder github, tools/fake_github.py offers it to the unit as the newest release.
 # An update to a version with the same page layout ends in "Panic handler entered multiple times": the emulator goes on with
 # its translation of the old program. The unit has no such thing. Say "one-insn-per-tb on" in the console, and it starts.
 # usage: tools/emulate.sh BACKUP.bin OTADATA.bin FIRMWARE.bin WORK_DIR [SECONDS]
@@ -16,7 +17,9 @@ if [ -z "$KEEP" ]; then # KEEP=1 restarts with the flash as the last run left it
   dd if="$3" of="$W/flash.bin" bs=4096 seek=$((0x7f0000 / 4096)) conv=notrunc status=none
   dd if="$2" of="$W/flash.bin" bs=4096 seek=$((0xd000 / 4096)) conv=notrunc status=none
 fi
+[ ! -d "$W/github" ] || cp "$(dirname "$0")/fake_github.py" "$W/"
 docker run --rm --name velo-rs-emulator-${PORT:-8180} -p 127.0.0.1:${PORT:-8180}:8080 ${PLAIN:+-p 127.0.0.1:$PLAIN:8081} ${NRF:+-p 127.0.0.1:$NRF:7000} ${MON:+-p 127.0.0.1:$MON:7001} ${GDB:+-p 127.0.0.1:$GDB:7002} -v "$W":/emu velo-rs-emulator:9.2.2-20261109 sh -c "
+  $([ ! -d "$W/github" ] || echo "python3 -I /emu/fake_github.py /emu/github &")
   timeout ${5:-20} /opt/qemu/bin/qemu-system-xtensa -nographic ${REBOOT:--no-reboot} \
     ${MON:+-chardev socket,id=look,host=0.0.0.0,port=7001,server=on,wait=off -mon chardev=look,mode=readline} \\
     $([ -z "$NRF$MON" ] || echo "-serial mon:stdio") ${NRF:+-serial tcp:0.0.0.0:7000,server=on,wait=off} \\

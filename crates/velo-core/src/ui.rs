@@ -2,6 +2,7 @@
 //! it. All state that is not hardware lives here, so the unit and the simulator behave the same. The drawing is
 //! in `faces` and `pages`, the riding in `guide`.
 use crate::heights::{Heights, Sheet};
+use crate::lang::tr;
 use crate::units::passed;
 use crate::control;
 use crate::downloads::{Arriving, Auxiliary, Getting};
@@ -27,12 +28,14 @@ use crate::pages::{Open, Page, TITLE_H};
 use crate::raster::{Canvas, P};
 use crate::record::Recorder;
 use crate::regions::{Outline, Region};
+use crate::release::News;
 use crate::render::{MapRenderer, View};
 use crate::ride::{Ride, Stage};
 use crate::sensors::Sensors;
 use crate::route::Route;
 use crate::setup::Setup;
 use crate::storage::Storage;
+use crate::training::Number;
 use crate::theme::Theme;
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec::Vec};
 
@@ -142,6 +145,7 @@ pub enum Ask {
     StartRide,
     GoOn,
     TurnRoute,
+    SkipStop,
     Wifi,
     Web,
     Saver,
@@ -152,6 +156,7 @@ impl Ask {
             Ask::StartRide => "Start",
             Ask::GoOn => "Resume",
             Ask::TurnRoute => "Reverse",
+            Ask::SkipStop => "Skip",
             Ask::Wifi | Ask::Web => "Wi-Fi",
             Ask::Saver => "Turn on",
         }
@@ -167,6 +172,8 @@ pub(crate) struct Own {
 
 pub struct App<'a> {
     pub(crate) map: MapRenderer<'a>,
+    pub(crate) ridden: crate::ridden::Ridden<'a>,
+    pub(crate) adding: crate::ridden::Adding,
     pub nav: Option<Navigator>,
     /// Name of the route on the storage chip, with "<" before it if ridden backwards.
     pub(crate) route_name: String,
@@ -295,6 +302,11 @@ pub struct App<'a> {
     /// The regions still to be looked at for newer maps.
     pub(crate) updates: VecDeque<String>,
     pub(crate) auxiliary: Option<Auxiliary>,
+    /// Whether this program takes the releases from the internet. One that is signed with another key cannot.
+    pub releases: bool,
+    pub(crate) news: News,
+    /// Why there is no update, for the page.
+    pub(crate) news_note: Option<String>,
     /// When the screen was drawn last.
     pub(crate) drawn_at: u32,
     /// When to go on with the download of a region that was interrupted.
@@ -354,6 +366,8 @@ impl<'a> App<'a> {
     pub fn new(maps: impl Into<Atlas<'a>>, route: Option<Route>) -> Self {
         let mut a = Self {
             map: MapRenderer::new(maps),
+            ridden: Default::default(),
+            adding: Default::default(),
             nav: route.map(Navigator::new),
             route_name: String::new(),
             lean: Default::default(),
@@ -441,6 +455,9 @@ impl<'a> App<'a> {
             arriving: None,
             updates: VecDeque::new(),
             auxiliary: None,
+            releases: true,
+            news: News::Nothing,
+            news_note: None,
             drawn_at: 0,
             resume_at: None,
             whole_size: None,
@@ -505,6 +522,9 @@ impl<'a> App<'a> {
             self.brightness = self.brightness_now();
         }
         self.settings.toggle(which);
+        if which == Setting::Ridden {
+            self.ridden_switched();
+        }
         if which == Setting::Sound {
             // So that one hears what it is about.
             self.play(crate::sound::Sound::Tap);
@@ -582,7 +602,7 @@ impl<'a> App<'a> {
             wifi: self.wifi_wanted,
             lean: self.lean as u8,
             recent: self.goals.recent.clone(),
-            heading: self.heading_somewhere(),
+            heading: self.still_to_come(),
             clock: self.clock.known,
             phone: self.phone.known.clone(),
         }
@@ -625,7 +645,7 @@ impl<'a> App<'a> {
         let c = self.config();
         if c != self.saved {
             self.saved = c.clone();
-            self.send(Request::Save(c));
+            self.send(Request::Save(Box::new(c)));
         }
     }
     /// Hands over the maps on the storage chip, freshly opened.
@@ -711,7 +731,7 @@ impl<'a> App<'a> {
         self.finder.forget();
         self.route_name.clear();
         // Nor is the place gone on to that was the goal before a restart.
-        self.goals.waiting = false;
+        self.goals.waiting = 0;
         self.save_settings();
         self.dirty = true;
     }
@@ -780,14 +800,15 @@ impl<'a> App<'a> {
         let whole = self.getting.as_ref().map_or("null".into(), |g| {
             let w = &g.w;
             let minutes = g.minutes.map_or("null".into(), |m| format!("{m}"));
-            format!("{{\"id\":{:?},\"name\":{:?},\"part\":[{},{}],\"kb\":[{},{}],\"squares\":[{},{}],\"peaks\":{},\"relief\":[{},{}],\"minutes\":{minutes}}}", w.id, w.name, w.part.0, w.part.1, w.kb.0, w.kb.1, w.squares.0, w.squares.1, w.peaks, w.relief.0, w.relief.1)
+            format!("{{\"id\":{:?},\"name\":{:?},\"part\":[{},{}],\"kb\":[{},{}],\"squares\":[{},{}],\"details\":{},\"relief\":[{},{}],\"minutes\":{minutes}}}", w.id, w.name, w.part.0, w.part.1, w.kb.0, w.kb.1, w.squares.0, w.squares.1, w.details, w.relief.0, w.relief.1)
         });
         let asked = self.whole_size.as_ref().map_or("null".into(), |(id, r)| match r {
             Ok(n) => format!("[{id:?},{n}]"),
             Err(why) => format!("[{id:?},{why:?}]"),
         });
         format!(
-            "{{\"online\":{},\"developer\":{},\"demo\":{},\"progress\":{progress},\"arriving\":{arriving},\"fetching\":{},\"waiting\":[{}],\"whole\":{whole},\"size\":{asked},\"heights\":{},\"updates\":{},\"battery\":{}}}",
+            "{{\"language\":{:?},\"online\":{},\"developer\":{},\"demo\":{},\"progress\":{progress},\"arriving\":{arriving},\"fetching\":{},\"waiting\":[{}],\"whole\":{whole},\"size\":{asked},\"heights\":{},\"updates\":{},\"battery\":{}}}",
+            crate::lang::code(),
             matches!(self.wifi, Wifi::Online(_)),
             crate::dev::ENABLED,
             self.in_demo(),
@@ -924,6 +945,7 @@ impl<'a> App<'a> {
                 }
             }
             NetEvent::Say(t) => self.say(&t, now),
+            NetEvent::Release(r) => self.on_release(r),
             NetEvent::Letters(d) => self.on_letters(d, now),
             NetEvent::Storage(s) => {
                 let letters = self.letters_here();
@@ -942,6 +964,7 @@ impl<'a> App<'a> {
                     self.maps_of = version;
                     self.send(Request::OpenMaps);
                 }
+                self.add_ridden();
                 // The demo may have been uploaded just now.
                 let there = self.storage.iter().flat_map(|s| &s.routes).any(|r| r.name == DEMO_MAP);
                 if there && self.own.is_some() && self.nav.is_none() {
@@ -951,6 +974,7 @@ impl<'a> App<'a> {
             NetEvent::Places(l) => self.storage.iter_mut().for_each(|s| s.places = Some(l.clone())),
             NetEvent::Route(name, r) => self.on_route(name, r, now),
             NetEvent::Story(name, r) => self.on_story(name, r),
+            NetEvent::Ridden { left, new } => self.on_ridden(left, new, now),
             // It may come too late.
             NetEvent::Demo(r) => {
                 match r {
@@ -961,7 +985,8 @@ impl<'a> App<'a> {
             }
             NetEvent::MapGap(id, square) => self.on_map_gap(id, square),
             NetEvent::Way(id, r) => {
-                if let Some(r) = self.on_way_there(id, r, now) {
+                let other = self.on_way_there(id, r, now).and_then(|r| self.on_early(id, r));
+                if let Some(r) = other {
                     self.on_way(id, r, now);
                 }
             }
@@ -1023,7 +1048,7 @@ impl<'a> App<'a> {
             _ if self.consent.is_some() => "update confirmation".into(),
             _ if self.phone.compare.is_some() => "pairing question".into(),
             _ if self.leaving.is_some() => "switching off?".into(),
-            Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_)) => "keyboard".into(),
+            Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Enter(..) | Page::Find(_)) => "keyboard".into(),
             Some(p) => kind(format!("{p:?}")),
             None if self.control => "control centre".into(),
             None => format!("riding page {} of {}", self.at + 1, self.setup.profile().pages.len()),
@@ -1119,6 +1144,7 @@ impl<'a> App<'a> {
     /// There is none left: whatever can be read again goes.
     pub fn save_memory(&mut self) {
         self.map.forget();
+        self.ridden.forget();
         self.dirty = true;
     }
     pub fn set_scale(&mut self, mpp: f32) {
@@ -1149,7 +1175,7 @@ impl<'a> App<'a> {
         let all = match self.pages.last() {
             _ if self.control => return "control centre".into(),
             Some(o) => format!("{:?}", o.page),
-            None => format!("{} page", self.page().title()),
+            None => say!("{} page", self.page().title()),
         };
         all.split(['(', '{']).next().unwrap_or("").trim().into()
     }
@@ -1171,11 +1197,13 @@ impl<'a> App<'a> {
         must(self.wifi != Wifi::Off || !self.web_page_on(), "web page on with Wi-Fi off")?;
         must(self.wifi == Wifi::Off || self.charge.is_none(), "Wi-Fi on while the unit is off")?;
         let fits = |a: &Alert| {
-            let room = if a.ask.is_some() { crate::faces::ASK_YES.0 - crate::faces::STRIP.0 - 18 } else { crate::faces::STRIP_ROOM };
+            let room = if a.ask.is_some() { crate::faces::ASK_ROOM } else { crate::faces::STRIP_ROOM };
             let lines = a.lines.len() <= crate::faces::STRIP_LINES && a.lines.iter().all(|l| self.fonts.mixed().width(l) <= room);
             lines && self.fonts.mixed().width(&a.title) <= room && self.fonts.small.width(&a.line) <= room
         };
-        must(self.alert.as_ref().is_none_or(fits), "a message is cut")?;
+        if let Some(a) = self.alert.as_ref().filter(|a| !fits(a)) {
+            return Err(format!("a message is cut: {} | {} ({})", a.title, a.line, crate::lang::code()));
+        }
         let hushed = self.settings.on(Setting::Quiet) || !self.has_phone();
         must(!hushed || self.alert.as_ref().is_none_or(|a| a.phone.is_none()), "the iPhone was to be quiet")?;
         if let Some(o) = self.pages.last() {
@@ -1226,7 +1254,7 @@ impl<'a> App<'a> {
     }
     /// A line of text over the map for a few seconds.
     pub fn say(&mut self, text: &str, now: u32) {
-        self.message = Some((text.into(), now));
+        self.message = Some((tr(text).into(), now));
         self.dirty = true;
     }
 
@@ -1411,8 +1439,9 @@ impl<'a> App<'a> {
     fn hold(&mut self, now: u32) {
         let v = self.view();
         let under = self.gesture.as_ref().map_or(Zone::Done, |g| if g.zone == Zone::Foot { self.under(g.from) } else { g.zone });
+        let browses = matches!(self.pages.last().map(|o| &o.page), Some(Page::Browse));
         let Some(g) = self.gesture.as_mut() else { return };
-        if g.moved || passed(now, g.began) < HOLD_MS || !self.pages.is_empty() || self.control {
+        if g.moved || passed(now, g.began) < HOLD_MS || !(self.pages.is_empty() || browses) || self.control {
             return;
         }
         match under {
@@ -1441,7 +1470,7 @@ impl<'a> App<'a> {
             return if matches!(self.hit_control(p), control::Hit::Brightness(_)) { Zone::Slider } else { Zone::Control };
         }
         match self.pages.last() {
-            Some(Open { page: Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_), .. }) => Zone::Keys,
+            Some(Open { page: Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Enter(..) | Page::Find(_), .. }) => Zone::Keys,
             Some(Open { page: Page::Browse | Page::WayMap, .. }) if p.y < crate::buttons::BAR as f32 => Zone::Map,
             Some(Open { page: Page::Arrange(_), .. }) if p.y >= 30.0 => self.touch_arrange(p),
             Some(_) if p.y < 30.0 => Zone::Edge,
@@ -1477,6 +1506,7 @@ impl<'a> App<'a> {
         let naming = matches!(page, Page::Name(_));
         let route = if let Page::RenameRoute(n, _) = page { Some(n.clone()) } else { None };
         let place = if let Page::NamePlace(p, _) = page { Some(*p) } else { None };
+        let number = if let Page::Enter(n, _) = page { Some(*n) } else { None };
         let seeking = matches!(page, Page::Find(_));
         let Some(k) = page.keyboard() else { return };
         match typed {
@@ -1495,8 +1525,16 @@ impl<'a> App<'a> {
                 let name = k.text.clone();
                 self.name_place(place.unwrap_or_default(), &name);
             }
+            Typed::Join if number.is_some() => {
+                let (n, v) = (number.unwrap_or(Number::Heart), k.text.parse().ok());
+                self.set_number(n, v);
+                self.back(false);
+            }
             Typed::Join if naming => {
-                self.setup.profile_mut().name = crate::setup::cut(&k.text);
+                // One of ours that was left as it is goes on being ours, in every language.
+                if k.text != crate::setup::profile_name(&self.setup.profile().name) {
+                    self.setup.profile_mut().name = crate::setup::cut(&k.text);
+                }
                 self.back(false);
             }
             Typed::Join => {
@@ -1721,14 +1759,14 @@ impl<'a> App<'a> {
     fn draw_update(&self, c: &mut Canvas, th: &Theme, percent: u8) {
         let f = &self.fonts;
         c.clear(th.panel);
-        f.title.draw_centred(c, 120, 96, "Update", th.panel_text);
+        f.title.draw_centred(c, 120, 96, tr("Update"), th.panel_text);
         let writing = percent >= 100;
-        f.text.draw_centred(c, 120, 138, if writing { "Installing…" } else { "Receiving…" }, th.panel_dim);
+        f.text.draw_centred(c, 120, 138, tr(if writing { "Installing…" } else { "Receiving…" }), th.panel_dim);
         c.round_rect(30, 172, 180, 8, 4, crate::raster::mix(th.panel, th.panel_text, 6));
         c.round_rect(30, 172, (180 * percent.min(100) as i32 / 100).max(8), 8, 4, th.accent);
         if writing {
-            f.text.draw_centred(c, 120, 206, "Do not turn off the unit.", th.panel_text);
-            f.small.draw_centred(c, 120, 232, "It restarts by itself.", th.panel_dim);
+            f.text.draw_centred(c, 120, 206, tr("Do not turn off the unit."), th.panel_text);
+            f.small.draw_centred(c, 120, 232, tr("It restarts by itself."), th.panel_dim);
         }
     }
 }

@@ -3,6 +3,7 @@
 //! the riding pages, in any size, and a page of its own.
 use crate::faces::{inside, Box4};
 use crate::icons::{self, Icon, Size};
+use crate::lang::tr;
 use crate::music::{Key, Music};
 use crate::net::Request;
 use crate::pages::{button, text, Act, Page, Row, TITLE_H};
@@ -181,7 +182,7 @@ impl App<'_> {
         // How strongly something stands out from the ground, in 32nds.
         let tint = |a| mix(th.card, th.card_text, a);
         let Some(m) = &self.phone.music else {
-            let why = self.no_music();
+            let why = tr(self.no_music());
             let (room, mid) = (w >= f.small.width(why) + 8, h / 2);
             if h >= 60 || !room {
                 icons::draw(c, Icon::Music, if h >= 60 { Size::Large } else { Size::Normal }, w / 2, if room { mid - 12 } else { mid }, tint(12));

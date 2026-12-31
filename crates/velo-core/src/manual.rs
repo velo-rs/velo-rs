@@ -190,6 +190,7 @@ fn every_option_is_in_it_where_it_is_on_the_unit() {
                 Row::Opt(o, _) => Some(o.name()),
                 Row::Switch(n, ..) => Some(*n),
                 Row::Zone => Some("Time zone"),
+                Row::Number(n, _) => Some(n.name()),
                 Row::Head(_) | Row::Sets => None,
             })
             .collect();
@@ -492,6 +493,29 @@ fn the_tones_are_those_in_it() {
         }
     }
     assert!(left.is_empty() && Sound::TurnNow.tones() == [Sound::Turn.tones()[0]; 2]);
+}
+
+#[test]
+fn the_zones_are_those_in_it() {
+    use crate::training::Number;
+    let mut all = rows(chapter("Setting your zones")).into_iter();
+    for n in Number::ALL {
+        for (i, name) in n.zones().iter().enumerate() {
+            let r = all.next().unwrap();
+            assert_eq!(r[0], format!("{} {name}", i + 1));
+            // Just inside and just outside, in thousandths of the number.
+            let edge = r[1].chars().filter(char::is_ascii_digit).collect::<String>().parse::<u16>().unwrap() * 10;
+            let (inside, outside) = match r[1].split(' ').next().unwrap() {
+                "Below" => (edge - 1, edge),
+                "From" => (edge, edge - 1),
+                "Up" => (edge, edge + 1),
+                "Above" => (edge + 1, edge),
+                other => panic!("{other}"),
+            };
+            assert_eq!((n.zone(1000, inside).0, n.zone(1000, outside).0 == i), (i, false), "{r:?}");
+        }
+    }
+    assert!(all.next().is_none());
 }
 
 #[test]

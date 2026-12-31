@@ -56,6 +56,11 @@ fn links(b: &Found, need: Need) -> Tile {
     t
 }
 
+/// About how much memory it takes to work out the roads of a tile, together with the tile. Measured with the maps of whole regions.
+fn takes(t: &Tile) -> usize {
+    t.features.iter().filter(|f| f.flags & flag::LABEL == 0).map(|f| 200 + 32 * t.ring(f.rings.0).len()).sum()
+}
+
 impl<'m, 'a> Shelf<'m, 'a> {
     pub fn new(maps: &'m Atlas<'a>, room: Room) -> Self {
         Shelf { maps, room, ticket: Default::default(), visited: 0, gap: None, kept: Vec::new(), rough: false, larger: false }
@@ -120,11 +125,16 @@ impl<'m, 'a> Shelf<'m, 'a> {
             return if MISSED.load(Relaxed) == missed { Ok(None) } else { Err(TOO_LITTLE) };
         };
         // While it is worked out, a tile takes several times its size. If that is not there, others would get nothing.
-        if (self.room)() <= SPARE + b.len() * if need == Need::All { 14 } else { 3 } {
+        if (self.room)() <= SPARE + b.len() * if need == Need::All { 6 } else { 3 } {
             return Err(TOO_LITTLE);
         }
         let t = if self.rough { links(&b, if self.larger { need } else { Need::All }) } else if need == Need::All { Tile::decode_roads(&b) } else { only(&b, need) };
         drop(b);
+        // With every footpath the roads take far more than the tile, and how much depends on them: half of a tile may be houses
+        // and water.
+        if need == Need::All && !self.rough && (self.room)() <= (SPARE + takes(&t)).saturating_sub(t.bytes()) {
+            return Err(TOO_LITTLE);
+        }
         let mut r = Roads::default();
         r.rough = self.rough;
         r.add(at, t, if self.rough { Need::All } else { need }, None).ok_or(TOO_LITTLE)?;

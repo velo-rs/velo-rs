@@ -1,11 +1,10 @@
 //! Peaks and passes, which Geofabrik's packages do not have. OpenStreetMap's query service gives them for a whole
 //! region at once, as a small table: a few dozen bytes for each.
-use crate::geo::{Pt, Rect};
+use crate::extras::{area, form};
+use crate::geo::{Pt, Rect, WORLD_BITS};
 use crate::map::{Class, EXTENT_BITS};
-use crate::geo::WORLD_BITS;
 use alloc::{format, string::String, vec::Vec};
 
-pub const SERVER: &str = "https://overpass-api.de/api/interpreter";
 /// Two with the same name this near to each other are one: the saddle, and the highest point of the road over it.
 const SAME: f32 = 400.0;
 
@@ -22,14 +21,9 @@ pub struct Top {
 
 /// What to ask for, as the body of a form.
 pub fn question(b: Rect) -> String {
-    let ((n, w), (s, e)) = (Pt::new(b.x0, b.y0).to_lat_lon(), Pt::new(b.x1, b.y1).to_lat_lon());
-    let area = format!("({s:.3},{w:.3},{n:.3},{e:.3})");
+    let area = area(b);
     let q = format!("[out:csv(::lat,::lon,\"natural\",\"mountain_pass\",\"ele\",\"name\";false;\"\t\")][timeout:25];(node[natural~\"^(peak|volcano|saddle)$\"][name]{area};node[mountain_pass=yes][name]{area};);out;");
-    let mut o = String::from("data=");
-    for c in q.bytes() {
-        if c.is_ascii_alphanumeric() { o.push(c as char) } else { o += &format!("%{c:02X}") }
-    }
-    o
+    form(&q)
 }
 
 /// One line of the answer.

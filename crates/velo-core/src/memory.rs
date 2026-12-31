@@ -28,8 +28,17 @@ impl User {
     }
 }
 
-static CLAIMS: [AtomicUsize; USERS] = [const { AtomicUsize::new(0) }; USERS];
-static HOLDS: [AtomicUsize; USERS] = [const { AtomicUsize::new(0) }; USERS];
+/// What everybody has asked for, and what they have already.
+struct Shares {
+    claims: [AtomicUsize; USERS],
+    holds: [AtomicUsize; USERS],
+}
+impl Shares {
+    const fn new() -> Self {
+        Self { claims: [const { AtomicUsize::new(0) }; USERS], holds: [const { AtomicUsize::new(0) }; USERS] }
+    }
+}
+static SHARES: Shares = Shares::new();
 
 /// The most that a way has ever needed: 80 km through a large city.
 pub const FOR_A_WAY: usize = 1400 << 10;
@@ -164,51 +173,66 @@ pub fn patient(wait: Wait, mut take: impl FnMut() -> bool) -> Result<(), NoRoom>
 }
 
 /// Someone who needs a lot, for as long as this lives.
-pub struct Claim(User);
+pub struct Claim(&'static Shares, User);
 impl Drop for Claim {
     fn drop(&mut self) {
-        CLAIMS[self.0 as usize].store(0, Relaxed);
-        HOLDS[self.0 as usize].store(0, Relaxed);
+        self.0.set(self.1, 0, 0);
+    }
+}
+impl Shares {
+    fn set(&self, u: User, claim: usize, holds: usize) {
+        self.holds[u as usize].store(holds, Relaxed);
+        self.claims[u as usize].store(claim, Relaxed);
+    }
+    fn claim(&'static self, u: User, bytes: usize) -> Claim {
+        self.set(u, bytes, 0);
+        Claim(self, u)
+    }
+    /// What someone was promised and has not taken yet.
+    fn owed(&self, u: User) -> usize {
+        let least = if u == User::Map { FOR_THE_MAP } else { 0 };
+        self.claims[u as usize].load(Relaxed).max(least).saturating_sub(self.holds[u as usize].load(Relaxed))
+    }
+    fn left(&self, u: User, free: usize) -> usize {
+        let first = |o: &User| (*o as usize) < u as usize || *o == User::Map && u != User::Map;
+        let promised: usize = User::ALL.iter().filter(|o| first(o)).map(|o| self.owed(*o)).sum();
+        free.saturating_sub(promised + OTHERS)
+    }
+    fn waits(&self, u: User) -> bool {
+        [User::Way, User::Update].iter().any(|o| (*o as usize) < u as usize && self.claims[*o as usize].load(Relaxed) > 0)
+    }
+    fn table(&self) -> String {
+        let mut o = String::new();
+        for u in User::ALL {
+            let (c, h) = (self.claims[u as usize].load(Relaxed), self.holds[u as usize].load(Relaxed));
+            if c.max(h) > 0 {
+                let of = if c > 0 { format!(" of {}", c >> 10) } else { String::new() };
+                o += &format!("{}{} {}{of}", if o.is_empty() { "" } else { ", " }, u.name(), h >> 10);
+            }
+        }
+        o
     }
 }
 #[must_use]
 pub fn claim(u: User, bytes: usize) -> Claim {
-    HOLDS[u as usize].store(0, Relaxed);
-    CLAIMS[u as usize].store(bytes, Relaxed);
-    Claim(u)
+    SHARES.claim(u, bytes)
 }
 /// Says how much of its claim someone has taken by now.
 pub fn holds(u: User, bytes: usize) {
-    HOLDS[u as usize].store(bytes, Relaxed);
-}
-
-/// What someone was promised and has not taken yet.
-fn owed(u: User) -> usize {
-    let least = if u == User::Map { FOR_THE_MAP } else { 0 };
-    CLAIMS[u as usize].load(Relaxed).max(least).saturating_sub(HOLDS[u as usize].load(Relaxed))
+    SHARES.holds[u as usize].store(bytes, Relaxed);
 }
 /// How much of the `free` memory someone may still take: not what was promised to those who are more important, and not
 /// what the map needs for a single picture.
 pub fn left(u: User, free: usize) -> usize {
-    let first = |o: &User| (*o as usize) < u as usize || *o == User::Map && u != User::Map;
-    let promised: usize = User::ALL.iter().filter(|o| first(o)).map(|o| owed(*o)).sum();
-    free.saturating_sub(promised + OTHERS)
+    SHARES.left(u, free)
 }
 /// Whether `u` has to wait with whatever can wait: someone more important needs the memory for a moment.
 pub fn waits(u: User) -> bool {
-    [User::Way, User::Update].iter().any(|o| (*o as usize) < u as usize && CLAIMS[*o as usize].load(Relaxed) > 0)
+    SHARES.waits(u)
 }
 /// Who has what, for the log and the developer page.
 pub fn table() -> String {
-    let mut o = String::new();
-    for u in User::ALL {
-        let (c, h) = (CLAIMS[u as usize].load(Relaxed), HOLDS[u as usize].load(Relaxed));
-        if c.max(h) > 0 {
-            let of = if c > 0 { format!(" of {}", c >> 10) } else { String::new() };
-            o += &format!("{}{} {}{of}", if o.is_empty() { "" } else { ", " }, u.name(), h >> 10);
-        }
-    }
-    o
+    SHARES.table()
 }
 
 #[cfg(test)]
@@ -263,14 +287,16 @@ mod tests {
     #[test]
     fn what_was_promised_is_not_given_to_others() {
         const KB: usize = 1 << 10;
-        // Other tests draw maps at the same time, so that one's part is not looked at closely here.
-        let map = || owed(User::Map);
+        // A list of its own: other tests look for ways and draw maps at the same time.
+        static S: Shares = Shares::new();
+        let (left, waits) = (|u, free| S.left(u, free), |u| S.waits(u));
+        let holds = |u: User, n| S.holds[u as usize].store(n, Relaxed);
         assert_eq!(left(User::Map, 3000 * KB), 2750 * KB);
-        let way = claim(User::Way, 1400 * KB);
+        let way = S.claim(User::Way, 1400 * KB);
         assert!(waits(User::Map) && waits(User::Download) && !waits(User::Way));
         // A download does not take from the way, but the way from a download.
-        let get = claim(User::Download, 1800 * KB);
-        assert!(left(User::Way, 3000 * KB) + map() >= 2700 * KB);
+        let get = S.claim(User::Download, 1800 * KB);
+        assert_eq!(left(User::Way, 3000 * KB), 3000 * KB - OTHERS - FOR_THE_MAP);
         drop(get);
         assert_eq!(left(User::Map, 3000 * KB), 1350 * KB);
         // It has taken a part, which is therefore no longer free either.
@@ -280,7 +306,7 @@ mod tests {
         holds(User::Way, 1900 * KB);
         assert_eq!(left(User::Map, 1000 * KB), 750 * KB);
         assert_eq!(left(User::Map, 100 * KB), 0);
-        assert!(table().starts_with("way 1900 of 1400"));
+        assert!(S.table().starts_with("way 1900 of 1400"));
         drop(way);
         assert!(!waits(User::Map) && left(User::Map, 3000 * KB) == 2750 * KB);
     }

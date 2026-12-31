@@ -1,4 +1,5 @@
 //! Distances, heights and times the way the rider wants to read them.
+use crate::lang::num;
 use alloc::{format, string::String};
 
 const MILE: f32 = 1609.344;
@@ -42,7 +43,7 @@ impl Units {
         if self.miles {
             return match m / MILE {
                 d if d < 0.1 => format!("{} ft", libm::roundf(m / FOOT / 50.0) * 50.0),
-                d if d < 10.0 => format!("{d:.1} mi"),
+                d if d < 10.0 => format!("{} mi", num(d, 1)),
                 d => format!("{d:.0} mi"),
             };
         }
@@ -51,20 +52,20 @@ impl Units {
             let step = if m < 250.0 { 10.0 } else { 50.0 };
             format!("{} m", libm::roundf(m / step) * step)
         } else if m < 10_000.0 {
-            format!("{:.1} km", m / 1000.0)
+            format!("{} km", num(m / 1000.0, 1))
         } else {
             format!("{:.0} km", m / 1000.0)
         }
     }
     /// A length to one decimal: of a route, of a ride.
     pub fn length(&self, m: f32) -> String {
-        format!("{:.1} {}", m / self.long(), self.km())
+        format!("{} {}", num(m / self.long(), 1), self.km())
     }
     pub fn height(&self, m: f32) -> String {
         format!("{:.0} {}", self.up(m), self.m())
     }
     pub fn speed(&self, mps: f32) -> String {
-        format!("{:.1} {}", self.hourly(mps), self.kmh())
+        format!("{} {}", num(self.hourly(mps), 1), self.kmh())
     }
     /// The time of day, from seconds since midnight.
     pub fn clock(&self, s: u32) -> String {
@@ -78,6 +79,11 @@ impl Units {
     }
 }
 
+/// So many of a hundred, as the language writes it.
+pub fn percent(n: impl core::fmt::Display) -> String {
+    say!("{}%", n)
+}
+
 /// Milliseconds from `then` to `now`, on a clock that begins again after 49 days. Events carry the time at which
 /// they happened, so one can be a little older than what has been seen already: that is no time at all, not
 /// 49 days.
@@ -88,7 +94,7 @@ pub fn passed(now: u32, then: u32) -> u32 {
 /// How long something will take, roughly.
 pub fn about(seconds: f32) -> String {
     let m = libm::roundf(seconds.clamp(60.0, 3.5e6) / 60.0) as u32;
-    if m < 60 { format!("{m} min") } else { format!("{} h {:02}", m / 60, m % 60) }
+    if m < 60 { say!("{} min", m) } else { format!("{} h {:02}", m / 60, m % 60) }
 }
 /// How long something took: "4:07", and "1:04:07" from an hour on.
 pub fn span(ms: u32) -> String {

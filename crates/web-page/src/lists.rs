@@ -1,5 +1,6 @@
 //! What the page gets to read: lists of what is there, as JSON.
 use super::*;
+use velo_core::training::{Number, Numbers};
 
 /// Text as a JSON string.
 fn quoted(t: &str) -> String {
@@ -69,7 +70,7 @@ pub(super) fn describe(o: Out, s: &velo_core::storage::Storage) -> std::fmt::Res
     o.write_str(",\"routes\":")?;
     list(o, &s.routes, |o, r| write!(o, "{{\"name\":{},\"km\":{:.1},\"climb\":{}}}", quoted(&r.name), r.km, r.climb.map_or("null".into(), |c| format!("{c:.0}"))))?;
     o.write_str(",\"rides\":")?;
-    list(o, &s.rides, |o, r| write!(o, "{{\"name\":{},\"bytes\":{},\"km\":{:.1},\"seconds\":{},\"climb\":{:.0}}}", quoted(&r.name), r.bytes, r.metres / 1000.0, r.moving_ms / 1000, r.climbed))?;
+    list(o, &s.rides, |o, r| write!(o, "{{\"name\":{},\"day\":{},\"bytes\":{},\"km\":{:.1},\"seconds\":{},\"climb\":{:.0}}}", quoted(&r.name), quoted(&velo_core::totals::day(r)), r.bytes, r.metres / 1000.0, r.moving_ms / 1000, r.climbed))?;
     o.write_str(",\"regions\":")?;
     list(o, &s.regions, |o, r| {
         let goes = s.sum(&r.id).map_or(0, |x| x.goes);
@@ -100,13 +101,16 @@ pub(super) fn words_json() -> String {
         let items = a.items.iter().filter_map(|i| match i {
             Item::Head(n) => Some(format!("{{\"head\":{}}}", quoted(n))),
             Item::Opt(o, ..) => Some(format!("{{\"opt\":{}}}", *o as u8)),
+            Item::Number(n, _) => Some(format!("{{\"number\":{}}}", *n as u8)),
             Item::Switch(n, s, ..) => velo_core::dev::PROFILE.contains(s).then(|| format!("{{\"name\":{},\"bit\":{}}}", quoted(n), *s as u8)),
             _ => None,
         });
         format!("{{\"name\":{},\"items\":{}}}", quoted(a.name), list(items, |i| i))
     });
     format!(
-        "{{\"tones\":{},\"options\":{},\"areas\":{areas},\"mine\":{},\"actions\":{},\"slots\":{},\"keySets\":{},\"map\":{},\"usual\":{},\"least\":[{},{}],\"figures\":{},\"groups\":{},\"pages\":{},\"profiles\":{},\"most\":[{},{},{},{MAX_CELLS}]}}",
+        "{{\"numbers\":{},\"climbs\":{},\"tones\":{},\"options\":{},\"areas\":{areas},\"mine\":{},\"actions\":{},\"slots\":{},\"keySets\":{},\"map\":{},\"usual\":{},\"least\":[{},{}],\"figures\":{},\"groups\":{},\"pages\":{},\"profiles\":{},\"most\":[{},{},{},{MAX_CELLS}]}}",
+        list(Number::ALL, |n| format!("{{\"name\":{},\"unit\":{},\"help\":{},\"range\":{:?}}}", quoted(n.name()), quoted(n.unit()), quoted(n.help()), <[u16; 2]>::from(n.range()))),
+        list([velo_core::story::CLIMBS, velo_core::story::CLIMBS_HELP], quoted),
         list(0..TONES, |t| quoted(velo_core::sound::Sound::of(t).unwrap_or(""))),
         list(Opt::ALL, |o| format!("{{\"name\":{},\"choices\":{},\"help\":{},\"mine\":{}}}", quoted(o.name()), list(o.choices(), |c| quoted(c)), quoted(o.help()), o.mine())),
         velo_core::arrange::MINE,
@@ -128,6 +132,12 @@ pub(super) fn words_json() -> String {
         setup::MAX_PAGES,
         setup::MAX_NAME
     )
+}
+
+pub(super) fn language_json(o: Out) -> std::fmt::Result {
+    write!(o, "{{\"code\":{},\"texts\":", quoted(velo_core::lang::code()))?;
+    list(o, velo_core::lang::all(), |o, (english, other)| write!(o, "[{},{}]", quoted(english), quoted(other)))?;
+    o.write_char('}')
 }
 
 fn squares_json(o: Out, v: &[(u32, u32)]) -> std::fmt::Result {
@@ -165,17 +175,27 @@ pub(super) fn outline_json(o: Out, x: &Outline) -> std::fmt::Result {
 }
 
 /// All about a ride. Its way is drawn as a line on nothing: no map comes from anywhere, and no place goes there.
-pub(super) fn story_json(t: &fit::Story) -> String {
+pub(super) fn story_json(t: &fit::Story, numbers: &Numbers) -> String {
     let u = velo_core::units::Units::default();
     let list = |v: &[String]| format!("[{}]", v.iter().map(|t| quoted(t)).collect::<Vec<_>>().join(","));
-    let all: Vec<String> = velo_core::story::figures(t, &u).into_iter().flatten().map(|(n, t)| list(&[n.into(), t])).collect();
+    let pairs = |v: Vec<Vec<(&'static str, String)>>| v.into_iter().flatten().map(|(n, t)| list(&[n.into(), t])).collect::<Vec<_>>().join(",");
+    let (all, climbs) = (pairs(velo_core::story::figures(t, &u)), pairs(velo_core::story::climbs(t)));
+    // The name of each group, and its zones with the time in them and how long the bar is.
+    let zones: Vec<String> = velo_core::story::zones(t, numbers).into_iter().map(|(name, z)| {
+        let z: Vec<String> = z.iter().map(|(n, t, part)| format!("[{},{},{part:.3}]", quoted(n), quoted(t))).collect();
+        format!("[{},[{}]]", quoted(name), z.join(","))
+    }).collect();
     // What the columns are, then a line for each.
     let [far, time, fast, up] = velo_core::story::lap_heads(&u);
-    let laps: Vec<String> = core::iter::once(["Lap".into(), far, time, fast, up]).chain(velo_core::story::laps(t, &u)).map(|l| list(&l)).collect();
+    let bodies = velo_core::story::lap_bodies(t);
+    let more = core::iter::once(velo_core::story::LAP_BODY.map(String::from)).filter(|_| !bodies.is_empty()).chain(bodies.iter().cloned());
+    let laps: Vec<String> = core::iter::once(["Lap".into(), far, time, fast, up]).chain(velo_core::story::laps(t, &u))
+        .zip(more.map(Vec::from).chain(core::iter::repeat(vec![])))
+        .map(|(l, m)| list(&[&l[..], &m].concat())).collect();
     let p = &t.ridden.pts;
     let (x0, y0) = (p.iter().map(|p| p.x).min().unwrap_or(0), p.iter().map(|p| p.y).min().unwrap_or(0));
     let k = p.first().map_or(1.0, |p| p.metres_per_unit());
     let way: Vec<String> = p.iter().map(|p| format!("{:.0},{:.0}", (p.x - x0) as f32 * k, (p.y - y0) as f32 * k)).collect();
     let heights: Vec<String> = t.ridden.ele.iter().map(|e| format!("{}", e / 10)).collect();
-    format!("{{\"figures\":[{}],\"laps\":[{}],\"way\":[{}],\"heights\":[{}]}}", all.join(","), laps.join(","), way.join(","), heights.join(","))
+    format!("{{\"figures\":[{all}],\"zones\":[{}],\"climbs\":[{climbs}],\"laps\":[{}],\"way\":[{}],\"heights\":[{}]}}", zones.join(","), laps.join(","), way.join(","), heights.join(","))
 }

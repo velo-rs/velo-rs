@@ -13,6 +13,7 @@ use crate::geo::Pt;
 use crate::map::{flag, others, Class, Tile, EXTENT_BITS};
 use crate::memory::{room, NoRoom};
 use crate::mvt::Joiner;
+use crate::roads::Crossing;
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -209,10 +210,71 @@ impl Overview {
         Ok(out)
     }
 
+    /// A road that goes over the edge of a finer tile at a flat angle is cut off at two different places there, as each tile
+    /// has its own drawing of it. Finds the other half for ends that touch no other end.
+    fn halves(&self, touches: &mut Vec<Touch>) -> Result<(), NoRoom> {
+        let border = self.finer() as i32 * TILE;
+        // Which edge, where on it, and what goes over it there.
+        let mut ends: Vec<(i32, i32, Crossing, u32, u8)> = Vec::new();
+        let mut known = touches.iter().peekable();
+        for (k, end) in (0..self.lines.len() as u32).flat_map(|k| [(k, 0), (k, 1)]) {
+            // Where the halves lie beside each other for a while, each ends somewhere on the other one.
+            let mut alone = true;
+            while let Some(t) = known.next_if(|t| (t.line, t.end) == (k, end)) {
+                alone &= t.at == 2;
+            }
+            let p = self.end(k as usize, end);
+            let (sideways, up) = (p.x % TILE == 0, p.y % TILE == 0);
+            if !alone || sideways == up || p.x <= 0 || p.y <= 0 || p.x >= border || p.y >= border {
+                continue;
+            }
+            let (l, near) = (self.line(k as usize), |q: &&Pt| (q.x - p.x).abs() + (q.y - p.y).abs() > 10);
+            let q = if end == 0 { l.iter().find(near).or(l.last()) } else { l.iter().rev().find(near).or(l.first()) };
+            let Some(c) = q.and_then(|q| Crossing::new(self.lines[k as usize].class, 0, (q.x - p.x, q.y - p.y), sideways)) else { continue };
+            room(&mut ends, 1)?;
+            ends.push(if sideways { (p.x, p.y, c, k, end) } else { (-p.y, p.x, c, k, end) });
+        }
+        ends.sort_unstable_by_key(|e| (e.0, e.1, e.3, e.4));
+        // The nearest ones first.
+        let mut pairs: Vec<(i32, u32, u32)> = Vec::new();
+        for (i, a) in ends.iter().enumerate() {
+            for (j, b) in ends.iter().enumerate().skip(i + 1).take_while(|(_, b)| b.0 == a.0 && b.1 - a.1 <= a.2.reach) {
+                if a.2.goes_on(&b.2, (b.1 - a.1) as f32) {
+                    room(&mut pairs, 1)?;
+                    pairs.push((b.1 - a.1, i as u32, j as u32));
+                }
+            }
+        }
+        pairs.sort_unstable();
+        let sorted = touches.len();
+        for (_, i, j) in pairs {
+            let (a, b) = (ends[i as usize], ends[j as usize]);
+            // An edge of 0 says that it is taken: there is none, as nothing on the outermost ones is here.
+            if a.0 == 0 || b.0 == 0 {
+                continue;
+            }
+            (ends[i as usize].0, ends[j as usize].0) = (0, 0);
+            for (a, b) in [(a, b), (b, a)] {
+                let from = touches[..sorted].partition_point(|t| (t.line, t.end) < (a.3, a.4));
+                let mut its = touches[from..sorted].iter_mut().take_while(|t| (t.line, t.end) == (a.3, a.4));
+                match its.find(|t| t.other == b.3) {
+                    Some(t) => t.at = b.4,
+                    None => {
+                        room(touches, 1)?;
+                        touches.push(Touch { line: a.3, end: a.4, other: b.3, at: b.4 });
+                    }
+                }
+            }
+        }
+        touches.sort_unstable_by_key(|t| (t.line, t.end));
+        Ok(())
+    }
+
     /// Decides what is seen from where. `close`: also which footpaths and the like link roads close up.
     fn choose(&mut self, close: bool) -> Result<(), NoRoom> {
         let (n, rules) = (self.lines.len(), self.rules);
-        let touches = self.touches()?;
+        let mut touches = self.touches()?;
+        self.halves(&mut touches)?;
         // Ends that belong together get the same place, so that the pieces can be joined.
         for t in touches.iter().filter(|t| t.at < 2 && t.other < t.line) {
             let p = self.end(t.other as usize, t.at);
@@ -605,13 +667,17 @@ mod tests {
 
     /// One tile of the overview, about 25 m to a hundred steps of the detailed ones, from roads given in steps of those.
     fn made(roads: &[Road], close: bool) -> (Tile, Vec<Vec<u8>>) {
+        drawn(roads, close, |_, _| 0)
+    }
+    /// The same, with each tile drawing the roads so many steps lower than they are: by its column and its row.
+    fn drawn(roads: &[Road], close: bool, lower: impl Fn(i32, i32) -> i32) -> (Tile, Vec<Vec<u8>>) {
         let grids = [Grid { zoom: 14, x0: 8000, y0: 5600, cols: 4, rows: 4 }, Grid { zoom: 12, x0: 2000, y0: 1400, cols: 1, rows: 1 }];
         let mut fine: Vec<Vec<u8>> = (0..16)
             .map(|i| {
                 let mut t = TileOut::default();
                 for (c, f, p) in roads {
                     // With the overlap that the tiles have.
-                    let p: Vec<(i32, i32)> = p.iter().map(|p| (p.0 - i % 4 * TILE, p.1 - i / 4 * TILE)).collect();
+                    let p: Vec<(i32, i32)> = p.iter().map(|p| (p.0 - i % 4 * TILE, p.1 - i / 4 * TILE + lower(i % 4, i / 4))).collect();
                     for w in p.windows(2) {
                         if let Some((a, b)) = within(Pt::new(w[0].0, w[0].1), Pt::new(w[1].0, w[1].1)) {
                             t.line(*c, *f, "", "", &[(a.x, a.y), (b.x, b.y)]);
@@ -636,6 +702,20 @@ mod tests {
     /// The lines of one class, with whether they are among the long ones.
     fn seen(t: &Tile, c: Class) -> Vec<(bool, (i16, i16), (i16, i16))> {
         t.features.iter().filter(|f| f.class == c).map(|f| (f.flags & flag::MAIN != 0, t.ring(f.rings.0)[0], *t.ring(f.rings.0).last().unwrap())).collect()
+    }
+
+    #[test]
+    fn a_lane_over_an_edge_at_a_flat_angle_is_one_lane() {
+        // 2.5 km, over the edge between two rows of tiles in the middle. One step up or down is fifty along the edge.
+        let lane: Road = (Class::Minor, 0, &[(3300, 4036), (9300, 4156)]);
+        for lower in [0, 1, -1] {
+            let (t, _) = drawn(&[lane], false, |_, row| if row == 1 { lower } else { 0 });
+            let v = seen(&t, Class::Minor);
+            assert!(v.len() == 1 && v[0].0, "{lower}: {v:?}");
+        }
+        // Two lanes that end at the edge far from each other stay two, and too short to be seen from far away.
+        let (t, _) = made(&[(Class::Minor, 0, &[(3300, 4036), (6100, 4096)]), (Class::Minor, 0, &[(6700, 4096), (9300, 4156)])], false);
+        assert!(seen(&t, Class::Minor).iter().all(|s| !s.0));
     }
 
     #[test]

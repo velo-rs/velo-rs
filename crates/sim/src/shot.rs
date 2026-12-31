@@ -1,5 +1,6 @@
 //! One screen as a picture: `sim shot DATA.vpak OUT.png [options]`. The options bring the unit to where it shows that screen.
 use crate::*;
+use velo_core::training::Number;
 use velo_core::{ancs::News, ant::Air, cells::Cells, dev::FrameTimes, figures::Figure, phone::PhoneEvent, sensors::Pretend, setup::{page_idea, DataPage}};
 
 /// Sensors that are not there: those of Bluetooth and those of ANT+.
@@ -14,6 +15,10 @@ pub fn shot(a: &Args, u: &mut Unit) -> Result<(), String> {
     let page = page_named(a, app);
     connections(a, app, now)?;
     fields(a, app)?;
+    // In another language: "--language 1" is German, 2 French, 3 Italian.
+    if let Some(n) = a.num("--language") {
+        app.set_opt(velo_core::setup::Opt::Language, n as u8);
+    }
     state(a, app, now);
     open(a, app, page, now);
     let now = pick(a, app, now);
@@ -21,6 +26,7 @@ pub fn shot(a: &Args, u: &mut Unit) -> Result<(), String> {
     let now = press(a, app, now)?;
     phone(a, app, now);
     letters(a, app, now);
+    release(a, app, now);
     for _ in 0..3 {
         let t = frame(&mut u.app, &mut u.px, now);
         u.app.on_frame(FrameTimes { draw_us: t, send_us: 0, free: None }, now);
@@ -143,6 +149,8 @@ fn page_named(a: &Args, app: &App) -> Option<Page> {
         Some("profiles") => Some(Page::Profiles),
         Some("newprofile") => Some(Page::NewProfile),
         Some("area") => Some(Page::Area(a.num("--n").unwrap_or(0.0) as usize)),
+        Some("number") => Some(Page::Number(Number::ALL[a.num("--n").unwrap_or(0.0) as usize % 2])),
+        Some("enter") => Some(Page::Enter(Number::ALL[a.num("--n").unwrap_or(0.0) as usize % 2], Box::new(velo_core::keyboard::Keyboard::number(a.get("--typed").unwrap_or(""), Number::ALL[a.num("--n").unwrap_or(0.0) as usize % 2])))),
         Some("choice") => Some(Page::Choice(velo_core::setup::Opt::ALL[a.num("--n").unwrap_or(0.0) as usize])),
         Some("buttons") => Some(Page::Buttons),
         Some("buttonsets") => Some(Page::ButtonSets),
@@ -164,6 +172,7 @@ fn page_named(a: &Args, app: &App) -> Option<Page> {
         Some("startover") => Some(Page::StartOver),
         Some("name") => Some(Page::Name(Box::new(velo_core::keyboard::Keyboard::name("Road")))),
         Some("rides") => Some(Page::Rides),
+        Some("totals") => Some(Page::Totals),
         Some("endride") => Some(Page::EndRide),
         Some("place") => app.shown_place().map(Page::Place),
         Some("saved") => saved(a).map(|p| Page::Saved(p.0)),
@@ -185,8 +194,25 @@ fn page_named(a: &Args, app: &App) -> Option<Page> {
         Some("developer") => Some(Page::Developer),
         Some("web") => Some(Page::Web),
         Some("about") => Some(Page::About),
+        Some("update") => Some(Page::Update),
         Some("password") => Some(Page::Password(Box::new(velo_core::keyboard::Keyboard::new("Home")))),
         _ => None,
+    }
+}
+/// The newest release: `--release VERSION` as it is offered, `--release-asks` with the question, `--release-at PERCENT` on its way.
+fn release(a: &Args, app: &mut App, now: u32) {
+    use velo_core::{net::NetEvent, nrf::{Button, Press}, release::Release};
+    let Some(version) = a.get("--release") else { return };
+    app.on_net(NetEvent::Release(Ok(Box::new(Release { version: version.into(), image: 3_480_000, signature: [0; 64], page: 210_000 }))), now);
+    app.on_fix(velo_core::nmea::Fix::default(), now);
+    let at = a.num("--release-at");
+    if a.has("--release-asks") || at.is_some() {
+        app.want_release(now);
+    }
+    if let Some(p) = at {
+        app.on_button(Button::Right, Press::Click, now + 1000);
+        app.tick(now + 1100);
+        app.on_net(NetEvent::Progress { done: p as usize * 37, total: 3700, bytes: 0 }, now + 1200);
     }
 }
 /// Wi-Fi, the web page, and maps that a computer is sending.
@@ -237,6 +263,10 @@ fn state(a: &Args, app: &mut App, now: u32) {
         if let Some((title, artist)) = a.get("--music").and_then(|m| m.split_once('|')) {
             app.on_phone(PhoneEvent::Music(Some(Box::new(velo_core::music::Music { title: title.into(), artist: artist.into(), playing: !a.has("--still"), place: 83_000, rate: 0, length: Some(214_000), volume: Some(63), keys: None }))), now);
         }
+    }
+    // The highest heart rate and the threshold power: "--numbers 187,245".
+    for (n, v) in Number::ALL.into_iter().zip(a.get("--numbers").unwrap_or("").split(',')) {
+        app.set_number(n, v.parse().ok());
     }
     if a.has("--quiet") {
         app.set(velo_core::dev::Setting::Quiet, true);
@@ -305,7 +335,31 @@ fn pick(a: &Args, app: &mut App, mut now: u32) -> u32 {
             app.look_for(w);
         }
         for name in core::iter::once("").chain(a.get("--pick").unwrap_or("").split(';')) {
-            if !name.is_empty() {
+            if name == "Map" {
+                // The picture that opens it is only there once the page has been drawn.
+                app.open_page(Page::WayMap);
+            } else if let Some(p) = [("@navigation", Page::Route), ("@tools", Page::Tools)].into_iter().find(|p| p.0 == name) {
+                // Pages of a ride, which are opened from elsewhere.
+                app.open_page(p.1);
+            } else if name == "@ride" {
+                // Along the way to the next stop.
+                let way = app.way().map_or(vec![], |n| n.route.pts.clone());
+                for w in way.windows(2) {
+                    let n = (w[0].units_to(w[1]) * w[0].metres_per_unit() / 8.0).max(1.0) as usize;
+                    for i in 1..=n {
+                        let fix = Fix { pos: Some(w[0].lerp(w[1], i as f32 / n as f32)), speed_mps: 8.0, course: Some(velo_core::geo::bearing(w[0], w[1])), sats: 9, hdop: 1.0, ..Default::default() };
+                        now += 1000;
+                        app.on_fix(fix, now);
+                        app.tick(now + 100);
+                        let asked: Vec<Request> = std::iter::from_fn(|| app.next_request()).filter(library::desk::Desk::takes).collect();
+                        for r in asked {
+                            let mut answers = vec![];
+                            desk.answer(r, &mut |_| Err("no network".into()), |e| answers.push(e));
+                            answers.into_iter().for_each(|e| app.on_net(e, now));
+                        }
+                    }
+                }
+            } else if !name.is_empty() {
                 for _ in 0..20 {
                     if let Some((x, y)) = app.place_of(name) {
                         app.on_touch(&[(x, y)], now);
@@ -314,7 +368,9 @@ fn pick(a: &Args, app: &mut App, mut now: u32) -> u32 {
                     }
                     (0..9).for_each(|i| app.on_touch(&[(100, 280 - i * 12)], now + i as u32 * 15));
                     app.on_touch(&[], now + 140);
-                    now += 1000;
+                    // A tap while it still moves would only stop it.
+                    (2..20).for_each(|i| app.tick(now + i * 100));
+                    now += 2000;
                 }
             }
             for _ in 0..6 {

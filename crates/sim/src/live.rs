@@ -273,6 +273,7 @@ pub fn run(file: Option<&str>, online: bool, port: u16, folder: &str, gps: impl 
                     }
                 }
                 Request::OpenMaps => app.set_maps(lib.atlas(), lib.heights()),
+                Request::OpenRidden => app.set_ridden(lib.ridden()),
                 Request::WebPage(code) => say(300, NetEvent::WebPage(code.map(|_| format!("127.0.0.1:{port}/sim")))),
                 Request::PhoneAnswer(same) => iphone.answer(same),
                 Request::PhoneCall { uid, answer } => iphone.act(uid, answer),

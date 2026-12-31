@@ -5,7 +5,7 @@
 //! whoever stays about there has arrived.
 use crate::faces::STRIP_ROOM;
 use crate::geo::Pt;
-use crate::guide::{Aim, Way};
+use crate::guide::{Aim, Passing, Way};
 use crate::icons::Icon;
 use crate::nav::State;
 use crate::record::MIN_SAVE_M;
@@ -110,11 +110,23 @@ impl App<'_> {
         if self.round_over() && !was_over && !self.heads_for_place() && self.finder.told != self.nav.as_ref().map(|n| n.rounds) {
             return self.arrive(now);
         }
+        // They may come past a stop while the way to it is still looked for.
+        let heads = match &self.finder.way {
+            Some(Way { aim: Aim::Place(p, _), .. }) => Some(*p),
+            Some(_) => None,
+            None => self.finder.trip.next.as_ref().map(|n| n.0),
+        };
+        if let (Some(p), Some(at)) = (heads, self.pos) {
+            self.finder.passing.step(p.units_to(at) * at.metres_per_unit(), !self.finder.trip.ahead.is_empty());
+        }
         let Some(e) = self.end_ahead() else { return self.finder.stays = None };
-        if e.there {
+        self.finder.trip.near |= e.place && e.about();
+        if e.there && !(e.place && self.finder.trip.not_yet(e.near, e.left)) {
             return self.arrive(now);
         }
-        let (stay, slow) = (e.stay(), self.fix.speed_mps < SLOW_MPS);
+        // A rest at the stop before does not count for the next one, however near that is.
+        let past = self.finder.passing == Passing::Past && e.near < ABOUT_M && (e.ridden || self.finder.trip.ahead.is_empty());
+        let (stay, slow) = (e.stay().into_iter().chain(past.then_some(STAYS_MS)).min(), self.fix.speed_mps < SLOW_MPS);
         let stays = match self.finder.stays {
             Some((since, last)) if slow || passed(now, last) < BLINK_MS => Some((since, if slow { now } else { last })),
             _ => slow.then_some((now, now)),
@@ -136,6 +148,10 @@ impl App<'_> {
     /// The rider is there. A loop stays for another round, everything else is over.
     pub(crate) fn arrive(&mut self, now: u32) {
         let name = self.destination().unwrap_or_default();
+        if self.heads_for_place() && !self.finder.trip.ahead.is_empty() {
+            self.next_stop(now);
+            return self.tell(Icon::Finish, "Stop reached", self.fonts.small.fit(&name, STRIP_ROOM), Sound::Arrived, now);
+        }
         let (place, round) = (self.heads_for_place(), self.goes_round());
         match self.nav.as_mut().filter(|n| !place && (round || n.is_loop())) {
             Some(n) => {
@@ -149,7 +165,9 @@ impl App<'_> {
         self.tell(Icon::Finish, "Arrived", self.fonts.small.fit(&name, STRIP_ROOM), Sound::Arrived, now);
     }
     fn leave_off(&mut self) {
-        if self.heads_for_place() {
+        if self.heads_for_place() && self.pass_stop().is_some() {
+            // The next one is still to come.
+        } else if self.heads_for_place() {
             // A route that was left for it is still to be ridden.
             self.finder.end_way();
             self.save_soon();

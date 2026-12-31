@@ -4,8 +4,9 @@
 use crate::geo::Pt;
 use crate::goals::short;
 use crate::keyboard::Keyboard;
+use crate::lang::{sense, tr};
 use crate::net::Request;
-use crate::pages::{answers, go, main, row, text, two, Act, Kind, Page, Row};
+use crate::pages::{answers, go, line, main, row, text, two, Act, Kind, Page, Row};
 use crate::ui::App;
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::fmt::Write;
@@ -19,6 +20,13 @@ pub(crate) const SAME_M: f32 = 30.0;
 const HEAD: &str = "latitude,longitude,name\n";
 /// What a place is called that nobody has named.
 pub(crate) const UNNAMED: [&str; 2] = ["Place on the map", "Marked place"];
+/// Where a ride began.
+pub(crate) const BEGAN: &str = "Start";
+/// What to call a place on the screen. Only the names above and of what is looked for nearby are ours.
+pub(crate) fn place_name(n: &str) -> &str {
+    let ours = UNNAMED.contains(&n) || n == "Place" || crate::search::STOPS.iter().any(|s| s.1 == n);
+    if n == BEGAN { sense(n, "place") } else if ours { tr(n) } else { n }
+}
 
 pub(crate) fn same(a: Pt, b: Pt) -> bool {
     a.units_to(b) * a.metres_per_unit() < SAME_M
@@ -71,7 +79,7 @@ impl App<'_> {
         let all = self.saved()?;
         Some(match self.saved_at(p) {
             Some((at, n)) => two("Saved place", n.clone(), Page::Saved(*at)),
-            None if all.len() >= MOST => row("Save place", format!("{MOST} of {MOST}"), Kind::Button(false), Act::None),
+            None if all.len() >= MOST => row("Save place", say!("{} of {}", MOST, MOST), Kind::Button(false), Act::None),
             None => {
                 let name = if UNNAMED.contains(&name) { "" } else { name };
                 go("Save place", String::new(), Page::NamePlace(p, Box::new(Keyboard::place(name))))
@@ -81,7 +89,7 @@ impl App<'_> {
     pub(crate) fn saved_rows(&self, p: &Page) -> Vec<Row> {
         let (Page::Saved(at) | Page::DeletePlace(at)) = p else { return vec![] };
         let Some((at, name)) = self.saved_at(*at) else { return vec![text("Place unavailable.")] };
-        let mut v = vec![text(name)];
+        let mut v = vec![line(name.clone())];
         if let Page::DeletePlace(_) = p {
             answers(&mut v, "Cancel", "Delete place", true, Act::DeletePlace(*at));
         } else {

@@ -135,7 +135,7 @@ fn profiles_have_their_own_pages_and_switches() {
     let r = later(&mut a);
     let Some(Request::Save(c)) = r.iter().rev().find(|r| matches!(r, Request::Save(_))) else { panic!() };
     let mut b = App::new(vec![], None);
-    b.restore(c.clone());
+    b.restore(*c.clone());
     assert!(b.setup.profile().name == "Commute" && !b.settings.on(Setting::Bends) && b.settings.on(Setting::Paved));
     // Off to the file and back, on another unit.
     let mut d = riding();
@@ -362,4 +362,69 @@ fn on_a_trainer_the_unit_stays_on_and_bright() {
         assert!(s < 200 || a.backlight() == 900, "after {s} s");
     }
     assert!(!requests(&mut a).contains(&Request::SwitchOff));
+}
+
+#[test]
+fn the_numbers_for_the_zones_are_typed_by_touch_and_by_buttons() {
+    use crate::training::Number::{Heart, Power};
+    let mut a = riding();
+    a.open_page(Page::Menu);
+    choose(&mut a, "Settings", 0);
+    choose(&mut a, "Preferences", 1000);
+    choose(&mut a, "Highest heart rate", 2000);
+    // Nothing is set, and nothing asks for it.
+    assert!(a.setup.numbers == Default::default() && a.place_of("Turn off").is_none());
+    choose(&mut a, "Enter number", 5000);
+    // 1, 8, and too early to save it; then 7.
+    for (i, (x, y)) in [(40, 160), (120, 252), (200, 297)].into_iter().enumerate() {
+        tap(&mut a, x, y, 6000 + i as u32 * 300);
+    }
+    assert!(matches!(a.pages.last().unwrap().page, Page::Enter(Heart, _)) && a.setup.numbers.get(Heart).is_none());
+    tap(&mut a, 40, 252, 7000);
+    tap(&mut a, 200, 297, 7300);
+    assert!(matches!(a.pages.last().unwrap().page, Page::Number(Heart)));
+    assert_eq!(a.setup.numbers.get(Heart), Some(187));
+    assert!(a.rows(&Page::Number(Heart)).iter().any(|r| r.label == "3 Moderate" && r.value == "131 to 149 bpm"));
+    // The other one with the buttons alone: left goes on, right selects.
+    a.back(false);
+    choose(&mut a, "Threshold power", 9000);
+    a.open_page(Page::Enter(Power, Box::new(crate::keyboard::Keyboard::number("", Power))));
+    a.locked = true;
+    // The row and then the key: 2, 4, 5 and Save.
+    let (l, r) = (Button::Left, Button::Right);
+    for (i, b) in [l, r, l, r, l, r, r, r, l, r, l, l, r, l, l, r].into_iter().enumerate() {
+        a.on_button(b, Press::Click, 20_000 + i as u32 * 300);
+    }
+    assert_eq!((a.setup.numbers.get(Heart), a.setup.numbers.get(Power)), (Some(187), Some(245)));
+    // They go into the setup file, and one can be without them again.
+    assert_eq!(Setup::from_file(&a.setup_file()).unwrap().numbers, a.setup.numbers);
+    a.locked = false;
+    choose(&mut a, "Turn off", 30_000);
+    assert_eq!((a.setup.numbers.get(Heart), a.setup.numbers.get(Power)), (Some(187), None));
+}
+
+#[test]
+fn ridden_roads_are_made_ride_by_ride_while_they_are_switched_on() {
+    let mut a = app();
+    a.on_net(NetEvent::Storage(Some(stored())), 0);
+    assert!(!requests(&mut a).contains(&Request::Ridden), "off at first");
+    a.toggle(Setting::Ridden);
+    assert_eq!(requests(&mut a).into_iter().filter(|r| *r == Request::Ridden).count(), 1);
+    // The storage is looked at again before the answer comes: once is enough.
+    a.on_net(NetEvent::Storage(Some(stored())), 100);
+    assert_eq!(requests(&mut a), []);
+    a.on_net(NetEvent::Ridden { left: 2, new: true }, 200);
+    assert_eq!(requests(&mut a), [Request::OpenRidden, Request::Ridden]);
+    assert_eq!(a.message.as_ref().map(|m| &m.0[..]), Some("Reading 2 more rides"));
+    a.on_net(NetEvent::Ridden { left: 1, new: false }, 300);
+    assert_eq!(requests(&mut a), [Request::Ridden], "no new road");
+    a.on_net(NetEvent::Ridden { left: 0, new: true }, 400);
+    assert_eq!(requests(&mut a), [Request::OpenRidden]);
+    // A new ride.
+    a.on_net(NetEvent::Storage(Some(stored())), 500);
+    assert_eq!(requests(&mut a), [Request::Ridden]);
+    // Switched off meanwhile, it goes no further.
+    a.toggle(Setting::Ridden);
+    a.on_net(NetEvent::Ridden { left: 5, new: true }, 600);
+    assert_eq!(later(&mut a).into_iter().filter(|r| matches!(r, Request::Ridden | Request::OpenRidden)).count(), 0);
 }

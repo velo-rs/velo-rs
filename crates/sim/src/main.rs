@@ -10,11 +10,14 @@
 //! sim shifted DATA.vpak [--seed N] [--n N] rides on a map that is some metres off, and how the navigation copes with it
 //! sim monkey DATA.vpak [--seed N] [--steps N] [--storage FOLDER]    uses it at random and looks for faults
 //! sim fuzz DATA.vpak [--seed N] [--steps N] [--samples FOLDER]    hands damaged files to all that reads files
+//! sim effort FOLDER [--from N] [--n N] [--save OUT.fit]     the training figures of recorded rides, to compare with those of another program
+//! sim ridden RIDES FOLDER [--n N]          the roads of recorded rides, as on the unit
 //! sim bench DATA.vpak                      how long frames take here, per scale
 mod again;
 mod along;
 mod args;
 mod bench;
+mod effort;
 mod climb;
 mod far;
 mod hard;
@@ -25,6 +28,7 @@ mod live;
 mod loops;
 mod shifted;
 mod starts;
+mod stops;
 mod mapmem;
 mod ground;
 mod lean;
@@ -32,8 +36,10 @@ mod memory;
 mod monkey;
 mod pictures;
 mod real;
+mod ridden;
 mod shot;
 mod store;
+mod there;
 mod turns;
 mod ways;
 mod whole;
@@ -90,7 +96,7 @@ fn at(r: &Route, m: f32) -> (Pt, f32) {
 }
 
 /// What does as the unit does, for as long as one likes. All that they take from the memory is looked at.
-const TESTS: [&str; 18] = ["monkey", "again", "real", "turns", "fuzz", "loops", "starts", "far", "ways", "gaps", "shifted", "hard", "climb", "ride", "rode", "bends", "long", "lean"];
+const TESTS: [&str; 20] = ["monkey", "again", "real", "there", "stops", "turns", "fuzz", "loops", "starts", "far", "ways", "gaps", "shifted", "hard", "climb", "ride", "rode", "bends", "long", "lean"];
 fn main() -> Result<(), String> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let above = std::env::var("PLAIN").ok().and_then(|k| k.parse::<usize>().ok()).map(|k| k << 10);
@@ -109,11 +115,15 @@ fn run(a: &Args) -> Result<(), String> {
         "" => Err(USAGE.into()),
         // Without a map.
         "pace" => along::pace(a.word(1)?),
-        "whole" => whole::run(&a.0[1..7.min(a.0.len())], a.get("--stop").and_then(|n| n.parse().ok()), !a.has("--no-index")),
+        "whole" => whole::run(&a.0[1..8.min(a.0.len())], a.get("--stop").and_then(|n| n.parse().ok()), !a.has("--no-index")),
         "lean" => lean::run(a.word(1)?, a.0.get(2).and_then(|n| n.parse().ok()).unwrap_or(60)),
         "again" => again::run(a.seed(), a.n(40), a.num("--only").map(|n| n as u32)),
         "turns" => turns::run(&a.0),
         "real" => real::run(a.word(1)?, a.word(2)?, a.num("--from").map_or(0, |n| n as usize), a.n(1000) as usize),
+        "ridden" => ridden::run(a.word(1)?, a.word(2)?, a.n(10_000) as usize),
+        "effort" => effort::run(a.word(1)?, a.num("--from").map_or(0, |n| n as usize), a.n(10_000) as usize, a.get("--save")),
+        "stops" => stops::run(a.word(1)?, a.word(2)?, a.num("--from").map_or(0, |n| n as usize), a.n(1000) as usize),
+        "there" => there::run(a.word(1)?, a.word(2)?, a.num("--from").map_or(0, |n| n as usize), a.n(1000) as usize),
         "long" => fuzz::long(a.0.get(1).and_then(|h| h.parse().ok()).unwrap_or(72)),
         "icons" => pictures::icons(a.word(1)?, a.has("--night")),
         "takerides" => store::take_rides(a),

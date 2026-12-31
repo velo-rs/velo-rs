@@ -15,56 +15,69 @@ pub type Open<'o> = &'o mut dyn FnMut(&str, u32) -> Result<(u32, Box<dyn Arrivin
 const TRIES: u32 = 8;
 pub const STOPPED: &str = "Stopped";
 
-/// Fetches those that are missing. What breaks off goes on where it was. `each` hears how much is done, and says whether to go
-/// on; `wait` is called before another try, with how many there were.
+/// Where a file goes while it arrives.
+pub(crate) trait Taker {
+    fn bytes(&self) -> u32;
+    fn put(&mut self, d: &[u8]) -> Result<(), String>;
+    /// The server does not know about parts, and sends all of it once more.
+    fn begin_anew(&mut self) -> Result<(), String>;
+}
+
+/// Fetches those that are missing. `each` hears how much is done, and says whether to go on; `wait` is called before another
+/// try, with how many there were.
 pub fn fetch(l: &Library, faces: &[Face], open: Open, each: &mut dyn FnMut(u32) -> bool, wait: &mut dyn FnMut(u32)) -> Result<(), String> {
     let mut before = 0;
     for f in faces.iter().filter(|f| !l.has_letters(f)) {
         let mut new = l.new_letters(f)?;
-        let mut tries = 0;
-        let mut furthest = 0;
-        while new.bytes() < f.bytes {
-            let had = new.bytes();
-            if !each(before + had) {
-                return Err(STOPPED.into());
-            }
-            let r = match open(f.url, had) {
-                Ok((from, _)) if from != 0 && from != had => Err(format!("The file starts at byte {from}, expected {had}")),
-                Ok((from, mut more)) => {
-                    if from != had {
-                        new.begin_anew()?;
-                    }
-                    loop {
-                        if !each(before + new.bytes()) {
-                            return Err(STOPPED.into());
-                        }
-                        match more.next() {
-                            Ok([]) => break Ok(()),
-                            Ok(d) => new.put(d)?,
-                            Err(e) => break Err(e),
-                        }
-                    }
-                }
-                Err(e) => Err(e),
-            };
-            match r {
-                Err(e) if e == STOPPED => return Err(e),
-                _ if new.bytes() > furthest => {
-                    furthest = new.bytes();
-                    tries = 0;
-                }
-                Err(e) if tries >= TRIES => return Err(e),
-                Ok(()) if tries >= TRIES => return Err("The file is not complete".into()),
-                _ => {
-                    tries += 1;
-                    wait(tries);
-                }
-            }
-        }
+        fetch_one(f.url, f.bytes, &mut new, open, &mut |n| each(before + n), wait)?;
         new.finish()?;
         before += f.bytes;
     }
     each(before);
+    Ok(())
+}
+/// One file of this size. What breaks off goes on where it was.
+pub(crate) fn fetch_one(url: &str, size: u32, new: &mut dyn Taker, open: Open, each: &mut dyn FnMut(u32) -> bool, wait: &mut dyn FnMut(u32)) -> Result<(), String> {
+    let mut tries = 0;
+    let mut furthest = 0;
+    while new.bytes() < size {
+        let had = new.bytes();
+        if !each(had) {
+            return Err(STOPPED.into());
+        }
+        let r = match open(url, had) {
+            Ok((from, _)) if from != 0 && from != had => Err(format!("it starts at byte {from}, not at {had}")),
+            Ok((from, mut more)) => {
+                if from != had {
+                    new.begin_anew()?;
+                }
+                loop {
+                    if !each(new.bytes()) {
+                        return Err(STOPPED.into());
+                    }
+                    match more.next() {
+                        Ok([]) => break Ok(()),
+                        Ok(d) => new.put(d)?,
+                        Err(e) => break Err(e),
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        };
+        match r {
+            Err(e) if e == STOPPED => return Err(e),
+            _ if new.bytes() > furthest => {
+                furthest = new.bytes();
+                tries = 0;
+            }
+            Err(e) if tries >= TRIES => return Err(e),
+            Ok(()) if tries >= TRIES => return Err("The file is not complete".into()),
+            _ => {
+                tries += 1;
+                wait(tries);
+            }
+        }
+    }
     Ok(())
 }
 

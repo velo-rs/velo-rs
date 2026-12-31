@@ -4,12 +4,14 @@ use crate::ant;
 use crate::behind::{Behind, Car};
 use crate::bytes::{put_string, Reader};
 use crate::figures::Figure;
+use crate::lang::{num, tr};
 use crate::net::Wifi;
 use crate::nmea::Fix;
 use crate::pages::{button, go, head, info, main, row, text, Act, Kind, Page, Row};
 use crate::ui::App;
 use crate::units::passed;
 use alloc::{string::String, vec::Vec};
+use core::ops::Range;
 
 /// What a sensor measures.
 pub const HEART: u8 = 1;
@@ -186,13 +188,17 @@ struct Turns {
     /// When it last turned, and when it was last heard of.
     changed: u32,
     seen: Option<u32>,
+    /// It has stood still since then.
+    rested: bool,
     /// All turns since the connection.
     total: u32,
 }
+/// How many turns a second can be true. Whoever pedals more slowly than that is rolling, and has moved a foot.
+const CRANK: Range<f32> = 0.4..4.0;
+const WHEEL: Range<f32> = 0.0..15.0;
 impl Turns {
-    /// `round` is where the counter starts again; `unit` how many ticks its clock makes in a second; `most` how
-    /// many turns a second can be true.
-    fn take(&mut self, count: u32, time: u16, round: u32, unit: f32, most: f32, now: u32) {
+    /// `round` is where the counter starts again; `unit` how many ticks its clock makes in a second.
+    fn take(&mut self, count: u32, time: u16, round: u32, unit: f32, can: Range<f32>, now: u32) {
         let gap = self.seen.replace(now).map_or(0, |_| passed(now, self.changed));
         let Some((c, t)) = self.last else {
             (self.last, self.changed) = (Some((count, time)), now);
@@ -201,17 +207,21 @@ impl Turns {
         let (n, dt) = (count.wrapping_sub(c) & round, time.wrapping_sub(t) as f32 / unit);
         if n == 0 {
             if gap > 2_500 {
-                self.per_s = 0.0;
+                (self.per_s, self.rested) = (0.0, true);
             }
             return;
         }
         self.last = Some((count, time));
         self.changed = now;
+        let rested = core::mem::take(&mut self.rested);
         // Its clock has gone round meanwhile, or the sensor has started anew.
         let lost = gap as f32 > 65_536_000.0 / unit * 0.9;
         let v = n as f32 / dt.max(1e-3);
-        if !lost && v <= most {
-            self.per_s = v;
+        if !lost && v <= can.end {
+            // The first turn of a crank after rolling is counted from the last one before: that is the rest, not the
+            // cadence. The next one tells. A wheel that takes long for a turn is slow.
+            let rolled = can.start > 0.0 && (rested || v < can.start);
+            self.per_s = if rolled { 0.0 } else { v };
             self.total = self.total.wrapping_add(n);
         }
     }
@@ -295,11 +305,11 @@ impl Link {
                 let f = r.u8()?;
                 if f & 1 != 0 {
                     let (n, t) = (r.u32()?, r.u16()?);
-                    self.wheel.take(n, t, u32::MAX, 1024.0, 15.0, now);
+                    self.wheel.take(n, t, u32::MAX, 1024.0, WHEEL, now);
                 }
                 if f & 2 != 0 {
                     let (n, t) = (r.u16()?, r.u16()?);
-                    self.crank.take(n as u32, t, 0xffff, 1024.0, 4.0, now);
+                    self.crank.take(n as u32, t, 0xffff, 1024.0, CRANK, now);
                 }
                 ((f & 1) * SPEED) | ((f >> 1 & 1) * CADENCE)
             }
@@ -316,12 +326,12 @@ impl Link {
                 }
                 if f & 16 != 0 {
                     let (n, t) = (r.u32()?, r.u16()?);
-                    self.wheel.take(n, t, u32::MAX, 2048.0, 15.0, now);
+                    self.wheel.take(n, t, u32::MAX, 2048.0, WHEEL, now);
                     gives |= SPEED;
                 }
                 if f & 32 != 0 {
                     let (n, t) = (r.u16()?, r.u16()?);
-                    self.crank.take(n as u32, t, 0xffff, 1024.0, 4.0, now);
+                    self.crank.take(n as u32, t, 0xffff, 1024.0, CRANK, now);
                     gives |= CADENCE;
                 }
                 gives
@@ -340,8 +350,8 @@ impl Link {
         // The page; the top bit only changes back and forth. Some kinds have none.
         let page = d[0] & 0x7f;
         let mut gives = ant::gives(kind);
-        let wheel = |t: &mut Turns, i: usize| t.take(two(i + 2) as u32, two(i), 0xffff, 1024.0, 15.0, now);
-        let crank = |t: &mut Turns, i: usize| t.take(two(i + 2) as u32, two(i), 0xffff, 1024.0, 4.0, now);
+        let wheel = |t: &mut Turns, i: usize| t.take(two(i + 2) as u32, two(i), 0xffff, 1024.0, WHEEL, now);
+        let crank = |t: &mut Turns, i: usize| t.take(two(i + 2) as u32, two(i), 0xffff, 1024.0, CRANK, now);
         match kind {
             ant::HEART_RATE => {
                 let old = self.pulse.stopped(two(4) as u32 | (d[6] as u32) << 16, now);
@@ -576,13 +586,13 @@ impl Sensors {
     pub fn reading(&self, a: Address, now: u32) -> String {
         let Some(l) = self.link(a) else { return "Not connected".into() };
         let mut v = Vec::new();
-        v.extend(l.heart(now).map(|h| alloc::format!("{h} bpm")));
+        v.extend(l.heart(now).map(|h| say!("{} bpm", h)));
         v.extend(l.watts(now).map(|w| alloc::format!("{w} W")));
-        v.extend(l.cadence(now).map(|c| alloc::format!("{c} rpm")));
+        v.extend(l.cadence(now).map(|c| say!("{} rpm", c)));
         v.extend(l.behind.words(now));
-        v.extend(l.gear.map(|g| alloc::format!("gear {}", g.words())));
+        v.extend(l.gear.map(|g| say!("gear {}", g.words())));
         if v.is_empty() {
-            v.extend(l.wheel.now(now).map(|w| alloc::format!("{:.0} rpm", w * 60.0)));
+            v.extend(l.wheel.now(now).map(|w| say!("{} rpm", num(w * 60.0, 0))));
         }
         if !v.is_empty() {
             return v.join(", ");
@@ -655,6 +665,13 @@ pub fn figures_of(gives: u8) -> Vec<Figure> {
     [(HEART, Figure::Heart), (CADENCE, Figure::Cadence), (POWER, Figure::Power), (GEARS, Figure::Gear)].into_iter().filter(|x| gives & x.0 != 0).map(|x| x.1).collect()
 }
 
+/// What to call a sensor on the screen: an ANT+ one is called by what it measures and its number.
+pub(crate) fn name_of(name: &str) -> String {
+    match name.rsplit_once(' ') {
+        Some((what, n)) if n.bytes().all(|b| b.is_ascii_digit()) => alloc::format!("{} {n}", tr(what)),
+        _ => name.into(),
+    }
+}
 pub fn kind_name(gives: u8) -> &'static str {
     match gives {
         g if g & POWER != 0 => "Power",
@@ -725,7 +742,7 @@ impl<'a> App<'a> {
             self.save_settings();
         }
         if let Some(name) = self.sensors.weak_one() {
-            self.tell(crate::icons::Icon::Sensors, "Sensor battery", alloc::format!("{name}: low"), crate::sound::Sound::Note, now);
+            self.tell(crate::icons::Icon::Sensors, "Sensor battery", self.fonts.small.fit(&say!("{}: low", name), crate::faces::STRIP_ROOM), crate::sound::Sound::Note, now);
         }
         self.dirty |= news && self.on_sensors_page();
     }
@@ -817,13 +834,13 @@ impl<'a> App<'a> {
                 let Some(s) = self.sensors.known.iter().find(|s| s.addr == *a) else { return alloc::vec![text("Sensor unavailable.")] };
                 v.push(info(kind_name(s.gives), reading(*a)));
                 if let Some(b) = self.sensors.battery(*a) {
-                    v.push(info("Battery", alloc::format!("{b}%")));
+                    v.push(info("Battery", crate::units::percent(b)));
                 } else if self.sensors.weak(*a) {
                     v.push(info("Battery", "Low".into()));
                 }
                 v.push(info("Radio", if s.is_ant() { "ANT+" } else { "Bluetooth" }.into()));
                 if s.gives & SPEED != 0 {
-                    v.push(info("Wheel size", if s.wheel_mm > 0 { alloc::format!("{} mm", s.wheel_mm) } else { "Calibrating".into() }));
+                    v.push(info("Wheel size", if s.wheel_mm > 0 { say!("{} mm", s.wheel_mm) } else { "Calibrating".into() }));
                     self.paragraph(&mut v, "GPS calibrates the wheel over the first 500 m.");
                 }
                 v.push(button("Forget sensor", true, Act::ForgetSensor(*a)));
@@ -838,7 +855,7 @@ impl<'a> App<'a> {
                     }
                 }
                 for s in &self.sensors.known {
-                    v.push(go(&s.name, reading(s.addr), Page::Sensor(s.addr)));
+                    v.push(go("", reading(s.addr), Page::Sensor(s.addr)).named(&name_of(&s.name)));
                 }
                 let near = self.sensors.found.iter().filter(|f| !self.sensors.known.iter().any(|s| s.addr == f.addr));
                 let mut near: Vec<&Found> = near.collect();
@@ -846,7 +863,11 @@ impl<'a> App<'a> {
                 near.sort_by_key(|f| f.kind != ant::KIND);
                 if !near.is_empty() {
                     v.push(head("Tap to pair"));
-                    v.extend(near.iter().map(|f| row(if f.name.is_empty() { kind_name(f.gives) } else { &f.name }, if f.kind == ant::KIND { "ANT+" } else { kind_name(f.gives) }, Kind::Button(true), Act::AddSensor(f.addr))));
+                    v.extend(near.iter().map(|f| {
+                        let what = kind_name(f.gives);
+                        let name = if f.name.is_empty() { tr(what).into() } else { name_of(&f.name) };
+                        row("", if f.kind == ant::KIND { "ANT+" } else { what }, Kind::Button(true), Act::AddSensor(f.addr)).named(&name)
+                    }));
                 }
                 if self.sensors.searching() {
                     v.push(text("Looking for sensors…"));

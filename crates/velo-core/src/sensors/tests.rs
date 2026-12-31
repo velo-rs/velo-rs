@@ -130,6 +130,48 @@ fn cadence_from_a_counter_that_goes_round() {
     assert_eq!(s.body(162_000).cadence, Some(60));
 }
 
+/// The first turn after rolling is counted from the last one before. It used to be shown as 1 to 20 turns a minute, and
+/// was part of the average.
+#[test]
+fn pedalling_again_after_rolling() {
+    for roll in [3u32, 5, 10, 30, 57, 64, 90] {
+        // A message a second over Bluetooth, four over ANT+; or none at all while nothing turns.
+        for (step, silent) in [(1000, false), (1000, roll > 3), (250, false)] {
+            let mut t = Turns::default();
+            let (mut effort, mut again) = (Effort::default(), None);
+            for ms in (0..(20 + roll + 20) * 1000).step_by(step) {
+                // 90 turns a minute, but for the time of rolling: how often it has turned, and when the last time.
+                let pedalled = ms.min(20_000) + ms.saturating_sub((20 + roll) * 1000);
+                let n = pedalled / 667;
+                let at = n * 667 + if n * 667 > 20_000 { roll * 1000 } else { 0 };
+                let rolls = (20_000..(20 + roll) * 1000).contains(&ms);
+                if silent && rolls {
+                    continue;
+                }
+                // The clock and the counter go round on the way.
+                t.take((n + 65_530) & 0xffff, ((at as u64 * 1024 / 1000 + 50_000) & 0xffff) as u16, 0xffff, 1024.0, CRANK, ms);
+                let rpm = t.now(ms).map(|v| libm::roundf(v * 60.0) as u8);
+                if ms >= 2000 {
+                    assert!(matches!(rpm, Some(0 | 89..=91)), "{roll} s, every {step} ms: {rpm:?} at {ms}");
+                }
+                if ms > (20 + roll) * 1000 && rpm > Some(0) {
+                    again = again.or(Some(ms - (20 + roll) * 1000));
+                }
+                effort.add(&Body { cadence: rpm, ..Body::default() });
+            }
+            assert_eq!(effort.cadence(), Some((90, 90)), "{roll} s, every {step} ms");
+            assert!(again.is_some_and(|ms| ms <= 3000), "{roll} s, every {step} ms: shown again after {again:?}");
+        }
+    }
+    // Whoever pushes the bicycle has a slow wheel, not a resting one.
+    let mut t = Turns::default();
+    for i in 0..20u32 {
+        t.take(i / 4, (i / 4 * 4096) as u16, 0xffff, 1024.0, WHEEL, i * 1000);
+    }
+    t.take(5, 5 * 4096, 0xffff, 1024.0, WHEEL, 20_000);
+    assert_eq!(t.now(20_000), Some(0.25));
+}
+
 fn ant_with(kind: u8) -> (Sensors, Address) {
     let addr = ant::Device { kind, number: 7, trans: 1 }.address();
     let mut s = Sensors { known: vec![Sensor { addr, kind: ant::KIND, gives: ant::gives(kind), wheel_mm: 2100, name: "x".into() }], ..Sensors::default() };
@@ -344,7 +386,7 @@ fn what_a_sensor_measures_appears_on_the_pages() {
     let v: Vec<_> = a.values(&[Figure::Heart, Figure::Cadence]).into_iter().map(|v| (v.0, v.1 .0.parse::<u32>().unwrap())).collect();
     assert!(v[0].0 == Figure::Heart && (110..150).contains(&v[0].1) && v[1].0 == Figure::Cadence && (80..90).contains(&v[1].1), "{v:?}");
     // It is saved, and one who takes them away is not given them again.
-    let saved = core::iter::from_fn(|| a.next_request()).filter_map(|r| if let crate::net::Request::Save(c) = r { Some(c) } else { None }).last().unwrap();
+    let saved = core::iter::from_fn(|| a.next_request()).filter_map(|r| if let crate::net::Request::Save(c) = r { Some(*c) } else { None }).last().unwrap();
     assert!(saved.setup == a.setup && saved.sensors.len() == 2);
     a.setup = crate::setup::Setup::default();
     run(&mut a, &mut p, 20);

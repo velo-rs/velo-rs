@@ -5,13 +5,14 @@
 //! only the person with the unit can: with a finger or a button. The web page can press neither while this is asked.
 use crate::curtain::{within, LEFT, RIGHT};
 use crate::icons::Icon;
+use crate::lang::tr;
 use crate::nrf::{Button, Press};
 use crate::raster::{Canvas, P};
 use crate::sound::Sound;
 use crate::theme::Theme;
 use crate::ui::App;
 use crate::units::passed;
-use alloc::{format, string::String};
+use alloc::string::String;
 
 /// Without an answer nothing is installed. The sender waits longer than this.
 pub const ASK_MS: u32 = 45_000;
@@ -44,7 +45,7 @@ pub(crate) enum Age {
     Same,
     Older,
 }
-fn age(new: &str, now: &str) -> Age {
+pub(crate) fn age(new: &str, now: &str) -> Age {
     let number = |v: &str| {
         let mut n = [0u32; 3];
         for (n, t) in n.iter_mut().zip(v.split('.')) {
@@ -69,13 +70,18 @@ pub(crate) struct Consent {
 enum Question {
     Upload { page: bool, bytes: usize },
     Install { version: String, age: Age },
+    /// Fetch the newest release, and install it as soon as it is here.
+    Release { version: String, bytes: u32 },
 }
 
 impl App<'_> {
     /// Why this is no time for an update, whoever sends it.
     pub fn no_update_now(&self) -> Option<&'static str> {
+        if self.consent.is_some() {
+            return Some("the unit is asking something else; answer that first");
+        }
         if self.downloading() {
-            return Some("a map is being downloaded; try again afterwards");
+            return Some("something is being downloaded; try again afterwards");
         }
         if self.own_ride() && self.fix.speed_mps > crate::ride::RIDING_MPS {
             return Some("the unit is on its way; try again when it stands still");
@@ -90,6 +96,9 @@ impl App<'_> {
     pub fn ask_upload(&mut self, page: bool, bytes: usize, from: &str, now: u32) {
         self.ask_local(Question::Upload { page, bytes }, from, now);
     }
+    pub(crate) fn ask_release(&mut self, version: &str, bytes: u32, now: u32) {
+        self.ask_local(Question::Release { version: version.into(), bytes }, "GitHub", now);
+    }
     fn ask_local(&mut self, question: Question, from: &str, now: u32) {
         self.consent = Some(Consent { question, from: from.into(), since: now, answer: None });
         self.leaving = None;
@@ -97,9 +106,9 @@ impl App<'_> {
         self.play(Sound::Note);
         self.dirty = true;
     }
-    /// The answer, once there is one.
+    /// The answer to somebody who wants to send something, once there is one.
     pub fn take_consent(&mut self) -> Option<Answer> {
-        let a = self.consent.as_ref()?.answer?;
+        let a = self.consent.as_ref().filter(|c| !matches!(c.question, Question::Release { .. }))?.answer?;
         self.consent = None;
         self.dirty = true;
         Some(a)
@@ -110,6 +119,13 @@ impl App<'_> {
             self.dirty = true;
             if passed(now, c.since) > ASK_MS {
                 c.answer = Some(Answer::Nobody);
+            }
+        }
+        // This one the rider has asked for: nobody else waits for the answer.
+        if let Some(Consent { question: Question::Release { .. }, answer: Some(a), .. }) = self.consent {
+            (self.consent, self.dirty) = (None, true);
+            if a == Answer::Yes {
+                self.get_release();
             }
         }
     }
@@ -156,7 +172,7 @@ impl App<'_> {
     pub fn on_visitor(&mut self, from: &str, now: u32) {
         if !self.visitors.iter().any(|v| v == from) {
             self.visitors.push(from.into());
-            self.say(&format!("Web access from {from}"), now);
+            self.say(&say!("Web access from {}", from), now);
         }
     }
     /// Somebody has tried one code after the other. The page stays off until it is wanted again.
@@ -173,22 +189,25 @@ impl App<'_> {
         let left = 1.0 - passed(now, q.since).min(ASK_MS) as f32 / ASK_MS as f32;
         let (title, line, yes) = match &q.question {
             Question::Upload { page, bytes } => {
-                let kind = if *page { "Web page" } else { "Firmware" };
-                ("Allow upload?", format!("{kind} ({} KB)", bytes.div_ceil(1024)), "Allow")
+                let kind = tr(if *page { "Web page" } else { "Firmware" });
+                ("Allow upload?", say!("{} ({} KB)", kind, bytes.div_ceil(1024)), "Allow")
             }
             Question::Install { version, age } => {
-                let line = if *age == Age::Same { format!("Reinstall {version}") } else { format!("{} to {version}", self.version) };
+                let line = if *age == Age::Same { say!("Reinstall {}", version) } else { say!("{} to {}", self.version, version) };
                 ("Install update?", line, "Install")
             }
+            Question::Release { version, bytes } => ("Install update?", say!("{} to {}, {}", self.version, version, crate::pages::size(*bytes as u64)), "Install"),
         };
         self.draw_question(c, th, y, Icon::Download, left, title);
         f.text.draw(c, 20, y + 91, &f.text.fit(&line, 200), th.card_text);
-        f.small.draw(c, 20, y + 116, &f.small.fit(&format!("From {}", q.from), 200), th.card_dim);
+        f.small.draw(c, 20, y + 116, &f.small.fit(&say!("From {}", q.from), 200), th.card_dim);
         let older = matches!(q.question, Question::Install { age: Age::Older, .. });
         if older {
-            f.small.draw(c, 20, y + 137, "Older firmware version", th.card_accent);
+            f.small.draw(c, 20, y + 137, tr("Older firmware version"), th.card_accent);
         }
-        f.small.draw(c, 20, y + 158, "Only approve your own request.", th.card_text);
+        // The rider has just asked for the release; anything else may come from somebody else.
+        let last = if matches!(q.question, Question::Release { .. }) { "The unit restarts by itself." } else { "Only approve your own request." };
+        f.small.draw(c, 20, y + 158, &f.small.fit(tr(last), 208), th.card_text);
         self.draw_answers(c, th, "Decline", yes);
     }
 }

@@ -176,7 +176,7 @@ fn joining_a_network_and_remembering_it() {
     // After a restart it connects by itself once the network is seen.
     let mut b = riding();
     assert!(c.wifi);
-    b.restore(c.clone());
+    b.restore(*c.clone());
     assert_eq!(requests(&mut b), [Request::Scan]);
     b.open_page(Page::Maps);
     b.on_net(NetEvent::Storage(Some(stored())), 500);
@@ -437,7 +437,7 @@ fn routes_are_chosen_reversed_and_deleted_on_the_screen() {
     assert!(matches!(a.pages.last().unwrap().page, Page::Routes));
     // After a restart the route comes back by itself.
     let mut b = App::new(vec![], None);
-    b.restore(c.clone());
+    b.restore(*c.clone());
     assert_eq!(requests(&mut b), [Request::OpenRoute("<Loop".into())]);
     b.on_net(NetEvent::Route("<Loop".into(), Err("This route is gone".into())), 0);
     assert!(matches!(&requests(&mut b)[..], [Request::Save(c)] if c.route.is_empty()));
@@ -521,7 +521,7 @@ fn the_web_page_is_off_until_asked_for() {
     let r = requests(&mut a);
     let Request::Save(c) = &r[0] else { panic!("{r:?}") };
     let mut b = riding();
-    b.restore(c.clone());
+    b.restore(*c.clone());
     assert!(b.resumes() && !b.web_page_on(), "the unit decides what to do with it");
     b.toggle(Setting::WebPage);
     assert!(requests(&mut b).contains(&Request::WebPage(Some(424_242))));
@@ -546,7 +546,7 @@ fn all_of_a_region_in_one_go() {
     assert_eq!(requests(&mut a), [Request::Whole { id: "corse".into(), update: false }]);
     a.get_whole("corse".into(), false, 2100);
     assert!(requests(&mut a).is_empty(), "once is enough");
-    let w = |kb, n| NetEvent::Whole(Whole { id: "corse".into(), name: "Corse".into(), part: (1, 1), kb: (kb, 28_410), squares: (n, all), peaks: false, ..Whole::default() });
+    let w = |kb, n| NetEvent::Whole(Whole { id: "corse".into(), name: "Corse".into(), part: (1, 1), kb: (kb, 28_410), squares: (n, all), details: false, ..Whole::default() });
     a.on_net(w(0, 0), 3000);
     assert_eq!(a.getting.as_ref().unwrap().minutes, None, "too early to tell");
     a.on_net(w(7_000, 3), 33_000);

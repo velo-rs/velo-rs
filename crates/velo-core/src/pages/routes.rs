@@ -1,4 +1,5 @@
 //! What the pages of the navigation, of saved routes and of a place say.
+use crate::lang::{sense, tr};
 use super::*;
 
 impl App<'_> {
@@ -14,10 +15,10 @@ impl App<'_> {
             Turn::Right => "Right",
             Turn::SharpRight => "Sharp right",
             Turn::UTurn => "Turn round",
-            Turn::Roundabout => return format!("Exit {}  {}", c.exit, c.road).trim_end().into(),
-            Turn::Arrive => return "Finish".into(),
+            Turn::Roundabout => return say!("Exit {}  {}", c.exit, c.road).trim_end().into(),
+            Turn::Arrive => return sense("Finish", "place").into(),
         };
-        if c.road.is_empty() { t.into() } else { c.road.clone() }
+        if c.road.is_empty() { tr(t).into() } else { c.road.clone() }
     }
     pub(super) fn navigation_page(&self) -> Vec<Row> {
         let u = self.units();
@@ -28,17 +29,26 @@ impl App<'_> {
         let turns = |n: &Navigator| go("Turns", format!("{}", n.route.cues.iter().filter(|c| c.turn != Turn::Arrive).count()), Page::Turns);
         if let Some(w) = &self.finder.way {
             let (what, stop) = match &w.aim {
-                Aim::Back => ("Back to the route".into(), "End detour"),
-                Aim::Start => ("To the route start".into(), "End detour"),
-                Aim::Around(_) => ("Detour".into(), "End detour"),
-                Aim::Place(_, name) => (name.clone(), "Stop navigation"),
+                Aim::Back => (tr("Back to the route"), "End detour"),
+                Aim::Start => (tr("To the route start"), "End detour"),
+                Aim::Around(_) => (tr("Detour"), "End detour"),
+                Aim::Place(_, name) => (place_name(name), "Stop navigation"),
             };
-            v.push(text(what));
+            v.push(line(what.into()));
             v.push(turns(&w.nav));
             v.push(go("Whole route", String::new(), Page::WayMap));
+            if matches!(w.aim, Aim::Place(..)) && !self.in_demo() {
+                v.push(self.stops_row());
+            }
+            if !self.finder.trip.ahead.is_empty() {
+                v.push(button("Skip stop", true, Act::SkipStop));
+            }
             v.push(button(stop, true, Act::DropWay));
             let left = w.nav.status().map_or(w.nav.route.length(), |s| s.remaining);
             v.push(info("Distance left", u.distance(left)));
+            if let Some(m) = self.to_last().filter(|_| !self.finder.trip.ahead.is_empty()) {
+                v.push(info("To the last stop", u.distance(m)));
+            }
             if let Some(t) = self.arrival().filter(|_| matches!(w.aim, Aim::Place(..))) {
                 v.push(info("Arrival", t));
             }
@@ -54,7 +64,7 @@ impl App<'_> {
         }
         let Some(n) = &self.nav else { return v };
         let r = &n.route;
-        v.push(text(r.name.clone()));
+        v.push(line(r.name.clone()));
         let state = n.status().map(|s| s.state);
         if self.pos.is_some() && !self.on_a_way() {
             match state {
@@ -91,7 +101,7 @@ impl App<'_> {
         let (ok, why) = (self.previewing() || self.can_preview(), if self.in_demo() { "" } else { "Riding" });
         v.push(row(if self.previewing() { "Stop preview" } else { "Preview route" }, if ok { "" } else { why }, Kind::Button(ok), Act::Preview));
         let missing = self.route_squares().len();
-        v.push(go("Route maps", if missing == 0 { "Downloaded".into() } else { format!("{missing} missing") }, Page::RouteMaps));
+        v.push(go("Route maps", if missing == 0 { "Downloaded".into() } else { say!("{} missing", missing) }, Page::RouteMaps));
         v
     }
     pub(super) fn turns_page(&self) -> Vec<Row> {
@@ -116,7 +126,7 @@ impl App<'_> {
         for r in s.routes.iter().filter(|r| !demo(r)).chain(s.routes.iter().filter(demo)) {
             // Short, so that there is room for the name; the climbing is on the next page.
             let t = if self.in_use(&r.name) { "In use".into() } else if r.km < 10.0 { u.length(r.km * 1000.0) } else { u.distance(r.km * 1000.0) };
-            v.push(go(&r.name, t, Page::RouteFile(r.name.clone())));
+            v.push(go("", t, Page::RouteFile(r.name.clone())).named(&r.name));
         }
         if self.nav.is_some() {
             v.push(button("Stop navigation", true, Act::DropRoute));
@@ -130,7 +140,7 @@ impl App<'_> {
             return vec![text("Route unavailable.")];
         };
         let used = self.in_use(name);
-        let mut v = vec![text(name), main("Start route", true, Act::Ride(name.into(), false))];
+        let mut v = vec![line(name.into()), main("Start route", true, Act::Ride(name.into(), false))];
         self.picture_row(&mut v);
         let mut facts = vec![("Length", u.length(r.km * 1000.0))];
         // A file without heights gets them from the terrain when it is read.
@@ -147,7 +157,7 @@ impl App<'_> {
         v
     }
     pub(super) fn delete_route_page(&self, name: &str) -> Vec<Row> {
-        let mut v = vec![text(name)];
+        let mut v = vec![line(name.into())];
         answers(&mut v, "Cancel", "Delete route", true, Act::DeleteRoute(name.into()));
         v
     }
@@ -159,7 +169,8 @@ impl App<'_> {
         if let Some(d) = away {
             v.push(info("From here", u.distance(d)));
         }
-        v.push(row("Navigate here", "", Kind::Main(true), Act::WayTo(p, name.into(), String::new())));
+        let choose = if self.adding_stop() { "Add stop" } else { "Navigate here" };
+        v.push(row(choose, "", Kind::Main(true), Act::WayTo(p, name.into(), String::new())));
         if !self.in_demo() {
             v.push(button("Mark location", self.pin != Some(p), Act::Mark(Some(p))));
             if let Some(q) = self.pin.filter(|q| *q != p) {
@@ -233,7 +244,15 @@ impl App<'_> {
                 self.back(false);
             }
             Act::Look(w, label) => self.hunt(w, label),
+            Act::WayTo(p, name, _) if self.adding_stop() => self.add_stop(p, name, now),
             Act::WayTo(p, name, about) => self.choose_way(p, name, about, now),
+            Act::Stops(add) => self.open_stops(add, now),
+            Act::MoveStop(i) => self.change_stops(i, true, now),
+            Act::DropStop(i) => self.change_stops(i, false, now),
+            Act::SkipStop => {
+                self.back(true);
+                self.skip_stop(now);
+            }
             Act::PickWay(i) => self.pick_way(i),
             Act::StartWay => self.start_way(now),
             Act::ShowPlace(p) => {

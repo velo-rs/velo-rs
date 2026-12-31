@@ -10,11 +10,11 @@ pub struct NewLetters<'l> {
     check: Check,
 }
 
-impl NewLetters<'_> {
-    pub fn bytes(&self) -> u32 {
+impl crate::letters::Taker for NewLetters<'_> {
+    fn bytes(&self) -> u32 {
         self.check.bytes
     }
-    pub fn put(&mut self, d: &[u8]) -> Result<(), String> {
+    fn put(&mut self, d: &[u8]) -> Result<(), String> {
         if d.len() as u64 + self.check.bytes as u64 > self.face.bytes as u64 {
             return Err("The file is larger than it should be".into());
         }
@@ -22,12 +22,14 @@ impl NewLetters<'_> {
         self.check.add(d);
         Ok(())
     }
-    pub fn begin_anew(&mut self) -> Result<(), String> {
+    fn begin_anew(&mut self) -> Result<(), String> {
         drop(self.file.take().ok_or("already finished")?);
         self.file = Some(File::create(&self.path).map_err(text)?);
         self.check = Check::default();
         Ok(())
     }
+}
+impl NewLetters<'_> {
     pub fn finish(mut self) -> Result<(), String> {
         let f = self.file.take().ok_or("already finished")?;
         f.sync_all().map_err(text)?;

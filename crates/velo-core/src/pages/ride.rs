@@ -29,17 +29,17 @@ impl App<'_> {
             v.insert(if r.stage == Stage::Paused { 1 } else { 2 }, go("Finish", String::new(), Page::EndRide));
         }
         v.push(button("Retrace ride", start.is_some(), Act::Retrace));
-        v.push(button("Back to start", start.is_some(), Act::Seek(Aim::Place(start.unwrap_or_default(), "Start".into()))));
+        v.push(button("Back to start", start.is_some(), Act::Seek(Aim::Place(start.unwrap_or_default(), crate::saved::BEGAN.into()))));
         v
     }
     pub(super) fn end_ride_page(&self) -> Vec<Row> {
         let u = self.units();
         let r = &self.ride;
-        let mut v = vec![head(&format!("{} in {}", u.length(r.metres), span(r.moving_ms)))];
+        let mut v = vec![head(&say!("{} in {}", u.length(r.metres), span(r.moving_ms)))];
         if self.storage.is_none() {
             self.paragraph(&mut v, "Storage unavailable. Cannot save this ride.");
         } else if r.metres < crate::record::MIN_SAVE_M {
-            self.paragraph(&mut v, &format!("Ride at least {} to save.", u.distance(crate::record::MIN_SAVE_M)));
+            self.paragraph(&mut v, &say!("Ride at least {} to save.", u.distance(crate::record::MIN_SAVE_M)));
         } else {
             v.push(main("Save ride", true, Act::Do(Action::Finish)));
         }
@@ -51,7 +51,7 @@ impl App<'_> {
     }
     pub(super) fn discard_ride_page(&self) -> Vec<Row> {
         let u = self.units();
-        let mut v = vec![text(format!("{} in {}", u.length(self.ride.metres), span(self.ride.moving_ms))), text(FOR_GOOD)];
+        let mut v = vec![text(say!("{} in {}", u.length(self.ride.metres), span(self.ride.moving_ms))), text(FOR_GOOD)];
         answers(&mut v, "Keep ride", "Discard ride", self.own_ride(), Act::EndRide(false));
         v
     }
@@ -63,9 +63,12 @@ impl App<'_> {
             v.push(text("No saved rides."));
         }
         if s.stock_rides > 0 {
-            v.push(main(&if s.stock_rides == 1 { "Copy 1 stock ride".into() } else { format!("Copy {} stock rides", s.stock_rides) }, true, Act::TakeRides));
+            v.push(main(&if s.stock_rides == 1 { "Copy 1 stock ride".into() } else { say!("Copy {} stock rides", s.stock_rides) }, true, Act::TakeRides));
         }
-        v.extend(s.rides.iter().map(|r| two(&day_of(&r.name), format!("{}, {}, {} up", u.length(r.metres), span(r.moving_ms), u.height(r.climbed)), Page::RideFile(r.name.clone()))));
+        if !s.rides.is_empty() {
+            v.push(go("Totals", String::new(), Page::Totals));
+        }
+        v.extend(s.rides.iter().map(|r| two(&day_of(&r.name), say!("{}, {}, {} up", u.length(r.metres), span(r.moving_ms), u.height(r.climbed)), Page::RideFile(r.name.clone()))));
         self.paragraph(&mut v, "To save rides as FIT files, open Settings > Web page.");
         v
     }
@@ -91,7 +94,7 @@ impl App<'_> {
         let u = self.units();
         let mut v = vec![text(day_of(name)), text(FOR_GOOD)];
         if let Some(r) = self.storage.iter().flat_map(|s| &s.rides).find(|r| r.name == *name) {
-            v.insert(1, text(format!("{} in {}", u.length(r.metres), span(r.moving_ms))));
+            v.insert(1, text(say!("{} in {}", u.length(r.metres), span(r.moving_ms))));
         }
         answers(&mut v, "Cancel", "Delete ride", true, Act::DeleteRide(name.into()));
         v

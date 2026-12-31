@@ -2,13 +2,15 @@
 //! ota keygen release              the same for the releases: keys/release-ota.key and firmware/release-ota.pub
 //! ota push ADDRESS [IMAGE]        asks to send a signed image, waits for installation and asks to send the page
 //! ota page ADDRESS [FILE]         asks to send the web page only; the unit keeps it on its storage chip
-//! ota sign FOLDER                 signs velo-fw.bin and velo-page.bin there, so that people without the key can send them
+//! ota sign FOLDER                 signs velo-fw.bin and velo-page.bin there, so that people without the key can send them, and
+//!                                 makes the list that units look at on the internet, with the files as it calls them
 //!
 //! ADDRESS is the one shown on the unit under Settings, Web page, such as https://192.168.1.50/123456
 use ed25519_compact::{KeyPair, SecretKey, Seed};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
+use velo_core::release::{file_names, list_name, Release, MARKS, VARIANTS};
 use velo_core::update::{check, describe, part, part_head};
 use visit::Address;
 
@@ -164,7 +166,20 @@ fn sign(folder: &Path) -> Result<(), String> {
         }
         write(&file.with_extension("sig"), s.headers("\n").as_bytes())?;
     }
-    println!("signed {IMAGE} and {PAGE} of {version} in {}", folder.display());
+    // A unit that looks for the newest release reads this first.
+    let has = |mark: &str| image.body.windows(mark.len()).any(|w| w == mark.as_bytes());
+    let variant = match MARKS.map(has) {
+        [true, false] => VARIANTS[0],
+        [false, true] => VARIANTS[1],
+        _ => return Err(format!("{IMAGE} does not say whether it is the standard or the developer build")),
+    };
+    let list = Release::list(variant, &version, image.body.len(), &image.file, page.body.len());
+    let list = [&*list, &Release::end(&hex(&*key.sign(&list, None)))].concat();
+    Release::read(list.as_bytes(), variant, &public).map_err(|e| format!("own check failed: {e}"))?;
+    for (name, d) in file_names(variant).iter().zip([&image.body, &page.body]).chain([(&list_name(variant), &list.into_bytes())]) {
+        std::fs::write(folder.join(name), d).map_err(|e| format!("{name}: {e}"))?;
+    }
+    println!("signed {IMAGE} and {PAGE} of {version}, the {variant} build, in {}", folder.display());
     Ok(())
 }
 

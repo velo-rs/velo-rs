@@ -90,6 +90,12 @@ impl Unit {
         if let Some(l) = a.get("--maps").map(store) {
             app.set_maps(l.atlas(), l.heights());
         }
+        // The roads of the rides in a folder, all in one go.
+        if let Some(l) = a.get("--roads").map(store) {
+            while l.add_ridden()?.0 > 0 {}
+            app.set(Setting::Ridden, true);
+            app.set_ridden(l.ridden());
+        }
         if let Some(m) = a.num("--mpp") {
             app.set_scale(m);
         }

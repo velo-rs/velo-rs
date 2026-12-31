@@ -1,11 +1,11 @@
 //! What happens when a button is pressed or a tile is tapped, and what the unit does by itself during a ride:
 //! laps, reminders, warnings, turning the pages, saving the light. All of it as the rider has set it up.
+use crate::lang::{said, tr};
 use crate::music::Key;
 use crate::units::passed;
 use crate::dev::Setting;
 use crate::faces::{inside, Alert, Box4, ASK_YES};
 use crate::figures::Figure;
-use crate::guide::Aim;
 use crate::icons::Icon;
 use crate::net::Wifi;
 use crate::nrf::{Button, Press};
@@ -55,6 +55,9 @@ impl<'a> App<'a> {
         if o == Opt::Colours && v < 2 {
             self.settings.set(Setting::Night, v == 1);
         }
+        if o == Opt::Language {
+            crate::lang::speak(self.opt(o));
+        }
         self.record_changed(was);
         self.dirty = true;
     }
@@ -82,6 +85,7 @@ impl<'a> App<'a> {
     }
     /// After another profile, or another setup, was chosen.
     pub(crate) fn setup_changed(&mut self) {
+        crate::lang::speak(self.opt(Opt::Language));
         self.settings.take_profile(self.setup.profile().switches);
         let first = self.shown_pages().first().copied().unwrap_or(0);
         self.go_to(first);
@@ -318,7 +322,7 @@ impl<'a> App<'a> {
                     self.follow_rider();
                     self.show_map();
                     self.say("Finding the way back…", now);
-                    self.seek(Aim::Place(start, "Start".into()), now);
+                    self.seek_only(start, crate::saved::BEGAN.into(), now);
                 }
                 None => self.say("Already at start", now),
             },
@@ -365,13 +369,13 @@ impl<'a> App<'a> {
     // ---- what it does by itself ----
 
     pub(crate) fn tell(&mut self, icon: Icon, title: &str, line: String, sound: Sound, now: u32) {
-        self.alert = Some(Alert { icon, title: title.into(), line, lines: Vec::new(), lap: None, number: 0, ask: None, phone: None, acts: false, since: now });
+        self.alert = Some(Alert { icon, title: tr(title).into(), line: said(line), lines: Vec::new(), lap: None, number: 0, ask: None, phone: None, acts: false, since: now });
         self.play(sound);
         self.dirty = true;
     }
     pub(crate) fn show_lap(&mut self, l: Lap, now: u32) {
         let number = self.ride.laps.len();
-        self.tell(Icon::Lap, &format!("Lap {number}"), String::new(), Sound::Note, now);
+        self.tell(Icon::Lap, &say!("Lap {}", number), String::new(), Sound::Note, now);
         if let Some(a) = self.alert.as_mut() {
             (a.lap, a.number) = (Some(l), number);
         }
@@ -428,7 +432,7 @@ impl<'a> App<'a> {
         let every = [0, 15, 20, 30][self.opt(Opt::Remind) as usize & 3];
         if every > 0 && minutes / every > self.watch.remind / every {
             self.watch.remind = minutes;
-            let t = format!("{} on the road", span(self.ride.moving_ms));
+            let t = say!("{} on the road", span(self.ride.moving_ms));
             self.tell(Icon::Bottle, "Time to refuel", t, Sound::Note, now)
         }
     }
@@ -454,7 +458,7 @@ impl<'a> App<'a> {
     }
     /// The page has a keyboard.
     pub(crate) fn typing(&self) -> bool {
-        matches!(self.pages.last().map(|o| &o.page), Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Find(_)))
+        matches!(self.pages.last().map(|o| &o.page), Some(Page::Password(_) | Page::Name(_) | Page::RenameRoute(..) | Page::NamePlace(..) | Page::Enter(..) | Page::Find(_)))
     }
     /// For the simulated riders: what the unit says at the bottom of the screen, and whether a call can be answered there.
     pub fn says(&self) -> Option<(String, bool)> {
@@ -490,6 +494,7 @@ impl<'a> App<'a> {
             Ask::StartRide | Ask::GoOn if self.ride.stage == Stage::Going => {}
             Ask::StartRide | Ask::GoOn => self.act(Action::Pause, now),
             Ask::TurnRoute => self.turn_route(),
+            Ask::SkipStop => self.skip_stop(now),
             Ask::Saver => {
                 self.set(Setting::Saver, true);
                 self.save_soon();

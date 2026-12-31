@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+#[macro_use]
+pub mod lang;
 pub mod actions;
 pub mod ancs;
 pub mod ant;
@@ -13,6 +15,7 @@ mod bar;
 mod behind;
 pub mod bench;
 pub mod bends;
+pub mod both_ways;
 pub mod build;
 pub mod buttons;
 pub mod bytes;
@@ -26,6 +29,7 @@ pub mod control;
 pub mod curtain;
 pub mod dev;
 mod downloads;
+pub mod extras;
 pub mod fake;
 pub mod faces;
 pub mod figures;
@@ -71,7 +75,9 @@ pub mod raster;
 pub mod reckon;
 pub mod record;
 pub mod regions;
+pub mod release;
 pub mod render;
+pub mod ridden;
 pub mod ride;
 pub mod roads;
 pub mod round;
@@ -93,6 +99,9 @@ pub mod sun;
 pub mod theme;
 pub mod tops;
 pub mod touch;
+pub mod totals;
+pub mod training;
+pub mod trip;
 pub mod ui;
 pub mod units;
 pub mod update;

@@ -7,8 +7,7 @@
 use crate::memory::{exactly, holds, list, push, push_heap, User};
 use core::mem::size_of;
 use crate::geo::{bearing, turn, Pt};
-use crate::map::Class;
-use crate::roads::{can_meet, overlaps, portion};
+use crate::roads::{can_meet, met, overlaps, portion, Crossing};
 use crate::roads::{filled, part, price, split, tile_at, Goal, Metres, Mix, Need, Rider, Roads, LOST, NONE, SIZE, SNAP, SPARE, Taste, TOO_LITTLE, TOO_MANY, UNIT};
 use crate::shelf::Shelf;
 use alloc::{
@@ -24,7 +23,7 @@ const MOST_TILES: usize = 4000;
 /// From so many on, or with so little memory left, it hurries: straight for the goal, over the larger roads.
 const MANY_TILES: usize = 220;
 const LITTLE: usize = 900 << 10;
-const HURRY: Plan = Plan { all: 1.0, proper: 2.5, eager: 2.0 };
+const HURRY: Plan = Plan { all: 1.0, proper: 2.5, eager: 2.0, ends: Need::All };
 /// With so many junctions at hand, footpaths and drives no longer matter, except around both ends.
 const CITY: usize = 15_000;
 /// So near to the border of a tile, a place may belong to the next one as well.
@@ -38,7 +37,7 @@ const REACH: f32 = 6000.0;
 /// A piece of the network that ends within so many junctions, or tiles around it, leads nowhere.
 const SMALL: usize = 500;
 const AROUND: usize = 5;
-const ALONE: &str = "No road on the map leads there";
+pub(crate) const ALONE: &str = "No road on the map leads there";
 pub(crate) const GAP: &str = "There is no map for a part of the way";
 pub(crate) const NO_MAP: &str = "There is no map of this area";
 
@@ -95,6 +94,7 @@ fn short(cost: f32) -> u16 {
 /// there, what a metre of that road feels like in the order of its points and against it, and what kind it is.
 struct Gate {
     tile: (u32, u32),
+    need: Need,
     edge: u32,
     into: f32,
     off: f32,
@@ -115,6 +115,7 @@ struct Door {
 /// The first or the last piece of a way.
 struct End {
     tile: (u32, u32),
+    need: Need,
     edge: u32,
     node: u32,
     sort: usize,
@@ -124,7 +125,7 @@ struct End {
 impl End {
     fn new(g: &mut Gate, i: usize) -> End {
         let d = &mut g.doors[i];
-        End { tile: g.tile, edge: g.edge, node: d.node, sort: g.sort, metres: d.metres, line: core::mem::take(&mut d.line) }
+        End { tile: g.tile, need: g.need, edge: g.edge, node: d.node, sort: g.sort, metres: d.metres, line: core::mem::take(&mut d.line) }
     }
 }
 
@@ -139,7 +140,7 @@ struct Step {
 
 struct Border {
     level: u8,
-    crossing: Option<(Class, i8, i8)>,
+    crossing: Option<Crossing>,
 }
 
 /// What the search comes to.
@@ -174,6 +175,8 @@ pub(crate) struct Plan {
     /// So many tiles around both ends all roads count, and so many the proper ones do.
     pub all: f32,
     pub proper: f32,
+    /// Which roads the way may begin and end on. Where there is no memory for all the footpaths of a city, the nearest street will do.
+    pub ends: Need,
     /// How much more the straight line to the goal counts than it should: the search spreads less, and may miss
     /// a slightly better way.
     pub eager: f32,
@@ -222,7 +225,7 @@ pub(crate) struct Sketch<'s, 'm, 'a> {
     /// Points of the route to which the way may lead, and the pieces of it that are closed.
     onto: Vec<(Pt, f32)>,
     closed: Vec<(Pt, Pt)>,
-    /// These are kept as they are, because of the doors in them.
+    /// These have the doors in them.
     whole: BTreeSet<(u32, u32)>,
     /// The junctions at those doors: the tile, the number there, and the one here.
     known: Vec<((u32, u32), u32, u32)>,
@@ -280,7 +283,7 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
     /// Finds out where a way leads through. `within`: only through its tiles. `closed`: not along these.
     pub(crate) fn way(shelf: &'s mut Shelf<'m, 'a>, who: Rider, goal: &Goal, to: Pt, plan: Plan, within: Option<&'s Corridor>, closed: Vec<(Pt, Pt)>, effort: &mut Effort) -> Result<Lead, &'static str> {
         let k = shelf.scale(who.at);
-        let (mut start, near) = gates(shelf, who, who.at, 250.0, true)?;
+        let (mut start, near) = gates(shelf, who, who.at, plan.ends, 250.0, true)?;
         if start.is_empty() {
             return Err("There is no road here");
         }
@@ -291,7 +294,7 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
             ends: [who.at, to],
             onto: vec![],
             closed,
-            whole: near.iter().copied().collect(),
+            whole: start.iter().map(|g| g.tile).collect(),
             known: start.iter().flat_map(|g| g.doors.iter().map(|d| (g.tile, d.node, NONE))).collect(),
             nodes: Pile(vec![]),
             links: Pile(vec![]),
@@ -309,7 +312,7 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
         let mut direct: Option<(f32, usize, usize)> = None;
         match goal {
             Goal::To(p) => {
-                let (g, t) = gates(s.shelf, Rider { course: None, ..who }, *p, 400.0, false)?;
+                let (g, t) = gates(s.shelf, Rider { course: None, ..who }, *p, plan.ends, 400.0, false)?;
                 there = g;
                 if there.is_empty() {
                     return Err("There is no road there");
@@ -322,7 +325,7 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
                         }
                     }
                 }
-                s.whole.extend(t.iter().copied());
+                s.whole.extend(there.iter().map(|g| g.tile));
                 s.known.extend(there.iter().flat_map(|g| g.doors.iter().map(|d| (g.tile, d.node, NONE))));
                 near.iter().chain(&t).try_for_each(|t| s.load(*t))?;
                 s.nodes_at_start = start.iter().flat_map(|g| g.doors.iter().filter_map(|d| s.id(g.tile, d.node))).collect();
@@ -371,7 +374,7 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
         loop {
             if !effort.hurried && (s.within.is_none() && !s.shelf.rough && s.tiles.len() > MANY_TILES || s.left < LITTLE) {
                 effort.hurried = true;
-                s.plan = HURRY;
+                s.plan = Plan { ends: s.plan.ends, ..HURRY };
                 let mut all = heap.into_vec();
                 for Reverse((c, n)) in &mut all {
                     let o = s.nodes.at(*n);
@@ -418,13 +421,13 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
         if let Some((cost, i, j)) = direct.filter(|d| best.is_none_or(|b| d.0 <= b.0)) {
             effort.cost = cost;
             let (a, b) = (&start[i], &there[j]);
-            let r = s.shelf.get(a.tile, Need::All)?.ok_or(LOST)?;
+            let r = s.shelf.get(a.tile, a.need)?.ok_or(LOST)?;
             let line: Vec<Pt> = r.line(a.edge).collect();
             let mut line = part(&line, a.into.min(b.into), a.into.max(b.into), k);
             if b.into < a.into {
                 line.reverse();
             }
-            let first = End { tile: a.tile, edge: a.edge, node: NONE, sort: a.sort, metres: libm::fabsf(a.into - b.into), line };
+            let first = End { tile: a.tile, need: a.need, edge: a.edge, node: NONE, sort: a.sort, metres: libm::fabsf(a.into - b.into), line };
             return Ok(Lead { steps: vec![], first, last: None, closed: vec![] });
         }
         if let (None, Some(w)) = (&best, s.within) {
@@ -515,7 +518,8 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
             near.sort_by(|a, b| close(&a.2).total_cmp(&close(&b.2)));
             if let Some((&(_, _, n), others)) = near.split_first() {
                 for key in &near {
-                    self.rim.get_mut(key)?.crossing = None;
+                    let b = self.rim.get_mut(key)?;
+                    (b.crossing, b.level) = (None, met(b.level, level));
                 }
                 // Several roads may end beside each other in the next tile. From here one gets to all of them.
                 for &(_, _, m) in others {
@@ -526,27 +530,42 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
         }
         let n = self.nodes.push(Node { at, arm: NONE, cost: f32::MAX, via: NONE })?;
         if rim {
-            // Maps made at different times can disagree by one step across the road, hence
-            // several along the border. Keep each tile's own point for tracing the way.
+            // Not at the same place, but perhaps its other half all the same. Both tiles keep their own end, to trace the way.
             let mut crossing = r.crossing(j);
-            if let Some((class, across, along)) = crossing {
-                let other = Some((class, -across, -along));
-                let mut ends = (x - 1..=x + 1).flat_map(|x| self.rim.range((x, y - 1, 0)..=(x, y + 1, NONE)))
-                    .filter(|(k, c)| can_meet(level, c.level) && c.crossing == other && self.nodes.at(k.2).at.units_to(at) <= (8 * UNIT) as f32);
-                if let (Some((&k, _)), None) = (ends.next(), ends.next()) {
-                    // The other end must also have just one match in this tile, even
-                    // when we have yet to add the other roads here to the sketch.
-                    let p = self.nodes.at(k.2).at;
-                    if !r.nodes.iter().any(|q| *q != at && q.units_to(p) <= (8 * UNIT) as f32) {
-                        self.join(n, k.2, 0, 0, SEAM, [0; 2])?;
-                        self.rim.get_mut(&k)?.crossing = None;
-                        crossing = None;
-                    }
+            if let Some((c, k)) = crossing.and_then(|c| Some((c, self.other_half(level, &c, at)?))) {
+                let p = self.nodes.at(k.2).at;
+                let apart = p.units_to(at);
+                // Something else here may go there, even when it is not in the sketch yet.
+                let better = |i: u32, q: Pt| i != j && (q.units_to(p) <= SNAP * UNIT as f32 || q.units_to(p) <= apart && r.crossing(i).is_some_and(|o| o.is_like(&c)));
+                if !(0..).zip(&r.nodes).any(|(i, q)| better(i, *q)) {
+                    self.join(n, k.2, 0, 0, SEAM, [0; 2])?;
+                    self.rim.get_mut(&k)?.crossing = None;
+                    crossing = None;
                 }
             }
             self.rim.insert((x, y, n), Border { level, crossing });
         }
         Some(n)
+    }
+
+    /// The end in a tile beside this one at which a road that is cut off here goes on. `None` if it is not clear which.
+    fn other_half(&self, level: u8, c: &Crossing, at: Pt) -> Option<(i32, i32, u32)> {
+        let (x, y, far) = (at.x / (UNIT * 8), at.y / (UNIT * 8), c.reach / (UNIT * 8) + 1);
+        let (dx, dy) = if c.sideways() { (1, far) } else { (far, 1) };
+        let ends = (x - dx..=x + dx).flat_map(|x| self.rim.range((x, y - dy, 0)..=(x, y + dy, NONE)));
+        let (mut best, mut next) = ((f32::MAX, None), f32::MAX);
+        for (k, b) in ends.filter(|(_, b)| can_meet(level, b.level)) {
+            let apart = self.nodes.at(k.2).at.units_to(at);
+            if !b.crossing.is_some_and(|o| c.goes_on(&o, apart)) {
+                continue;
+            }
+            if apart < best.0 {
+                (next, best) = (best.0, (apart, Some(*k)));
+            } else {
+                next = next.min(apart);
+            }
+        }
+        best.1.filter(|_| next > 2.0 * best.0)
     }
 
     fn join(&mut self, a: u32, b: u32, there: u16, back: u16, tile: u16, levels: [u8; 2]) -> Option<()> {
@@ -561,8 +580,8 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
         let mid = Pt::new(t.0 as i32 * SIZE + SIZE / 2, t.1 as i32 * SIZE + SIZE / 2);
         let d = self.ends.iter().map(|e| e.units_to(mid)).fold(f32::MAX, f32::min) / SIZE as f32;
         // In a large city there is a proper street everywhere, and paths beside each of them.
-        let all = d < self.plan.all && self.nodes.len() < CITY;
-        if all || self.whole.contains(&t) { Need::All } else if d < self.plan.proper { Need::Proper } else { Need::Through }
+        let all = d < self.plan.all && self.nodes.len() < CITY && self.plan.ends == Need::All;
+        if self.whole.contains(&t) { self.plan.ends } else if all { Need::All } else if d < self.plan.proper { Need::Proper } else { Need::Through }
     }
 
     /// About how much memory it has taken so far.
@@ -598,11 +617,11 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
             return Err(TOO_LITTLE);
         }
         self.tiles.push((t, need));
-        self.take(&r, self.tiles.len() as u16 - 1, self.whole.contains(&t)).ok_or(TOO_LITTLE)
+        self.take(&r, self.tiles.len() as u16 - 1).ok_or(TOO_LITTLE)
     }
 
     /// Adds a tile, without what does not matter for a way through it.
-    fn take(&mut self, r: &Roads, tile: u16, whole: bool) -> Option<()> {
+    fn take(&mut self, r: &Roads, tile: u16) -> Option<()> {
         let reach = 14.0 / self.scale;
         let (x, y) = (r.tiles[0].0 as i32 * SIZE, r.tiles[0].1 as i32 * SIZE);
         let inside = |p: Pt| (x - RIM * 8..x + SIZE + RIM * 8).contains(&p.x) && (y - RIM * 8..y + SIZE + RIM * 8).contains(&p.y);
@@ -614,7 +633,9 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
         let goal = |p: Pt| onto.iter().filter(|a| a.0.units_to(p) < reach).map(|a| a.1).min_by(f32::total_cmp);
         let n = r.nodes.len();
         let goals: Vec<Option<f32>> = list(r.nodes.iter().map(|p| if onto.is_empty() { None } else { goal(*p) })).ok()?;
-        let keep: Vec<bool> = list((0..n).map(|i| whole || goals[i].is_some() || tiles_of(r.nodes[i]).nth(1).is_some())).ok()?;
+        let mut keep: Vec<bool> = list((0..n).map(|i| goals[i].is_some() || tiles_of(r.nodes[i]).nth(1).is_some())).ok()?;
+        // Where the way begins or ends, whatever kind of place that is.
+        self.known.iter().filter(|k| k.0 == r.tiles[0]).for_each(|k| keep[k.1 as usize] = true);
         let mut arms: Vec<u16> = list((0..n as u32).map(|i| r.arms(i).len() as u16)).ok()?;
         let mut gone: Vec<bool> = list(r.edges.iter().map(|e| e.a == e.b)).ok()?;
         for e in r.edges.iter().filter(|e| e.a == e.b) {
@@ -669,9 +690,7 @@ impl<'s, 'm, 'a> Sketch<'s, 'm, 'a> {
                 self.join(a, b, short(there), short(back), tile, [r.levels[i as usize], r.levels[at as usize]])?;
             }
         }
-        if whole {
-            self.known.iter_mut().filter(|k| k.0 == r.tiles[0]).for_each(|k| k.2 = id[k.1 as usize]);
-        }
+        self.known.iter_mut().filter(|k| k.0 == r.tiles[0]).for_each(|k| k.2 = id[k.1 as usize]);
         for (i, g) in goals.iter().enumerate().filter_map(|(i, g)| Some((i, (*g)?))) {
             if id[i] != NONE {
                 let e = self.goals.entry(id[i]).or_insert(f32::MAX);
@@ -689,11 +708,12 @@ impl Lead {
         mix[self.first.sort] += self.first.metres;
         let mut pts = self.first.line;
         // With all the roads there are, the junctions are known.
-        let mut joints = self.steps.iter().all(|s| s.need == Need::All).then(Vec::new);
+        let all = self.first.need == Need::All && self.steps.iter().all(|s| s.need == Need::All);
+        let mut joints = all.then(Vec::new);
         if self.steps.is_empty() && self.last.is_none() {
             return Ok(Traced { pts, mix, joints });
         }
-        let first = shelf.get(self.first.tile, Need::All)?.ok_or(LOST)?;
+        let first = shelf.get(self.first.tile, self.first.need)?.ok_or(LOST)?;
         // The tile, the edge one comes along, and the junction at its end.
         let mut before = (first, self.first.edge, self.first.node);
         let mut join = |before: &(Rc<Roads>, u32, u32), r: &Rc<Roads>, e: u32, n: u32, point: usize| -> Result<(), &'static str> {
@@ -717,26 +737,45 @@ impl Lead {
                 x.add_to(&mut mix);
                 let end = if x.a == n { x.b } else { x.a };
                 crate::memory::room(&mut pts, r.line(e).count().saturating_sub(1)).map_err(|_| TOO_LITTLE)?;
-                pts.extend(r.ridden(e, n).skip(1));
+                go_on(&mut pts, r.ridden(e, n));
                 before = (r.clone(), e, end);
             }
         }
         if let Some(l) = self.last {
-            let r = shelf.get(l.tile, Need::All)?.ok_or(LOST)?;
+            let r = shelf.get(l.tile, l.need)?.ok_or(LOST)?;
             if l.metres > 0.0 {
                 join(&before, &r, l.edge, l.node, pts.len() - 1)?;
                 mix[l.sort] += l.metres;
                 crate::memory::room(&mut pts, l.line.len().saturating_sub(1)).map_err(|_| TOO_LITTLE)?;
-                pts.extend(l.line.into_iter().rev().skip(1));
+                go_on(&mut pts, l.line.into_iter().rev());
             }
         }
         Ok(Traced { pts, mix, joints })
     }
 }
 
+/// Adds the next piece of a way, which begins where the last one ended. At the edge of a tile it may begin a little farther
+/// back, and nobody turns round there.
+fn go_on(pts: &mut Vec<Pt>, mut piece: impl Iterator<Item = Pt>) {
+    let (Some(from), Some(&last)) = (piece.next(), pts.last()) else { return };
+    let (dx, dy) = from.delta(last);
+    let over = dx * dx + dy * dy;
+    let again = |q: &Pt| {
+        let (x, y) = from.delta(*q);
+        over > (SNAP * SNAP) * (UNIT * UNIT) as f32 && (0.0..over).contains(&(x * dx + y * dy))
+    };
+    pts.extend(piece.skip_while(again));
+}
+
+/// Roads so near to a place lead there or away from it, even if another one is nearer; and no more of them than this.
+const BESIDE_M: f32 = 25.0;
+const MOST_BESIDE: usize = 6;
+/// Cost per metre from such a road to the place.
+const ACROSS: f32 = 10.0;
+
 /// Where one can get onto the roads near a place: the nearest road of each piece of the network around. And the tiles
 /// that were looked at. Which of the pieces hang together shows only later. `leaving`: whether the way begins here.
-fn gates(shelf: &mut Shelf, who: Rider, p: Pt, max: f32, leaving: bool) -> Result<(Vec<Gate>, Vec<(u32, u32)>), &'static str> {
+fn gates(shelf: &mut Shelf, who: Rider, p: Pt, need: Need, max: f32, leaving: bool) -> Result<(Vec<Gate>, Vec<(u32, u32)>), &'static str> {
     let k = shelf.scale(p);
     let max = if shelf.rough { REACH } else { max };
     let d = (max / k) as i32;
@@ -745,10 +784,13 @@ fn gates(shelf: &mut Shelf, who: Rider, p: Pt, max: f32, leaving: bool) -> Resul
     // One tile after the other: the pieces of its network, numbered through, the nearest road of each, and what goes on
     // in the next tile.
     let mut found: Vec<(u32, f32, Gate)> = Vec::new();
+    // Whoever comes along the other side of the street, or round the corner, is there as well. And the nearest road may be
+    // a slip road that only leads away.
+    let mut beside: Vec<(f32, Gate)> = Vec::new();
     let mut rim: Vec<(Pt, u32, u8)> = Vec::new();
     let mut first: Option<u32> = None;
     for t in &tiles {
-        let Some(r) = shelf.get(*t, Need::All)? else { continue };
+        let Some(r) = shelf.get(*t, need)? else { continue };
         let mut of = r.networks().ok_or(TOO_LITTLE)?;
         let least = *first.get_or_insert(0);
         for ((n, at), level) in of.iter_mut().zip(&r.nodes).zip(&r.levels) {
@@ -758,7 +800,12 @@ fn gates(shelf: &mut Shelf, who: Rider, p: Pt, max: f32, leaving: bool) -> Resul
             }
         }
         first = Some(least + of.len() as u32);
-        found.extend(r.nearest(p, max, &of).into_iter().map(|(n, b)| (n, b.1, gate(&r, who, p, b, leaving))));
+        let near = r.nearest(p, max, &of);
+        if !shelf.rough {
+            let others = r.all_near(p, BESIDE_M).into_iter().filter(|b| !near.values().any(|n| n.0 == b.0));
+            beside.extend(others.map(|b| (b.1, gate(&r, need, who, p, b, leaving))));
+        }
+        found.extend(near.into_iter().map(|(n, b)| (n, b.1, gate(&r, need, who, p, b, leaving))));
     }
     if first.is_none() {
         return Err(NO_MAP);
@@ -787,11 +834,12 @@ fn gates(shelf: &mut Shelf, who: Rider, p: Pt, max: f32, leaving: bool) -> Resul
             best.insert(n, (off, g));
         }
     }
-    Ok((best.into_values().map(|b| b.1).collect(), tiles))
+    beside.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok((best.into_values().map(|b| b.1).chain(beside.into_iter().take(MOST_BESIDE).map(|b| b.1)).collect(), tiles))
 }
 
 /// Getting onto the road `edge`, which is `off` metres away, `into` metres from its start.
-fn gate(r: &Roads, who: Rider, p: Pt, (edge, off, into): (u32, f32, f32), leaving: bool) -> Gate {
+fn gate(r: &Roads, need: Need, who: Rider, p: Pt, (edge, off, into): (u32, f32, f32), leaving: bool) -> Gate {
     let k = r.scale();
     let x = &r.edges[edge as usize];
     let feels = [x.a, x.b].map(|n| r.cost(x, n, who.taste) / x.metres.max(0.01));
@@ -803,10 +851,12 @@ fn gate(r: &Roads, who: Rider, p: Pt, (edge, off, into): (u32, f32, f32), leavin
     let back = |q: Pt| who.course.map_or(0.0, |c| if turn(c, bearing(p, q)).abs() > 110.0 { 250.0 } else { 0.0 });
     let mut before = part(&line, 0.0, into, k);
     before.reverse();
-    let (off, rest) = (off * OFF[r.rough as usize], x.metres - into);
+    // Crossing the street to a door is less than getting onto a road from somewhere.
+    let each = if !leaving && !r.rough && off < BESIDE_M { ACROSS } else { OFF[r.rough as usize] };
+    let (off, rest) = (off * each, x.metres - into);
     let doors = [
         Door { node: x.a, cost: off + portion(into, first) + back(line[j]), metres: into, line: before },
         Door { node: x.b, cost: off + portion(rest, last) + back(line[j + 1]), metres: rest, line: part(&line, into, x.metres, k) },
     ];
-    Gate { tile: r.tiles[0], edge, into, off, feels, sort: x.sort(), doors }
+    Gate { tile: r.tiles[0], need, edge, into, off, feels, sort: x.sort(), doors }
 }

@@ -117,13 +117,17 @@ pub enum Request {
     Zone(Pt),
     /// All about a ride: its way, its heights, its figures.
     Story(String),
+    /// Add the roads of one more ride to those on the map. Answers with `NetEvent::Ridden`.
+    Ridden,
+    /// They have changed: open them again.
+    OpenRidden,
     /// The same for a route, without riding it. Answers with `NetEvent::Story` as well.
     LookAtRoute(String),
     /// The demo begins: its route is shown instead of the rider's own.
     Demo,
     /// Start anew as a USB drive; and whether the computer may change files.
     Drive(bool),
-    Save(Config),
+    Save(Box<Config>),
     /// Open the web page with this code, or close it. Code 0 asks for a new one.
     WebPage(Option<u32>),
     /// Whether the iPhone shows the same number, for the Bluetooth radio.
@@ -137,6 +141,10 @@ pub enum Request {
     /// Fetch the files that have them; and delete them.
     GetLetters,
     DeleteLetters,
+    /// Ask which release is the newest. Answers with `NetEvent::Release`.
+    Release,
+    /// Fetch its files, and install them without another question.
+    GetRelease(Box<crate::release::Release>),
 }
 
 /// Why joining failed, if it was the password.
@@ -168,6 +176,8 @@ pub enum NetEvent {
     /// The demo's route, if it is on the chip.
     Demo(Option<Box<Route>>),
     Story(String, Result<Box<Story>, String>),
+    /// How many rides are still to be added, and whether there are new roads.
+    Ridden { left: usize, new: bool },
     Regions(Result<Vec<Region>, String>),
     Unfinished(Option<Box<Unfinished>>),
     Outline(Result<Box<Outline>, String>),
@@ -184,6 +194,8 @@ pub enum NetEvent {
     Renamed(String, String),
     /// The address of the web page, or `None` when it has stopped.
     WebPage(Option<String>),
+    /// The newest release for this build.
+    Release(Result<Box<crate::release::Release>, String>),
     /// An update is arriving (percent) or being written (100).
     Update(Option<u8>),
 }
@@ -199,8 +211,8 @@ pub struct Whole {
     pub kb: (u32, u32),
     /// Its squares that are here, and all.
     pub squares: (u32, u32),
-    /// Before the map itself comes, the names of its peaks and passes are fetched.
-    pub peaks: bool,
+    /// Before the map itself comes, what its package lacks is fetched: peaks, and one-way roads that are open to bicycles.
+    pub details: bool,
     /// And at the end the heights of its ground: how many squares have them, of how many.
     pub relief: (u32, u32),
 }
@@ -240,9 +252,9 @@ pub struct Config {
     pub wifi: bool,
     /// What ways should be like, as in `Lean::ALL`.
     pub lean: u8,
-    /// The last places somebody went to, and whether they are still on the way to the first.
+    /// The last places somebody went to, and how many of them, from the first, they are still on the way to.
     pub recent: Vec<(Pt, String)>,
-    pub heading: bool,
+    pub heading: u8,
     /// How far the co-processor's clock is out.
     pub clock: Option<crate::clock::Known>,
     /// The rider's iPhone.
@@ -286,7 +298,7 @@ impl Config {
         o.extend(s);
         sensors::encode(&self.sensors, &mut o);
         o.push(self.wifi as u8);
-        o.extend([self.lean, self.heading as u8, self.recent.len().min(LATELY) as u8]);
+        o.extend([self.lean, self.heading, self.recent.len().min(LATELY) as u8]);
         for (p, n) in self.recent.iter().take(LATELY) {
             o.extend_from_slice(&p.x.to_le_bytes());
             o.extend_from_slice(&p.y.to_le_bytes());
@@ -326,7 +338,7 @@ impl Config {
         let setup = Setup::decode(r.take(n_setup)?).unwrap_or_default();
         let sensors = sensors::decode(&mut r)?;
         let wifi = r.u8()? != 0;
-        let (lean, heading) = (r.u8()?.min(2), r.u8()? != 0);
+        let (lean, heading) = (r.u8()?.min(2), r.u8()?.min(LATELY as u8));
         let count = r.u8()? as usize;
         let mut recent = Vec::with_capacity(count.min(LATELY));
         for _ in 0..count {
@@ -375,7 +387,7 @@ mod tests {
     #[test]
     fn settings_round_trip_and_erased_flash_is_none() {
         let strap = Sensor { addr: [1, 2, 3, 4, 5, 6], kind: 1, gives: sensors::HEART, wheel_mm: 0, name: "Strap".into() };
-        let c = Config { sensors: alloc::vec![strap], settings: 0x51234, brightness: 55, zone: crate::zones::Choice::named(true, "Paris"), setup: Setup { keys: crate::setup::key_set(2), ..Setup::default() }, pin: Some(Pt::new(7, 9)), code: 123_456, resume: true, route: "Übersee 25 km".into(), wifi: true, lean: 1, recent: alloc::vec![(Pt::new(5, 6), "Café".into()), (Pt::new(8, 9), "".into())], heading: true, clock: Some((-4740, 1_798_000_000)), ..Config::default() };
+        let c = Config { sensors: alloc::vec![strap], settings: 0x51234, brightness: 55, zone: crate::zones::Choice::named(true, "Paris"), setup: Setup { keys: crate::setup::key_set(2), ..Setup::default() }, pin: Some(Pt::new(7, 9)), code: 123_456, resume: true, route: "Übersee 25 km".into(), wifi: true, lean: 1, recent: alloc::vec![(Pt::new(5, 6), "Café".into()), (Pt::new(8, 9), "".into())], heading: 1, clock: Some((-4740, 1_798_000_000)), ..Config::default() };
         let sealed = Sealed::default();
         let mut b = c.encode_sealed(sealed);
         b.resize(4096, 0xff);

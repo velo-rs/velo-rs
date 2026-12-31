@@ -2,6 +2,7 @@
 //! From the right: the battery, the position, the sensors, Wi-Fi, the lock, and Do not disturb.
 use crate::dev::Setting;
 use crate::icons::{self, Icon, Size};
+use crate::lang::tr;
 use crate::net::Wifi;
 use crate::raster::{Canvas, Color, P};
 use crate::ride::Stage;
@@ -109,7 +110,7 @@ impl App<'_> {
         if self.ride.stage != Stage::Paused {
             return (end, None);
         }
-        let half = self.fonts.small.width(PAUSED) / 2 + 6;
+        let half = self.fonts.small.width(tr(PAUSED)) / 2 + 6;
         (end + 7 + 2 * half, Some(end + 7 + half))
     }
     /// The top of the home screen: the time, whether the ride is paused, the signs, and the cross that closes it.
@@ -119,7 +120,7 @@ impl App<'_> {
         d.draw(c, CLOCK_X, TOP_Y - d.height / 2, &clock, th.panel_text);
         let (end, middle) = self.top_until(&clock);
         if let Some(x) = middle {
-            self.draw_state(c, th, x, TOP_Y, PAUSED);
+            self.draw_state(c, th, x, TOP_Y, tr(PAUSED));
         }
         self.draw_signs(c, th, Inks { ground: th.page, ink: th.panel_text, dim: th.panel_dim }, (end + 4, SIGNS_END), TOP_Y, true, false);
         self.draw_corner(c, th);

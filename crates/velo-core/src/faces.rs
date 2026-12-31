@@ -1,6 +1,7 @@
 //! The pages one rides with. Each is a grid of cells: figures, graphs, the map, the climb, the route from the
 //! side, the laps, each in any size. Above them is the status bar; the next turn comes in as a small card over
 //! whatever is there. What is on the pages is up to the rider (see `cells` and `setup`).
+use crate::lang::{num, sense, tr};
 use crate::units::passed;
 use crate::bar::Inks;
 use crate::cells::{Cell, Cells};
@@ -16,7 +17,7 @@ use crate::map_controls::{self, Controls, GUTTER};
 use crate::pages::Page;
 use crate::raster::{mix, Canvas, Color, P};
 use crate::ride::Lap;
-use crate::render::{draw_pin, draw_rider, draw_route, draw_story, keep_clear, draw_trail, Extras, Line};
+use crate::render::{draw_pin, draw_rider, draw_route, draw_stops, draw_story, draw_thin, keep_clear, draw_trail, Extras, Line};
 use crate::ride::Stage;
 use crate::route::Turn;
 use crate::setup::{DataPage, Opt};
@@ -257,7 +258,7 @@ impl<'a> App<'a> {
             Figure::RouteView => self.draw_route_view(c, th),
             Figure::LapList => self.draw_laps(c, th),
             Figure::MusicView => self.draw_player(c, th, self.drawn_at, None),
-            _ => self.fonts.small.draw_centred(c, c.w / 2, c.h / 2 - 7, "Map", th.card_dim),
+            _ => self.fonts.small.draw_centred(c, c.w / 2, c.h / 2 - 7, tr("Map"), th.card_dim),
         });
     }
 
@@ -267,13 +268,13 @@ impl<'a> App<'a> {
     }
     pub(crate) fn instead_of_the_time(&self) -> Option<String> {
         if let Some(p) = self.coming() {
-            return Some(format!("Map {p}%"));
+            return Some(say!("Map {}%", p));
         }
         // A pause by hand stays until the rider ends it, one by the unit ends by itself. Beside the control centre, where one
         // chooses what to do about it, that is in words.
         let by_itself = self.control && self.auto_paused();
         let words = [(self.ride.stage == Stage::Paused, crate::bar::PAUSED), (by_itself, "AUTO-PAUSE"), (self.in_demo(), "DEMO"), (self.previewing(), "PREVIEW")];
-        words.into_iter().find(|w| w.0).map(|w| w.1.into())
+        words.into_iter().find(|w| w.0).map(|w| tr(w.1).into())
     }
 
     /// The strip at the top: which page, the state of the ride with the clock, and what is connected.
@@ -339,12 +340,12 @@ impl<'a> App<'a> {
         let mut then = None;
         let (big, small, bg) = match notice {
             Notice::None => return None,
-            Notice::WrongWay => ("Wrong way".into(), "Turn round".into(), th.alert),
+            Notice::WrongWay => (tr("Wrong way").into(), tr("Turn round").into(), th.alert),
             Notice::Bend(late) => {
                 let b = self.bend.as_ref()?;
                 // In round numbers, rather too slow than too fast.
                 let v = libm::floorf((u.hourly(b.bend.speed()) + 1.5) / 5.0).max(1.0) * 5.0;
-                (if b.ahead < 10.0 { "Now".into() } else { u.distance(b.ahead) }, format!("Slow to {v} {}", u.kmh()), if late { th.alert } else { th.banner })
+                (if b.ahead < 10.0 { tr("Now").into() } else { u.distance(b.ahead) }, say!("Slow to {} {}", v, u.kmh()), if late { th.alert } else { th.banner })
             }
             // The last stretch before it always counts.
             Notice::Turn(..) if map.is_none() && !fresh && key.1 < 2 => return None,
@@ -353,12 +354,12 @@ impl<'a> App<'a> {
                 let cue = &r.cues[i];
                 let road = match (cue.turn, cue.road.is_empty()) {
                     (Turn::Arrive, _) => match self.finder.way.as_ref().map(|w| &w.aim) {
-                        Some(Aim::Place(_, name)) => name.clone(),
-                        Some(Aim::Start) => "Start of the route".into(),
-                        Some(_) => "Back on the route".into(),
-                        None => "Finish".into(),
+                        Some(Aim::Place(_, name)) => crate::saved::place_name(name).into(),
+                        Some(Aim::Start) => tr("Start of the route").into(),
+                        Some(_) => tr("Back on the route").into(),
+                        None => sense("Finish", "place").into(),
                     },
-                    (Turn::Roundabout, true) => "Roundabout".into(),
+                    (Turn::Roundabout, true) => tr("Roundabout").into(),
                     (_, true) => String::new(),
                     _ => cue.road.clone(),
                 };
@@ -372,7 +373,7 @@ impl<'a> App<'a> {
                     (None, false) if self.nav.as_ref().is_some_and(|n| n.seeks_start()) => "To the start",
                     (None, false) => "To the route",
                 };
-                (u.distance(d), what.into(), if was_on { th.alert } else { th.panel })
+                (u.distance(d), tr(what).into(), if was_on { th.alert } else { th.panel })
             }
         };
         let f = &self.fonts;
@@ -529,16 +530,24 @@ impl<'a> App<'a> {
         if let Some(pts) = about {
             crate::story::clear_of(&v, pts, &mut avoid);
         }
+        let (thin, stops) = crate::trip::shown(&self.pages, &self.goals, &self.finder);
+        let small = &self.fonts.small;
+        let ridden = (self.settings.on(Setting::Ridden) && !self.in_demo()).then_some(&mut self.ridden);
         let overlay = |c: &mut Canvas| {
+            if let Some(r) = ridden {
+                r.draw(c, &v, th);
+            }
             if let Some(t) = trail {
                 draw_trail(c, &v, th, t, pos);
             }
+            thin.iter().for_each(|l| draw_thin(c, &v, th, l));
             for l in [&route, &other].into_iter().flatten() {
                 draw_route(c, &v, th, l);
             }
             if let Some(pts) = about {
                 draw_story(c, &v, th, pts);
             }
+            draw_stops(c, &v, th, small, &stops);
             if let Some(p) = pin {
                 draw_pin(c, &v, th, p);
             }
@@ -600,14 +609,14 @@ impl<'a> App<'a> {
         } else if self.other_way() {
             // Where the rider is does not matter for it.
         } else if self.pos.is_none() {
-            v.push((format!("Searching for GPS  {} satellites", self.fix.sats), Ink::Panel, Ink::Text));
+            v.push((say!("Searching for GPS  {} satellites", self.fix.sats), Ink::Panel, Ink::Text));
         } else if self.reckon.active() {
-            v.push(("GPS weak: estimated".into(), Ink::Panel, Ink::Text));
+            v.push((tr("GPS weak: estimated").into(), Ink::Panel, Ink::Text));
         } else if stale || self.fix.pos.is_none() {
-            v.push(("GPS lost".into(), Ink::Alert, Ink::Text));
+            v.push((tr("GPS lost").into(), Ink::Alert, Ink::Text));
         }
         if self.offers_map() {
-            v.push(("No map here: tap to get it".into(), Ink::Panel, Ink::Accent));
+            v.push((tr("No map here: tap to get it").into(), Ink::Panel, Ink::Accent));
         }
         v
     }
@@ -633,10 +642,10 @@ impl<'a> App<'a> {
         let (from, to) = self.stretch(n.route.length(), along.unwrap_or(0.0));
         let (w, h, f) = (c.w, c.h, &self.fonts);
         chart(c, th, p, (3, 14, w - 6, h - 17), from, to, along);
-        let what = if from == 0.0 && to >= n.route.length() { "Total".into() } else { u.distance(to - from) };
+        let what = if from == 0.0 && to >= n.route.length() { tr("Total").into() } else { u.distance(to - from) };
         f.small.draw_right(c, w - 5, 1, &what, th.card_dim);
         if let Some(l) = self.climb_left().filter(|_| w > 130) {
-            f.small.draw(c, 5, 1, &format!("{} to climb", u.height(l)), th.card_dim);
+            f.small.draw(c, 5, 1, &say!("{} to climb", u.height(l)), th.card_dim);
         }
     }
 
@@ -679,6 +688,7 @@ impl<'a> App<'a> {
         }
         let mid = x + w / 2;
         let label_room = w - if f == Figure::Speed { 24 } else if grade { 8 } else { 5 };
+        let label = tr(label);
         let text = &self.fonts.text;
         let t = if h >= 66 && text.width(label) <= label_room { text } else { &self.fonts.small };
         let ly = y + if h < 48 { 1 } else { 3 };
@@ -708,7 +718,7 @@ impl<'a> App<'a> {
     /// Keep the decimal point (or the final colon in a time) on the same baseline as the reading.
     fn draw_value(&self, c: &mut Canvas, (x, y, w, h): Box4, v: &Value, ink: Color) {
         let digits = &self.fonts.digits;
-        let sep = if v.0.contains(':') { ":" } else { "." };
+        let sep = if v.0.contains(':') { ":" } else { crate::lang::point() };
         // In three columns a changing tenths digit must not shrink the whole speed reading.
         let tail_font = |i: usize| &digits[i.saturating_sub(if w <= 80 && i == 3 && v.0.len() > 1 { 2 } else { 1 })];
         let widths = |i: usize| {
@@ -752,14 +762,14 @@ impl<'a> App<'a> {
             _ => Some(s[i].mps),
         };
         // The value now, small, at the right; the curve below and beside it.
-        let t = if v.1.is_empty() { v.0.clone() } else { format!("{}.{}", v.0, v.1) };
+        let t = if v.1.is_empty() { v.0.clone() } else { format!("{}{}{}", v.0, crate::lang::point(), v.1) };
         let known = (0..s.len()).filter_map(one);
         let (low, high) = known.fold((f32::MAX, f32::MIN), |a, v| (a.0.min(v), a.1.max(v)));
         let vh = self.fonts.digits[1].height + 3;
         self.fonts.digits[1].draw_right(c, x + w - 2, y, &t, th.card_text);
         let (gy, gh) = (y + if h > 60 { vh } else { 0 }, h - if h > 60 { vh } else { 0 });
         if s.len() < 3 || high < low {
-            self.fonts.small.draw(c, x + 2, y + 2, "Fills as you ride", th.card_dim);
+            self.fonts.small.draw(c, x + 2, y + 2, tr("Fills as you ride"), th.card_dim);
             return;
         }
         let (low, span) = match f {
@@ -813,7 +823,7 @@ impl<'a> App<'a> {
         let (f, u) = (&self.fonts, self.units());
         let (w, h) = (c.w, c.h);
         let Some((n, p)) = self.followed().and_then(|n| Some((n, n.profile.as_ref()?))) else {
-            return f.small.draw_centred(c, w / 2, h / 2 - 7, &f.small.fit(self.no_heights(), w - 6), th.card_dim);
+            return f.small.draw_centred(c, w / 2, h / 2 - 7, &f.small.fit(tr(self.no_heights()), w - 6), th.card_dim);
         };
         let along = n.status().map(|s| s.along);
         let wide = w >= 200;
@@ -821,11 +831,11 @@ impl<'a> App<'a> {
         let (title, from, to) = match self.climb_shown() {
             Some((i, x, _, _)) => {
                 let cat = x.category();
-                let cat = if cat.is_empty() || !wide { String::new() } else { format!(", category {cat}") };
-                (if wide { format!("Climb {} of {}{cat}", i + 1, p.climbs.len()) } else { format!("Climb {}/{}", i + 1, p.climbs.len()) }, x.from, x.to)
+                let cat = if cat.is_empty() || !wide { String::new() } else { say!(", category {}", cat) };
+                (if wide { say!("Climb {} of {}{}", i + 1, p.climbs.len(), cat) } else { say!("Climb {}/{}", i + 1, p.climbs.len()) }, x.from, x.to)
             }
-            None if !wide => ("No climb".into(), 0.0, n.route.length()),
-            None => (if p.climbs.is_empty() { "No long climbs on this route".into() } else { "No more climbs".into() }, 0.0, n.route.length()),
+            None if !wide => (tr("No climb").into(), 0.0, n.route.length()),
+            None => (if p.climbs.is_empty() { tr("No long climbs on this route").into() } else { tr("No more climbs").into() }, 0.0, n.route.length()),
         };
         let t = if wide && h >= 110 { &f.text } else { &f.small };
         let ink = if peek { th.card_accent } else { th.card_text };
@@ -851,7 +861,7 @@ impl<'a> App<'a> {
             if wide {
                 let at = along.unwrap_or(0.0);
                 let long = u.distance(to - from);
-                let what = if !peek { long } else if from > at { format!("{long}, in {}", u.distance(from - at)) } else { format!("{long}, done") };
+                let what = if !peek { long } else if from > at { say!("{}, in {}", long, u.distance(from - at)) } else { say!("{}, done", long) };
                 f.small.draw_centred(c, w / 2, h - 17, &f.small.fit(&what, w - 110), if peek { ink } else { th.card_dim });
             }
         }
@@ -864,7 +874,7 @@ impl<'a> App<'a> {
         let (f, u) = (&self.fonts, self.units());
         let (w, h) = (c.w, c.h);
         let Some((n, p)) = self.followed().and_then(|n| Some((n, n.profile.as_ref()?))) else {
-            return f.small.draw_centred(c, w / 2, h / 2 - 7, &f.small.fit(self.no_heights(), w - 6), th.card_dim);
+            return f.small.draw_centred(c, w / 2, h / 2 - 7, &f.small.fit(tr(self.no_heights()), w - 6), th.card_dim);
         };
         let at = n.status().map(|s| s.along);
         let ahead: Vec<(usize, &crate::climbs::Climb)> = p.climbs.iter().enumerate().filter(|c| c.1.to > at.unwrap_or(0.0)).collect();
@@ -872,7 +882,7 @@ impl<'a> App<'a> {
         let list = if w >= 200 { (ahead.len() as i32).min((h - 100) / 22).max(0) } else { 0 };
         let end = h - if list > 0 { list * 22 + 5 } else { 0 };
         let (from, to) = self.stretch(n.route.length(), at.unwrap_or(0.0));
-        let what = if from == 0.0 && to >= n.route.length() { "Total".into() } else { u.distance(to - from) };
+        let what = if from == 0.0 && to >= n.route.length() { tr("Total").into() } else { u.distance(to - from) };
         let right = f.small.width(&what) + 12;
         f.small.draw_right(c, w - 7, 3, &what, th.card_dim);
         f.small.draw(c, 7, 3, &f.small.fit(&n.route.name, w - 7 - right), th.card_dim);
@@ -892,9 +902,9 @@ impl<'a> App<'a> {
             let (fill, ink) = th.slope(steepness(x.average()).max(1));
             c.disc(16.0, y as f32 + 10.0, 8.0, fill);
             f.small.draw_centred(c, 16, y + 10 - f.small.height / 2, &format!("{}", i + 1), ink);
-            f.small.draw(c, 30, y + 2, &format!("{}, {:.0}%", u.length(x.length()), x.average()), th.card_text);
+            f.small.draw(c, 30, y + 2, &format!("{}, {}", u.length(x.length()), crate::units::percent(crate::lang::num(x.average(), 0))), th.card_text);
             let to = x.from - at.unwrap_or(0.0);
-            f.small.draw_right(c, w - 7, y + 2, &if to <= 0.0 { "now".into() } else { format!("in {}", u.distance(to)) }, th.card_dim);
+            f.small.draw_right(c, w - 7, y + 2, &if to <= 0.0 { tr("now").into() } else { say!("in {}", u.distance(to)) }, th.card_dim);
         }
     }
 
@@ -911,8 +921,8 @@ impl<'a> App<'a> {
                 0 => ("New lap is in the control centre.", "Or let them come by themselves."),
                 _ => ("The first lap", "is not over yet."),
             };
-            f.small.draw_centred(c, w / 2, h / 2 - 16, &f.small.fit(a, w - 6), th.card_dim);
-            return f.small.draw_centred(c, w / 2, h / 2 + 2, b, th.card_dim);
+            f.small.draw_centred(c, w / 2, h / 2 - 16, &f.small.fit(tr(a), w - 6), th.card_dim);
+            return f.small.draw_centred(c, w / 2, h / 2 + 2, tr(b), th.card_dim);
         }
         // In a narrow cell the number, the time and, if it fits, the speed.
         let wide = w >= 200;
@@ -925,7 +935,7 @@ impl<'a> App<'a> {
             &[("", 18), ("TIME", 72)]
         };
         let (row_h, t) = if wide { (24, &f.text) } else { (17, &f.small) };
-        cols.iter().for_each(|(t, x)| f.small.draw_right(c, *x, 3, t, th.card_dim));
+        cols.iter().for_each(|(t, x)| f.small.draw_right(c, *x, 3, tr(t), th.card_dim));
         let best = laps.iter().map(|l| l.average()).fold(0.0, f32::max);
         for (row, (i, l)) in laps.iter().enumerate().rev().take(((h - 22) / row_h).max(1) as usize).enumerate() {
             let y = 20 + row as i32 * row_h;
@@ -933,8 +943,8 @@ impl<'a> App<'a> {
                 c.rect(7, y, w - 14, 1, mix(th.card, th.card_dim, 8));
             }
             let ink = if l.average() == best && laps.len() > 1 { th.card_accent } else { th.card_text };
-            let (time, v) = (span(l.moving_ms), format!("{:.1}", u.hourly(l.average())));
-            let cells = if wide { alloc::vec![format!("{}", i + 1), time, format!("{:.1}", l.metres / u.long()), v] } else { alloc::vec![format!("{}", i + 1), time, v] };
+            let (time, v) = (span(l.moving_ms), num(u.hourly(l.average()), 1));
+            let cells = if wide { alloc::vec![format!("{}", i + 1), time, num(l.metres / u.long(), 1), v] } else { alloc::vec![format!("{}", i + 1), time, v] };
             for (s, (_, x)) in cells.iter().zip(cols) {
                 t.draw_right(c, *x, y + 1, s, ink);
             }
@@ -961,7 +971,7 @@ impl<'a> App<'a> {
         }
         if let Some(l) = a.lap {
             let u = self.units();
-            f.small.draw_centred(c, x + STRIP_END / 2, y + 3, "LAP", on_end);
+            f.small.draw_centred(c, x + STRIP_END / 2, y + 3, tr("LAP"), on_end);
             self.draw_value(c, (x, y + 17, STRIP_END, h - 19), &Value(format!("{}", a.number), String::new()), on_end);
             let tenth = |v: f32| {
                 let v = libm::roundf(v * 10.0) as u32;
@@ -974,7 +984,7 @@ impl<'a> App<'a> {
                 if i > 0 {
                     c.rect(at, y + 8, 1, h - 16, mix(bg, ink, 7));
                 }
-                f.small.draw_centred(c, at + wide / 2, y + 3, name, dim);
+                f.small.draw_centred(c, at + wide / 2, y + 3, tr(name), dim);
                 self.draw_value(c, (at, y + 17, *wide, h - 19), v, ink);
                 at += wide;
             }
@@ -994,7 +1004,7 @@ impl<'a> App<'a> {
             if a.acts {
                 for (b, name, fill, ink) in [(DECLINE, "Decline", th.alert, th.panel_text), (ANSWER, "Answer", th.positive, th.card)] {
                     c.rect(b.0, b.1, b.2, b.3, fill);
-                    f.text.draw_centred(c, b.0 + b.2 / 2, b.1 + (b.3 - f.text.height) / 2, name, ink);
+                    f.text.draw_centred(c, b.0 + b.2 / 2, b.1 + (b.3 - f.text.height) / 2, tr(name), ink);
                 }
             }
             let h = if a.acts { STRIP.3 } else { h };
@@ -1024,7 +1034,7 @@ impl<'a> App<'a> {
         let b = ASK_YES;
         // The strip is dark by day and by night.
         c.rect(b.0, y, b.2, h, th.card_accent);
-        f.text.draw_centred(c, b.0 + b.2 / 2, y + (h - f.text.height) / 2, a.ask.map_or("", |x| x.yes()), th.card);
+        f.text.draw_centred(c, b.0 + b.2 / 2, y + (h - f.text.height) / 2, tr(a.ask.map_or("", |x| x.yes())), th.card);
         let (cx, cy) = ((b.0 + b.2 + x + w) as f32 / 2.0, (y + h / 2) as f32);
         for k in [-1.0, 1.0] {
             c.line(P::new(cx - 5.0, cy - 5.0 * k), P::new(cx + 5.0, cy + 5.0 * k), 2.0, dim, 32);
@@ -1076,6 +1086,8 @@ const STRIP_END: i32 = 45;
 /// How long the words in it may be.
 pub(crate) const STRIP_ROOM: i32 = STRIP.2 - STRIP_END - 17;
 pub(crate) const ASK_YES: Box4 = (127, STRIP.1, 72, STRIP.3);
+/// What is left for the words beside an answer.
+pub(crate) const ASK_ROOM: i32 = ASK_YES.0 - STRIP.0 - 18;
 /// What can be done about a call, each right above its button.
 pub(crate) const DECLINE: Box4 = (STRIP.0, STRIP.1, 114, STRIP.3);
 pub(crate) const ANSWER: Box4 = (STRIP.0 + 118, STRIP.1, 114, STRIP.3);

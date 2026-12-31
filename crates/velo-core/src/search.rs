@@ -53,7 +53,7 @@ impl Found {
     /// The line below the name.
     pub fn about(&self) -> String {
         let k = self.kind();
-        let k = if self.plain || self.name == k { "" } else { k };
+        let k = if self.plain || self.name == k { "" } else { crate::lang::tr(k) };
         match (k.is_empty(), self.town.is_empty()) {
             (true, _) => self.town.clone(),
             (_, true) => k.into(),

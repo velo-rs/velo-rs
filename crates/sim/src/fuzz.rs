@@ -447,6 +447,14 @@ pub fn run(map: &'static [u8], route: Route, samples: Option<&str>, seed: u64, s
                     let n = v.len() as u32;
                     let tops = velo_core::tops::Tops::new(v);
                     let _ = [(9, 268, 189), (12, 2149, 1512), (14, 8598, 6050)].map(|(z, x, y)| tops.within(z, x, y).len());
+                    // The other answer of that server, in pieces of any size.
+                    let (mut a, mut ways) = (velo_core::both_ways::Answer::default(), velo_core::both_ways::BothWays::default());
+                    let mut keep = |r: &[velo_core::geo::Pt]| {
+                        let _ = ways.add(r);
+                    };
+                    bad.chunks(1 + bad.len() % 700).for_each(|b| a.feed(b, &mut keep));
+                    a.end(&mut keep);
+                    let _ = ways.within(14, 8598, 6050).len();
                     n.min(1)
                 }
                 23 => {

@@ -5,6 +5,7 @@ use crate::fit::{crc, PAUSE_S};
 use crate::geo::Pt;
 use crate::ride::{add_or_thin, Lap, Ride, MAX_LAPS, MAX_TRAIL};
 use crate::sensors::{Body, Effort};
+use crate::training::{seconds, Weighted};
 use alloc::vec::Vec;
 
 /// Only a label: a damaged one does not cost the ride, because every line speaks for itself.
@@ -62,10 +63,11 @@ pub struct Log {
     /// Of every lap that is over, and of the present one.
     pub efforts: Vec<Effort>,
     pub effort: Effort,
+    pub weighted: Weighted,
 }
 impl Default for Log {
     fn default() -> Self {
-        Self { begun: false, first: None, last: None, points: 0, pauses: 0, laps: Vec::new(), fastest: 0.0, highest: None, totals: Totals::default(), trail: Vec::new(), apart: 8.0, body: Default::default(), efforts: Vec::new(), effort: Effort::default() }
+        Self { begun: false, first: None, last: None, points: 0, pauses: 0, laps: Vec::new(), fastest: 0.0, highest: None, totals: Totals::default(), trail: Vec::new(), apart: 8.0, body: Default::default(), efforts: Vec::new(), effort: Effort::default(), weighted: Weighted::default() }
     }
 }
 
@@ -156,6 +158,7 @@ impl Log {
         self.pauses += self.last.is_some_and(|b| p.at - b.at > PAUSE_S) as u32;
         self.points += 1;
         self.effort.add(&p.body);
+        self.weighted.add(p.body.watts, seconds(p.at, self.last.map(|b| b.at)));
         self.fastest = self.fastest.max(p.mps);
         self.highest = p.height.map(|h| self.highest.map_or(h, |o| o.max(h))).or(self.highest);
         self.last = Some(p);
@@ -202,11 +205,14 @@ pub struct Unfinished {
     pub apart: f32,
     pub highest: Option<f32>,
     pub effort: Effort,
+    /// Of the present lap.
+    pub lap_effort: Effort,
+    pub weighted: Weighted,
 }
 impl Unfinished {
     /// One that was started and has not moved yet goes on as well.
     pub fn new(l: Log) -> Option<Self> {
-        l.begun.then(|| Self { start: l.first.map(|p| p.at), at: l.totals.at, total: l.totals, laps: l.laps.iter().map(|t| t.lap).collect(), effort: l.whole_effort(), apart: l.apart, highest: l.highest, trail: l.trail })
+        l.begun.then(|| Self { start: l.first.map(|p| p.at), at: l.totals.at, total: l.totals, laps: l.laps.iter().map(|t| t.lap).collect(), effort: l.whole_effort(), lap_effort: l.effort, weighted: l.weighted, apart: l.apart, highest: l.highest, trail: l.trail })
     }
 }
 

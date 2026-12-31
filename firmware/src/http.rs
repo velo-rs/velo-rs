@@ -199,7 +199,8 @@ impl Stream {
             crt_bundle_attach: Some(esp_crt_bundle_attach),
             timeout_ms: if form.is_some() { 5_000 } else { 15_000 },
             buffer_size: 8192,
-            buffer_size_tx: 1024,
+            // GitHub sends one on to an address of almost 1,000 characters.
+            buffer_size_tx: 2048,
             ..Default::default()
         };
         let mut buf = Vec::new();

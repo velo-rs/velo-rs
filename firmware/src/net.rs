@@ -20,6 +20,8 @@ use std::time::{Duration, Instant};
 use velo_core::letters::FACES;
 use velo_core::memory::{self, User};
 use velo_core::net::{NetEvent, Request, Secret};
+use velo_core::release::Release;
+use velo_core::say;
 use velo_core::storage::Job;
 use velo_core::phone::Task;
 use velo_core::online::{read_source, Download, Plan, SOURCE};
@@ -55,6 +57,10 @@ pub enum Cmd {
     Heights,
     /// The files with more letters.
     Letters,
+    /// Which release is the newest.
+    Newest,
+    /// The files of this one.
+    Release(Box<Release>),
     /// The code to use, 0 for a new one; `None` closes the page.
     WebPage(Option<u32>),
     /// Something for `Desk`.
@@ -78,7 +84,7 @@ impl Net {
             (desk.room, desk.small) = (crate::chip::room, crate::chip::small_room);
             desk.clock = Some(|| clock() as u32);
             let bluetooth = Bluetooth::new(events.clone());
-            let mut w = Worker { events, bluetooth, wanted: Task::default(), rx, later: VecDeque::new(), radio: Radio::new(sysloop), online: None, web: None, page: None, secret, library, desk, lines: vec![], no_tops: false, used: 0, source: None };
+            let mut w = Worker { events, bluetooth, wanted: Task::default(), rx, later: VecDeque::new(), radio: Radio::new(sysloop), online: None, web: None, page: None, secret, library, desk, lines: vec![], lacks: false, used: 0, source: None };
             #[cfg(feature = "bluetooth")]
             w.rehearse();
             loop {
@@ -101,7 +107,7 @@ impl Net {
         Self { tx, stop }
     }
     pub fn send(&self, c: Cmd) {
-        if let Cmd::Download(_) | Cmd::Whole(..) | Cmd::Heights | Cmd::Letters = c {
+        if let Cmd::Download(_) | Cmd::Whole(..) | Cmd::Heights | Cmd::Letters | Cmd::Release(_) = c {
             self.stop.store(false, Relaxed);
         }
         let _ = self.tx.send(c);
@@ -137,8 +143,8 @@ pub struct Worker {
     pub desk: Desk,
     /// The connections of the last download, and when it was over: the next square can go on with them.
     pub lines: Vec<Http>,
-    /// The last region had to do without the names of its peaks.
-    pub no_tops: bool,
+    /// The last region had to do without its peaks or its open one-way roads.
+    pub lacks: bool,
     used: i64,
     /// Where the tiles are and how old the map is, and when that was asked.
     source: Option<(String, u32, i64)>,
@@ -247,7 +253,7 @@ impl Worker {
                 let v = self.library.as_ref().map_or(vec![], |l| l.without_heights());
                 let events = self.events.clone();
                 let r = self.ground(&v, stop, &mut |done| drop(events.send(Event::Net(NetEvent::Progress { done, total: v.len(), bytes: done * 560_000 }))));
-                self.tell(NetEvent::Finished(r.map(|n| format!("Elevation added: {n} squares"))));
+                self.tell(NetEvent::Finished(r.map(|n| say!("Elevation added: {} squares", n))));
             }
             Cmd::Letters => {
                 let r = self.letters(stop);
@@ -255,6 +261,17 @@ impl Worker {
                 // What the server said is no use to the rider; what is wrong with the file or the chip is.
                 let own = |e: &str| e == library::letters::STOPPED || e.starts_with("The ") || e.contains("storage");
                 self.tell(NetEvent::Finished(r.map(|_| "Letters and emoji downloaded".into()).map_err(|e| if own(&e) { e } else { "The letter server does not answer".into() })));
+            }
+            Cmd::Newest => {
+                let r = if self.online.is_some() { self.newest() } else { Err("this needs Wi-Fi".into()) };
+                self.used = clock();
+                self.tell(NetEvent::Release(r));
+            }
+            Cmd::Release(r) => {
+                if let Err(e) = self.release(&r, stop) {
+                    self.tell(NetEvent::Finished(Err(e)));
+                }
+                self.used = clock();
             }
             Cmd::Whole(id, update) => {
                 // Should it break off, by a restart for instance, it goes on later by itself; but not for ever.
@@ -453,6 +470,18 @@ impl Worker {
         };
         let total = plan.tiles.len();
         log!("map: fetching {total} tiles");
+        // Without that it is a map all the same, with a few detours.
+        let areas = plan.areas();
+        let known = (0..2).find_map(|i| {
+            if i > 0 && !stop.load(Relaxed) {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            crate::region::both_ways_in(&areas, stop).inspect_err(|e| log!("map: no open one-way roads: {e}")).ok()
+        });
+        if known.is_none() && !stop.load(Relaxed) {
+            self.tell(NetEvent::Say("Some map details are missing".into()));
+        }
+        let extras = Arc::new(known.unwrap_or_default());
         let piece = library.next_piece(&plan);
         let mut draft = library.create("new map")?;
         let mut d = Download::new(&mut draft, plan.clone(), vec![], date).map_err(|_| "There is not enough room")?;
@@ -476,7 +505,7 @@ impl Worker {
                 Ok(more)
             };
             let lines = &mut lines;
-            tiles::run(|belt: &mut tiles::Belt| tiles::collect(&url, tiles, lines, belt), stop, &times, store, || self.meanwhile())
+            tiles::run(|belt: &mut tiles::Belt| tiles::collect(&url, tiles, &extras, lines, belt), stop, &times, store, || self.meanwhile())
         };
         drop(fast);
         // Without memory for the next tile, what is here is kept, and the rest can be fetched later.

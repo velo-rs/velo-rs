@@ -11,7 +11,7 @@ use crate::ride::Stage;
 use crate::sound::Sound;
 use crate::ui::{App, Ask};
 use crate::units::passed;
-use alloc::{format, vec::Vec};
+use alloc::vec::Vec;
 
 /// How long it stays light after a finger or a button: time to read a page.
 pub(crate) const USED_MS: u32 = 30_000;
@@ -105,7 +105,7 @@ impl App<'_> {
         }
         let quiet = passed(now, *self.saver.quiet.get_or_insert(now)) >= QUIET_MS;
         if quiet && self.ride.stage == Stage::Going && !self.in_demo() && !self.settings.on(Setting::Saver) && !core::mem::replace(&mut self.saver.offered, true) {
-            self.tell(Icon::Battery, &format!("{percent}% left"), "Battery saver?".into(), Sound::Note, now);
+            self.tell(Icon::Battery, &say!("{}% left", percent), "Battery saver?".into(), Sound::Note, now);
             self.alert.iter_mut().for_each(|a| a.ask = Some(Ask::Saver));
         }
     }

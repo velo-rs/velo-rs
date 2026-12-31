@@ -592,7 +592,7 @@ impl Monkey {
                     let e = c.encode_sealed(sealed);
                     assert!(e.len() <= velo_core::net::CONFIG_ROOM - 16, "the settings do not fit: {}", e.len());
                     let (mut restored, blobs) = Config::decode_sealed(&e).expect("saved settings can be read");
-                    assert_eq!((&restored, blobs), (&c, sealed), "saved settings come back");
+                    assert_eq!((&restored, blobs), (&*c, sealed), "saved settings come back");
                     (restored.network, restored.phone) = (network, phone);
                     self.saved = Some(restored);
                 }
@@ -611,6 +611,25 @@ impl Monkey {
                     self.app.on_net(NetEvent::Progress { done: 9_000, total: 27_000, bytes: 9_000_000 }, self.now);
                     self.app.on_net(NetEvent::Finished(r), self.now);
                 }
+                Request::Release => {
+                    let version = ["9.0.0", "1.0.0"][self.dice.roll(2) as usize].to_string();
+                    let r = velo_core::release::Release { version, image: 3_400_000, signature: [7; 64], page: 200_000 };
+                    let r = if self.dice.roll(4) == 0 { Err("no answer".into()) } else { Ok(Box::new(r)) };
+                    // The rider may have gone on meanwhile.
+                    self.app.on_net(NetEvent::Release(r), self.now.wrapping_add(self.dice.roll(3000)));
+                }
+                // One that works ends in a restart; here none ever does.
+                Request::GetRelease(_) => {
+                    self.app.on_net(NetEvent::Progress { done: 900, total: 3600, bytes: 900_000 }, self.now);
+                    if self.dice.roll(2) == 0 {
+                        self.app.on_net(NetEvent::Finished(Err("the connection broke".into())), self.now);
+                    } else {
+                        self.app.on_net(NetEvent::Finished(Ok(String::new())), self.now);
+                        self.app.on_net(NetEvent::Update(Some(100)), self.now);
+                        self.app.on_net(NetEvent::Update(None), self.now);
+                        self.app.say("Update failed: try again", self.now);
+                    }
+                }
                 Request::Heights => {
                     let r = if self.dice.roll(3) == 0 { Err("The server does not answer".into()) } else { Ok("Elevation added: 3 squares".into()) };
                     self.app.on_net(NetEvent::Progress { done: 1, total: 3, bytes: 560_000 }, self.now);
@@ -628,6 +647,7 @@ impl Monkey {
                         self.app.on_net(NetEvent::Finished(Ok("Somewhere 9-264-181".into())), self.now);
                     }
                 }
+                Request::OpenRidden => self.app.set_ridden(self.library.ridden()),
                 Request::OpenMaps => {
                     self.app.set_maps(self.library.atlas(), self.library.heights());
                     // Whatever is on the chip can be found on the screen, with the web page or without it.

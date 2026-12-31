@@ -6,7 +6,7 @@ usage: tools/test_emulator.py MAP.vpak WORK_DIR [PORT]
 
 Needs out/velo-emu.bin (tools/build-emulator.sh), the programs sim, maps and ota (cargo build --release), Docker, mkfs.fat and
 mtools. It builds its web page from the current source and needs no files from a unit."""
-import contextlib, gzip, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.error, urllib.request
+import contextlib, gzip, hashlib, http.client, json, os, re, shutil, socket, ssl, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 if len(sys.argv) < 3:
@@ -16,7 +16,10 @@ MAP, WORK, PORT = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), sys.
 UPDATE = WORK / "update"
 IMAGE, PAGE, LOG = UPDATE / "velo-fw.bin", UPDATE / "velo-page.bin", WORK / "log.txt"
 BOOT = ROOT / "firmware/target/emulator/xtensa-esp32s3-espidf/release/bootloader.bin"
+GITHUB = WORK / "github"
 UPDATE.mkdir(parents=True, exist_ok=True)
+shutil.rmtree(GITHUB, ignore_errors=True)
+GITHUB.mkdir()
 for old in ("blank.bin", "chip.img", "otadata.bin", "otadata-ota1.bin", "ota1-stock.bin", "update/velo-fw.sig", "update/velo-page.sig"):
     (WORK / old).unlink(missing_ok=True)
 
@@ -38,6 +41,37 @@ with open(chip, "wb") as f:
 run("mkfs.fat", "-F", "32", chip)
 run("mmd", "-i", chip, "::VELO", "::VELO/MAPS")
 run("mcopy", "-i", chip, MAP, "::VELO/MAPS/Test.vpak")
+
+
+
+def newer(version):
+    """The same program and page as in UPDATE, but with this version."""
+    d = bytearray((ROOT / "out/velo-emu.bin").read_bytes())
+    d[48:80] = version.encode().ljust(32, b"\0")
+    # The checksum of all segments, at the end of a block of 16 bytes, and the SHA-256.
+    at, sum_ = 24, 0xEF
+    for _ in range(d[1]):
+        n = int.from_bytes(d[at + 4:at + 8], "little")
+        for b in d[at + 8:at + 8 + n]:
+            sum_ ^= b
+        at += 8 + n
+    end = at + 16 - at % 16
+    d[end - 1] = sum_
+    d[end:end + 32] = hashlib.sha256(d[:end]).digest()
+    IMAGE.write_bytes(d)
+    project = WORK / "Cargo.toml"
+    project.write_text(f'version = "{version}"\n')
+    run(sys.executable, "-I", ROOT / "tools/pack_page.py", ROOT / "crates/web-page/src/page.html", project, PAGE)
+
+
+def publish(version):
+    """What the workflow does with a release."""
+    run(ROOT / "target/release/ota", "sign", UPDATE, cwd=ROOT)
+    for f in UPDATE.glob("velo-*-*.bin"):
+        shutil.copy(f, GITHUB)
+    shutil.copy(next(UPDATE.glob("velo-*.list")), GITHUB)
+    (GITHUB / "version.txt").write_text(version)
+
 
 began, bad = time.time(), []
 # The unit has signed its certificate itself.
@@ -257,14 +291,14 @@ try:
     check("a no is a no", ok != 0 and "declined on the unit" in said, said)
     check("and it still runs", version() == first)
 
-    def restarted(before, n):
+    def restarted(before, n, number=first.split(" ")[0]):
         check("it starts anew after that", wait(r"running from 0x7f0000", 120, n))
         code = wait(r"web page code (\d+)", 240, n)
         check("and has the same address again", code and code[1] in page)
         check("and the same certificate, so that a browser does not ask again", version() and ssl.get_server_certificate(("127.0.0.1", int(PORT))) == certificate)
         # Behind the version stands a number that is another one after each start.
         again = version(90)
-        check("with the version that was sent", again.split(" ")[0] == first.split(" ")[0] and again != before, again)
+        check("with the version that was sent", again.split(" ")[0] == number and again != before, again)
         check("the saved network survived the update", "saved Wi-Fi unavailable" not in log() and "settings restored" in log()[n:])
         return again
 
@@ -293,6 +327,55 @@ try:
     restarted(first, n)
     a = shown()
     check("the page itself came along", b"<html" in a[:200].lower(), f"{len(a)} bytes")
+
+    # The newest release from the internet. The unit asks only when somebody opens the page for it.
+    def order(row):
+        status = ask(f"input?touch=0,0;239,{row}", b"")[0]
+        assert status == 200, f"the unit did not take the order: {status}"
+
+    # What it asked for tells more than its log, whose last line may wait in the emulator until the next one comes.
+    def asked(pattern, seconds=0, before=0):
+        """How often it has asked for this, once that is more than before or the time is over."""
+        end = time.time() + seconds
+        while True:
+            n = len(re.findall(pattern, (GITHUB / "asked.txt").read_text() if (GITHUB / "asked.txt").exists() else ""))
+            if n > before or time.time() > end:
+                return n
+            time.sleep(0.5)
+
+    number = first.split(" ")[0]
+    listed, files = r"/files/velo-\w+\.list", r"/files/velo-(fw|page)"
+    check("so far it has not asked for a release", asked("/") == 0)
+    order(312)
+    check("without any release it goes on", asked("/latest/", 60) == 1 and version().startswith(number))
+    time.sleep(3)
+    publish(number)
+    order(312)
+    check("it finds the newest release", asked(listed, 60) == 1)
+    time.sleep(3)
+    order(311)
+    time.sleep(3)
+    check("which is the one it has, so it does not fetch it", asked(files) == 0)
+    *head, last = number.split(".")
+    number = ".".join([*head, str(int(last) + 1)])
+    newer(number)
+    publish(number)
+    n = len(log())
+    order(312)
+    check("it finds a newer one", asked(listed, 60, 1) == 2)
+    time.sleep(3)
+    order(311)
+    time.sleep(3)
+    check("and waits for a yes", asked(files) == 0)
+    for _ in range(20):
+        press(2)
+        if asked(files, 2):
+            break
+    check("it fetches its page and its firmware", asked("/files/velo-page", 60) and asked("/files/velo-fw", 60))
+    check("and goes on where it broke off", asked(r"/files/velo-fw[^\n]* bytes=[1-9]", 120, 2) >= 3, asked(r"/files/velo-fw"))
+    restarted(first, n, number)
+    a = shown()
+    check("the page is the new one, without sending it", b"<html" in a[:200].lower() and ask("parts")[1].split()[1:] == [number.encode(), b"there"], ask("parts")[1])
     crashes = re.findall(r"panicked[^\n]*|Guru[^\n]*|stack overflow[^\n]*|abort\(\)[^\n]*|no memory(?!: went)[^\n]*", log())
     check("nothing crashed", not crashes, crashes[:3] if crashes else "")
     # From the third crash in a row on it starts without its storage, and after the sixth it leaves the unit to the other firmware.
