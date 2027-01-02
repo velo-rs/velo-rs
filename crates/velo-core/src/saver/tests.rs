@@ -125,7 +125,11 @@ fn a_turn_and_a_climb_light_up_in_time() {
 
 #[test]
 fn rain_on_the_locked_glass_leaves_it_dark() {
+    (0..crate::lang::LANGUAGES.len() as u8).for_each(rain_in);
+}
+fn rain_in(language: u8) {
     let mut r = Road::new(None);
+    r.a.speaks(language);
     r.a.on_button(Button::Right, Press::Held, r.now);
     r.a.on_button(Button::Right, Press::Released, r.now + 900);
     assert!(r.a.glass_locked());

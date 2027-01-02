@@ -49,7 +49,7 @@ fn turns(r: &Route) -> Vec<(Turn, &str)> {
 fn nothing_is_dearer_on_the_direct_way() {
     for c in [Class::Path, Class::Track, Class::Service, Class::Cycleway, Class::Minor, Class::Tertiary, Class::Secondary, Class::Primary, Class::Trunk, Class::Motorway] {
         for (flags, paved) in [(0, false), (flag::UNPAVED, false), (0, true), (flag::UNPAVED, true)] {
-            let w = Lean::ALL.map(|lean| weight(c, flags, Taste { lean, paved }));
+            let w = Lean::ALL.map(|lean| weight(c, flags, Taste { lean, paved, ..Taste::default() }));
             assert!(w[2] <= w[0] && w[2] <= w[1], "{c:?}: {w:?}");
             assert!(w.iter().all(|w| *w >= 1.0), "{c:?}: {w:?}");
         }
@@ -290,6 +290,12 @@ fn back_to_the_route_ahead_rather_than_behind() {
     let ahead: Vec<(Pt, f32)> = (0..200).map(|i| (at(1000 + i * 24, 1000), i as f32 * 24.0 * k)).collect();
     let r = go(&m, (1500, 1600), Some(90.0), Goal::Rejoin { ahead: ahead.clone(), skip: 0.0, start: false }).unwrap();
     assert_eq!(turns(&r), [(Turn::Left, "Link"), (Turn::Arrive, "")]);
+    // Just past the link, a few metres back are nearest. Whoever did not want to turn round is shown the next one.
+    for (passed_up, street) in [(0, "Link"), (1, "Late"), (200, "Late")] {
+        let who = Rider { at: at(2700, 1600), course: Some(90.0), taste: Taste { passed_up, ..Taste::default() } };
+        let r = find(&Atlas::new(vec![Map::open(&m[..]).unwrap()]), who, &Goal::Rejoin { ahead: ahead.clone(), skip: 0.0, start: false }, || usize::MAX).unwrap();
+        assert_eq!(r.cues[0].road, street, "{passed_up}");
+    }
     // The road above is closed as far as the second link.
     let r = go(&m, (1500, 1600), Some(90.0), Goal::Rejoin { ahead, skip: 2500.0 * k, start: false }).unwrap();
     assert_eq!(turns(&r), [(Turn::Left, "Late"), (Turn::Arrive, "")]);

@@ -248,7 +248,7 @@ impl<'a> App<'a> {
         let ticket = WayTicket::new(&pending.owner);
         c.missing[i] = None;
         c.asked = Some(pending);
-        self.send(Request::FindWay(id, Rider { at, course, taste: Taste { lean: Lean::ALL[i], paved } }, goal, ticket));
+        self.send(Request::FindWay(id, Rider { at, course, taste: Taste { lean: Lean::ALL[i], paved, ..Taste::default() } }, goal, ticket));
     }
     pub(crate) fn on_map_gap(&mut self, id: u32, square: (u32, u32)) {
         let Some(c) = &mut self.goals.choice else { return };

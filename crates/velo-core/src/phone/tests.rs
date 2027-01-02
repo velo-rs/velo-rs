@@ -702,8 +702,15 @@ fn letters_the_unit_does_not_have_are_left_out() {
     for (from, to) in [("OK 👍", "OK"), ("👍👍", ""), ("你到了吗？", ""), ("我们3点见", ""), ("Café Zürich – 8 °C", "Café Zürich – 8 °C"), ("Привет", ""), ("  a   b  ", "a b"), ("", "")] {
         assert_eq!(a.readable(from), to, "{from}");
     }
+    // A unit that speaks Chinese has some signs. One that is missing may be the "not" of a sentence.
+    let mut a = App::new(vec![], None);
+    a.speaks(4);
+    for (from, to) in [("你到了吗？", "你到了吗？"), ("你吃饭了吗？", ""), ("OK 👍", "OK")] {
+        assert_eq!(a.readable(from), to, "{from}");
+    }
+    crate::lang::speak(0);
     let mut b = Both::paired();
-    b.phone.post(Post::message("李雷", "你到了吗？"));
+    b.phone.post(Post::message("李雷", "你吃饭了吗？"));
     b.run(1);
     assert_eq!(b.strip(), strip(Icon::Message, "Message", "New message"));
     b.run(10);
@@ -731,6 +738,7 @@ fn drawn(b: &mut Both) -> NetEvent {
 #[test]
 fn letters_from_the_storage_chip_are_waited_for_but_not_for_long() {
     let mut b = Both::paired();
+    b.a.fonts = crate::font::Fonts::load();
     let mut here = stored();
     here.letters = [true; 2];
     let now = b.now();
@@ -816,13 +824,13 @@ fn the_files_with_letters_are_fetched_from_their_page() {
     requests(&mut a);
     a.open_page(Page::Phone);
     choose(&mut a, "More letters", 0);
-    let labels = |a: &App| a.rows(&Page::Letters).iter().map(|r| format!("{}{}\n", r.label, r.value)).collect::<String>();
+    let labels = |a: &App| a.rows(&Page::Letters(For::Messages)).iter().map(|r| format!("{}{}\n", r.label, r.value)).collect::<String>();
     assert!(labels(&a).contains("Chinese, Japanese, Korean: 16.4 MB") && labels(&a).contains("Download27.1 MB") && !labels(&a).contains("Delete"));
     choose(&mut a, "Download", 1000);
     assert!(requests(&mut a).is_empty(), "not without Wi-Fi");
     a.wifi = Wifi::Online("Home".into());
     choose(&mut a, "Download", 2000);
-    assert_eq!(requests(&mut a), [Request::GetLetters]);
+    assert_eq!(requests(&mut a), [Request::GetLetters(2)]);
     a.on_net(NetEvent::Progress { done: 13_540, total: 27_081, bytes: 13_540_000 }, 3000);
     assert!(labels(&a).contains("49%") && a.letters_text() == "49%");
     choose(&mut a, "Stop download", 4000);
@@ -834,9 +842,130 @@ fn the_files_with_letters_are_fetched_from_their_page() {
     s.letters = [true; 2];
     a.on_net(NetEvent::Storage(Some(s)), 6100);
     requests(&mut a);
-    assert!(labels(&a).contains("Emoji: Downloaded") && !a.rows(&Page::Letters).iter().any(|r| r.label == "Download") && a.letters_text() == "Downloaded");
+    assert!(labels(&a).contains("Emoji: Downloaded") && !a.rows(&Page::Letters(For::Messages)).iter().any(|r| r.label == "Download") && a.letters_text() == "Downloaded");
     choose(&mut a, "Delete letters", 7000);
     assert_eq!(requests(&mut a), [Request::DeleteLetters]);
+}
+
+/// Chinese is chosen: the unit asks for the download, goes on in its language, and changes by itself when all is there.
+#[test]
+fn chinese_waits_for_its_characters() {
+    use crate::hanzi::Hanzi;
+    use crate::setup::Opt;
+    let page = |a: &App| a.pages.last().map(|o| o.page.clone());
+    let asks = |a: &App| matches!(page(a), Some(Page::Letters(For::Screens)));
+    let labels = |a: &App| a.rows(&Page::Letters(For::Screens)).iter().map(|r| format!("{}{}\n", r.label, r.value)).collect::<String>();
+    let with = |letters| {
+        let mut s = stored();
+        s.letters = letters;
+        NetEvent::Storage(Some(s))
+    };
+    let start = |letters| {
+        let mut a = App::new(vec![], None);
+        a.on_net(with(letters), 0);
+        a.set_opt(Opt::Language, 1);
+        a.wifi = Wifi::Online("Home".into());
+        requests(&mut a);
+        a.open_page(Page::Choice(Opt::Language));
+        a
+    };
+    let mut a = start([false; 2]);
+    choose(&mut a, "Chinesisch", 0);
+    assert!(asks(&a) && labels(&a).contains("Laden16,4 MB") && !labels(&a).contains("Korean") && a.opt(Opt::Language) == 1 && crate::lang::code() == "de", "{}", labels(&a));
+    assert!(requests(&mut a).is_empty(), "nothing is fetched without a question");
+    // Somebody who changes their mind has lost nothing, also if the letters come later for messages.
+    a.back(false);
+    a.on_net(with([true; 2]), 100);
+    assert!(requests(&mut a).is_empty() && a.opt(Opt::Language) == 1);
+
+    // The connection breaks; then it works.
+    let mut a = start([false; 2]);
+    choose(&mut a, "Chinesisch", 0);
+    choose(&mut a, "Laden", 1000);
+    assert_eq!(requests(&mut a), [Request::GetLetters(1)]);
+    a.on_net(NetEvent::Finished(Err("Connection lost".into())), 2000);
+    assert!(asks(&a) && !a.chinese_next && crate::lang::code() == "de");
+    requests(&mut a);
+    choose(&mut a, "Laden", 3000);
+    a.on_net(NetEvent::Progress { done: 8200, total: 16_437, bytes: 8_200_000 }, 3500);
+    assert!(labels(&a).contains("49\u{a0}%"), "{}", labels(&a));
+    a.on_net(NetEvent::Finished(Ok("Letters downloaded".into())), 4000);
+    requests(&mut a);
+    a.on_net(with([true, false]), 4100);
+    assert!(requests(&mut a) == [Request::Hanzi] && asks(&a) && labels(&a).contains("gleich bereit") && crate::lang::code() == "de");
+    a.on_net(NetEvent::Hanzi(Hanzi::boxes()), 9000);
+    assert!(a.pages.is_empty() && a.opt(Opt::Language) == 4 && crate::lang::code() == "zh" && a.fonts.text.has('设'));
+    assert!(a.config().setup.options.get(Opt::Language) == 4, "and it is kept");
+    // They cannot be deleted under its feet.
+    a.on_net(with([true; 2]), 9500);
+    let rows = a.rows(&Page::Letters(For::Messages));
+    assert!(!rows.iter().any(|r| matches!(r.act, Act::DeleteLetters)));
+    // Another language needs none, and gives the memory back.
+    a.open_page(Page::Choice(Opt::Language));
+    a.arrange(Act::Choose(Opt::Language, 2), 10_000);
+    assert!(crate::lang::code() == "fr" && !a.fonts.writes_chinese() && a.pages.is_empty());
+    assert!(a.rows(&Page::Letters(For::Messages)).iter().any(|r| matches!(r.act, Act::DeleteLetters)));
+
+    // By the buttons alone. Held, the left one goes back: from the first to the last, which is Chinese.
+    let mut a = start([true; 2]);
+    a.set_opt(Opt::Language, 0);
+    a.pages.clear();
+    a.open_page(Page::Choice(Opt::Language));
+    a.on_button(Button::Left, Press::Held, 1000);
+    a.on_button(Button::Right, Press::Click, 2000);
+    assert!(asks(&a) && requests(&mut a) == [Request::Hanzi]);
+    a.on_net(NetEvent::Hanzi(Hanzi::boxes()), 2300);
+    assert!(a.pages.is_empty() && crate::lang::code() == "zh");
+
+    // Whoever has the letters for messages already is not asked for anything.
+    let mut a = start([true; 2]);
+    requests(&mut a);
+    a.arrange(Act::Choose(Opt::Language, 4), 0);
+    assert!(requests(&mut a) == [Request::Hanzi] && asks(&a));
+    // A file that cannot be read: it says so and stays as it was.
+    a.on_net(NetEvent::Hanzi(None), 500);
+    assert!(a.opt(Opt::Language) == 1 && crate::lang::code() == "de" && a.message.as_ref().unwrap().0 == "Zeichen nicht lesbar");
+    // And another language while they are still being drawn.
+    a.back(false);
+    a.arrange(Act::Choose(Opt::Language, 4), 1000);
+    a.back(false);
+    a.arrange(Act::Choose(Opt::Language, 3), 1100);
+    a.on_net(NetEvent::Hanzi(Hanzi::boxes()), 5000);
+    assert!(a.opt(Opt::Language) == 3 && crate::lang::code() == "it" && !a.fonts.writes_chinese());
+}
+
+/// At the start the setting is there before the characters are. Without them it is English, and it can be chosen again.
+#[test]
+fn a_start_in_chinese() {
+    use crate::hanzi::Hanzi;
+    use crate::setup::{Opt, Setup};
+    crate::lang::speak(0);
+    let mut s = Setup::default();
+    s.options.set(Opt::Language, 4);
+    for here in [true, false] {
+        let mut a = App::new(vec![], None);
+        a.set_setup(s.clone());
+        assert!(requests(&mut a).contains(&Request::Hanzi) && crate::lang::code() == "en");
+        a.on_net(NetEvent::Hanzi(here.then(Hanzi::boxes).flatten()), 300);
+        assert!(crate::lang::code() == if here { "zh" } else { "en" } && a.opt(Opt::Language) == 4 && a.message.is_none());
+        // The list of files comes later, and once is enough.
+        let mut stored = stored();
+        stored.letters = [here, false];
+        requests(&mut a);
+        a.on_net(NetEvent::Storage(Some(stored)), 900);
+        assert!(!requests(&mut a).contains(&Request::Hanzi));
+        a.open_page(Page::Choice(Opt::Language));
+        a.arrange(Act::Choose(Opt::Language, 4), 2000);
+        assert_eq!(a.pages.iter().any(|o| matches!(o.page, Page::Letters(For::Screens))), !here);
+        crate::lang::speak(0);
+    }
+    // From the browser, without them: the unit asks, and keeps its own language until then.
+    let mut a = App::new(vec![], None);
+    a.on_net(NetEvent::Storage(Some(stored())), 0);
+    a.set_opt(Opt::Language, 2);
+    a.take_setup(s);
+    assert!(a.state_json().contains("\"wants_letters\":true"), "the page says where to look");
+    assert!(a.opt(Opt::Language) == 2 && crate::lang::code() == "fr" && matches!(a.pages.last().unwrap().page, Page::Letters(For::Screens)));
 }
 
 /// Every app is heard from the start. It is on the list from then on, with a name that can be read, and it is up to the rider.

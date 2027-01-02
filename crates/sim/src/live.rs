@@ -247,15 +247,15 @@ pub fn run(file: Option<&str>, online: bool, port: u16, folder: &str, gps: impl 
                         let _ = tx.send(NetEvent::Finished(r.map(|n| format!("Elevation added: {n} squares"))));
                     });
                 }
-                Request::GetLetters => {
+                Request::GetLetters(files) => {
                     stop.store(false, Relaxed);
                     let (tx, stop, lib) = (tx.clone(), stop.clone(), lib.clone());
                     std::thread::spawn(move || {
-                        let r = crate::store::letters(&lib, &|done, total| {
+                        let r = crate::store::letters(&lib, files, &|done, total| {
                             let _ = tx.send(NetEvent::Progress { done, total, bytes: done * 1000 });
                             !stop.load(Relaxed)
                         });
-                        let _ = tx.send(NetEvent::Finished(r.map(|_| "Letters and emoji are here".into())));
+                        let _ = tx.send(NetEvent::Finished(r.map(|_| if files > 1 { "Letters and emoji downloaded" } else { "Letters downloaded" }.into())));
                     });
                 }
                 Request::WholeSize(id) => {

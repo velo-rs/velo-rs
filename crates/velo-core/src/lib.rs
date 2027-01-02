@@ -40,6 +40,7 @@ pub mod goals;
 pub mod gpx;
 pub mod grid;
 pub mod guide;
+pub mod hanzi;
 pub mod heights;
 pub mod home;
 pub mod icons;

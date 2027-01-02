@@ -25,8 +25,8 @@ pub fn heights(a: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// Fetches the files with more letters. `each` hears how many kilobytes are here, of how many, and says whether to go on.
-pub fn letters(l: &library::Library, each: &dyn Fn(usize, usize) -> bool) -> Result<(), String> {
+/// Fetches the first so many of the files with more letters. `each` hears how many kilobytes are here, of how many, and says whether to go on.
+pub fn letters(l: &library::Library, files: usize, each: &dyn Fn(usize, usize) -> bool) -> Result<(), String> {
     use library::letters::{fetch, Arriving};
     use velo_core::letters::FACES;
     struct Pieces(Vec<u8>, usize);
@@ -37,10 +37,11 @@ pub fn letters(l: &library::Library, each: &dyn Fn(usize, usize) -> bool) -> Res
             Ok(&self.0[from..self.1])
         }
     }
-    let all = FACES.iter().filter(|f| !l.has_letters(f)).map(|f| f.bytes as usize).sum::<usize>() / 1000;
+    let faces = &FACES[..files];
+    let all = faces.iter().filter(|f| !l.has_letters(f)).map(|f| f.bytes as usize).sum::<usize>() / 1000;
     let mut open = |url: &str, from: u32| {
         let d = maps::curl(&["-r", &format!("{from}-"), url]).ok_or("The server for the letters does not answer")?;
         Ok((from, Box::new(Pieces(d, 0)) as Box<dyn Arriving>))
     };
-    fetch(l, &FACES, &mut open, &mut |n| each(n as usize / 1000, all), &mut |_| ())
+    fetch(l, faces, &mut open, &mut |n| each(n as usize / 1000, all), &mut |_| ())
 }

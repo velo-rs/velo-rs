@@ -170,6 +170,7 @@ impl App<'_> {
             }
             self.say(result.as_ref().unwrap_or_else(|e| e), now);
         } else if let Some(what) = self.auxiliary.take() {
+            self.chinese_next &= result.is_ok();
             match &result {
                 // The next that happens is its installation.
                 Ok(_) if what == Auxiliary::Release => {}
@@ -220,7 +221,8 @@ mod tests {
 
     #[test]
     fn queued_maps_follow_a_font_or_height_download() {
-        for start in [App::get_letters, App::get_heights] {
+        let letters: fn(&mut App, u32) = |a, now| a.get_letters(crate::pages::For::Messages, now);
+        for start in [letters, |a, now| a.get_heights(now)] {
             let mut app = App::new(Vec::new(), None);
             start(&mut app, 0);
             let square = (265, 181);

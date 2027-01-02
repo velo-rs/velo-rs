@@ -8,7 +8,7 @@ pub fn way(a: &Args, u: &mut Unit) -> Result<(), String> {
     let t = Instant::now();
     memory::start();
     let mut effort = velo_core::sketch::Effort { eager: a.num("--eager"), ..Default::default() };
-    let r = velo_core::roads::find_and_tell(&atlas, velo_core::roads::Rider { at: from, course: a.num("--course"), taste: velo_core::roads::Taste { paved: a.has("--paved"), lean: a.lean() } }, &velo_core::roads::Goal::To(to), memory::room, &mut effort);
+    let r = velo_core::roads::find_and_tell(&atlas, velo_core::roads::Rider { at: from, course: a.num("--course"), taste: velo_core::roads::Taste { paved: a.has("--paved"), lean: a.lean(), ..Default::default() } }, &velo_core::roads::Goal::To(to), memory::room, &mut effort);
     println!("{} detail tiles, {} overview tiles, {} junctions, {} links, hurried {}, costs {:.0}", effort.tiles, effort.first, effort.junctions, effort.links, effort.hurried, effort.cost);
     let r = r?;
     println!("on {}", (0..5).map(|i| format!("{} {:.1} km", velo_core::roads::MIX_NAMES[i], r.mix[i] / 1000.0)).collect::<Vec<_>>().join(", "));
@@ -48,7 +48,7 @@ pub fn ways(a: &Args, u: &mut Unit) -> Result<(), String> {
         };
         let from = place(None);
         let to = place(Some(from));
-        let who = velo_core::roads::Rider { at: from, course: (dice.roll(2) == 0).then(|| dice.roll(360) as f32), taste: velo_core::roads::Taste { paved: dice.roll(2) == 0, lean: velo_core::roads::Lean::ALL[dice.roll(3) as usize] } };
+        let who = velo_core::roads::Rider { at: from, course: (dice.roll(2) == 0).then(|| dice.roll(360) as f32), taste: velo_core::roads::Taste { paved: dice.roll(2) == 0, lean: velo_core::roads::Lean::ALL[dice.roll(3) as usize], ..Default::default() } };
         let goal = if dice.roll(3) == 0 {
             let line: Vec<(Pt, f32)> = (0..300).map(|i| (to.lerp(from, i as f32 / 400.0), i as f32 * 20.0)).collect();
             velo_core::roads::Goal::Rejoin { ahead: line, skip: [0.0, 500.0][dice.roll(2) as usize], start: dice.roll(2) == 0 }

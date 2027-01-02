@@ -1,7 +1,8 @@
 //! Draws the icons of `velo-core/icons` at the sizes the unit uses, once, on the PC. They end up in the format of the
 //! fonts, one file per size.
-use crate::font::{pack, Glyph};
 use std::path::Path;
+use crate::font::pack;
+use velo_core::font::Inked;
 use velo_core::icons::{code, Icon, Size};
 
 type Ring = Vec<(f32, f32)>;
@@ -203,7 +204,7 @@ fn cover(rings: &[Ring], size: usize) -> Vec<u8> {
 }
 
 /// One icon without the empty space around it.
-fn glyph(icon: Icon, svg: &str, size: usize) -> Result<Glyph, String> {
+fn glyph(icon: Icon, svg: &str, size: usize) -> Result<Inked, String> {
     let all = cover(&outlines(svg, size as f32)?, size);
     // Fainter than one step of sixteen is nothing.
     let full = |x: usize, y: usize| all[y * size + x] > 8;
@@ -213,7 +214,7 @@ fn glyph(icon: Icon, svg: &str, size: usize) -> Result<Glyph, String> {
         return Err("nothing is drawn".into());
     };
     let cover = (t..=b).flat_map(|y| all[y * size + l..=y * size + r].to_vec()).collect();
-    Ok(Glyph { code: code(icon) as u16, w: r + 1 - l, h: b + 1 - t, left: l as i32, top: t as i32, advance: size as f32, cover })
+    Ok(Inked { code: code(icon), w: r + 1 - l, h: b + 1 - t, left: l as i32, top: t as i32, advance: size as f32, cover })
 }
 
 /// The file with all icons that are drawn in this size.

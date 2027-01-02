@@ -116,6 +116,9 @@ const EDIT_BAR: i32 = 272;
 
 /// Breaks a text into lines of this width.
 pub(crate) fn wrap(f: &crate::font::Font, s: &str, w: i32) -> Vec<String> {
+    if s.contains(crate::font::is_sign) {
+        return crate::letters::Mixed { font: f, more: &Default::default() }.wrap(s, w);
+    }
     let mut out: Vec<String> = Vec::new();
     for word in s.split(' ') {
         match out.last_mut() {
@@ -371,6 +374,7 @@ impl<'a> App<'a> {
                 self.back(false);
                 self.edit_cell(page, i, edit);
             }
+            Act::Choose(Opt::Language, v) => self.choose_language(v),
             Act::Choose(o, v) => {
                 self.set_opt(o, v);
                 self.back(false);

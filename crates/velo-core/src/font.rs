@@ -1,5 +1,5 @@
-//! Text from pre-drawn glyphs. `mapc font` makes the font files from Inter (SIL Open Font Licence), and `mapc icons`
-//! those of the icons.
+//! Text from pre-drawn glyphs. `mapc font` makes the font files from Inter (SIL Open Font Licence), and
+//! `mapc icons` those of the icons. Chinese characters come from a file that the rider downloads (see `hanzi`).
 //!
 //! ```text
 //! "VFNT" u8 line height, u8 ascent, u16 glyph count
@@ -8,27 +8,42 @@
 //! pixels: 4 bits of coverage each, rows padded to a byte
 //! ```
 use crate::bytes::Reader;
+use crate::hanzi::Hanzi;
 use crate::letters::{Letters, Mixed};
+use crate::memory::{self, NoRoom};
 use crate::raster::{mix_spread, spread, Canvas, Color};
-use alloc::{vec, vec::Vec};
+use alloc::{rc::Rc, vec, vec::Vec};
+use core::ops::Range;
 
 const GLYPH: usize = 12;
 
-#[derive(Clone, Copy)]
+/// From here on a sign is a word by itself, and a line can be broken on both sides of it.
+pub fn is_sign(c: char) -> bool {
+    c >= '\u{2e80}' && !icon(c)
+}
+/// The private codes, which the icons have.
+fn icon(c: char) -> bool {
+    ('\u{e000}'..='\u{f8ff}').contains(&c)
+}
+
+#[derive(Clone)]
 pub struct Font {
     glyphs: &'static [u8],
     pixels: &'static [u8],
+    /// The Chinese characters for the same lines, and which size of them. Only if that is the language.
+    chinese: Option<(Rc<Hanzi>, usize)>,
     pub height: i32,
     pub ascent: i32,
 }
 
-struct Glyph {
+struct Glyph<'a> {
     w: i32,
     h: i32,
     left: i32,
     top: i32,
     advance: i32,
-    off: usize,
+    /// Its own come first.
+    pixels: &'a [u8],
 }
 
 /// The fonts the screens use.
@@ -41,6 +56,9 @@ pub struct Fonts {
     /// Letters that none of them has, as far as they have been needed.
     pub letters: Letters,
 }
+
+/// How far the letters of each of the three reach above the line they stand on.
+pub(crate) const ASCENTS: [i32; 3] = [include_bytes!("../fonts/small.vfnt")[5] as i32, include_bytes!("../fonts/text.vfnt")[5] as i32, include_bytes!("../fonts/title.vfnt")[5] as i32];
 
 impl Fonts {
     pub fn load() -> Fonts {
@@ -59,6 +77,16 @@ impl Fonts {
             letters: Letters::default(),
         }
     }
+    /// From now on with the characters of the Chinese texts, or without them again.
+    pub fn write_chinese(&mut self, h: Option<Hanzi>) {
+        let h = h.map(Rc::new);
+        for (k, f) in [&mut self.small, &mut self.text, &mut self.title].into_iter().enumerate() {
+            f.chinese = h.clone().map(|h| (h, k));
+        }
+    }
+    pub fn writes_chinese(&self) -> bool {
+        self.text.chinese.is_some()
+    }
     /// For what others have written: the usual font, or another one, with the letters that it does not have.
     pub fn mixed(&self) -> Mixed<'_> {
         self.with(&self.text)
@@ -71,22 +99,21 @@ impl Fonts {
 impl Font {
     /// The fonts are compiled in, so a bad one is a build mistake; it shows up as missing text.
     pub fn new(data: &'static [u8]) -> Font {
-        let mut r = Reader::new(data);
-        let n = (|| {
-            (r.take(4)? == b"VFNT").then_some(())?;
-            Some((r.u8()? as i32, r.u8()? as i32, r.u16()? as usize))
-        })();
-        let (height, ascent, count) = n.unwrap_or((1, 1, 0));
-        let split = (8 + count * GLYPH).min(data.len());
-        Font { glyphs: data.get(8..split).unwrap_or(&[]), pixels: &data[split..], height, ascent }
+        let (glyphs, pixels) = parts(data).unwrap_or((0..0, 0..0));
+        let line = |i: usize| data.get(i).map_or(1, |v| *v as i32);
+        Font { glyphs: &data[glyphs], pixels: &data[pixels], chinese: None, height: line(4), ascent: line(5) }
     }
 
-    fn glyph(&self, ch: char) -> Option<Glyph> {
+    fn glyph(&self, ch: char) -> Option<Glyph<'_>> {
         let cp = u16::try_from(ch as u32).ok()?;
-        let (mut lo, mut hi) = (0, self.glyphs.len() / GLYPH);
+        let (glyphs, pixels) = match &self.chinese {
+            Some((h, k)) if is_sign(ch) => h.size(*k),
+            _ => (self.glyphs, self.pixels),
+        };
+        let (mut lo, mut hi) = (0, glyphs.len() / GLYPH);
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let g = &self.glyphs[mid * GLYPH..(mid + 1) * GLYPH];
+            let g = &glyphs[mid * GLYPH..(mid + 1) * GLYPH];
             match u16::from_le_bytes([g[0], g[1]]).cmp(&cp) {
                 core::cmp::Ordering::Less => lo = mid + 1,
                 core::cmp::Ordering::Greater => hi = mid,
@@ -97,7 +124,7 @@ impl Font {
                         left: g[4] as i8 as i32,
                         top: g[5] as i8 as i32,
                         advance: g[6] as i32,
-                        off: u32::from_le_bytes([g[8], g[9], g[10], g[11]]) as usize,
+                        pixels: pixels.get(u32::from_le_bytes([g[8], g[9], g[10], g[11]]) as usize..).unwrap_or(&[]),
                     })
                 }
             }
@@ -111,7 +138,7 @@ impl Font {
     pub fn has(&self, ch: char) -> bool {
         self.glyph(ch).is_some()
     }
-    fn glyph_or_box(&self, ch: char) -> Option<Glyph> {
+    fn glyph_or_box(&self, ch: char) -> Option<Glyph<'_>> {
         self.glyph(ch).or_else(|| self.glyph('?'))
     }
 
@@ -126,7 +153,7 @@ impl Font {
         for ch in s.chars() {
             let Some(g) = self.glyph_or_box(ch) else { continue };
             let stride = (g.w as usize).div_ceil(2);
-            let pixels = self.pixels.get(g.off..g.off + stride * g.h as usize).unwrap_or(&[]);
+            let pixels = g.pixels.get(..stride * g.h as usize).unwrap_or(&[]);
             for (y, row) in (g.top..).zip(pixels.chunks_exact(stride.max(1))) {
                 f((pen + 2) / 4 + g.left, y, row);
             }
@@ -231,6 +258,64 @@ impl Font {
             }
         }
         Label { w, h, mask }
+    }
+}
+
+/// Where the glyphs are in a file, and where their pixels.
+pub(crate) fn parts(data: &[u8]) -> Option<(Range<usize>, Range<usize>)> {
+    let mut r = Reader::new(data);
+    (r.take(4)? == b"VFNT").then_some(())?;
+    r.take(2)?;
+    let split = 8 + r.u16()? as usize * GLYPH;
+    (split <= data.len()).then_some((8..split, split..data.len()))
+}
+/// A drawn letter or icon: what of it is not empty, and where that lies below the top left of its line.
+pub struct Inked {
+    pub code: char,
+    pub w: usize,
+    pub h: usize,
+    pub left: i32,
+    pub top: i32,
+    pub advance: f32,
+    /// How much of each pixel is covered, 0 to 255.
+    pub cover: Vec<u8>,
+}
+/// Makes such a file, one letter after the other.
+#[derive(Default)]
+pub struct Pack {
+    glyphs: Vec<[u8; GLYPH]>,
+    pixels: Vec<u8>,
+}
+impl Pack {
+    pub fn add(&mut self, g: &Inked) -> Result<(), NoRoom> {
+        memory::room(&mut self.pixels, g.w.div_ceil(2) * g.h)?;
+        let ([c, d], [e, f, h, i]) = ((g.code as u16).to_le_bytes(), (self.pixels.len() as u32).to_le_bytes());
+        self.glyphs.push([c, d, g.w as u8, g.h as u8, g.left as i8 as u8, g.top as i8 as u8, libm::roundf(g.advance * 4.0) as u8, 0, e, f, h, i]);
+        for row in g.cover.chunks(g.w.max(1)).take(g.h) {
+            for pair in row.chunks(2) {
+                let q = |v: u8| (v as u16 * 15 + 127) / 255;
+                self.pixels.push((q(pair[0]) << 4 | pair.get(1).map_or(0, |&v| q(v))) as u8);
+            }
+        }
+        Ok(())
+    }
+    pub fn count(&self) -> usize {
+        self.glyphs.len()
+    }
+    /// How long the file is.
+    pub fn size(&self) -> usize {
+        8 + self.glyphs.len() * GLYPH + self.pixels.len()
+    }
+    /// The file. Its letters are looked up by their codes, so they are in that order.
+    pub fn write(mut self, height: u8, ascent: u8, to: &mut Vec<u8>) -> Result<(), NoRoom> {
+        memory::exactly(to, self.size())?;
+        self.glyphs.sort_unstable_by_key(|g| u16::from_le_bytes([g[0], g[1]]));
+        to.extend_from_slice(b"VFNT");
+        to.extend([height, ascent]);
+        to.extend((self.glyphs.len() as u16).to_le_bytes());
+        self.glyphs.iter().for_each(|g| to.extend_from_slice(g));
+        to.extend_from_slice(&self.pixels);
+        Ok(())
     }
 }
 
@@ -340,6 +425,19 @@ mod tests {
         }
         assert!(pixels.contains(&0xffff));
         assert_eq!(pixels[0], 0);
+    }
+
+    #[test]
+    fn every_text_has_its_letters() {
+        extern crate std;
+        let mut f = Fonts::load();
+        for n in 0..crate::lang::LANGUAGES.len() as u8 {
+            crate::lang::speak(n);
+            f.write_chinese(crate::lang::needs_hanzi(n).then(Hanzi::boxes).flatten());
+            let all = crate::lang::all().flat_map(|t| t.1.chars());
+            let missing: std::collections::BTreeSet<char> = all.filter(|c| *c != '\n' && [&f.small, &f.text, &f.title].iter().any(|f| !f.has(*c))).collect();
+            assert!(missing.is_empty(), "{}: {missing:?}. Make the fonts again: mapc font", crate::lang::code());
+        }
     }
 
     #[test]

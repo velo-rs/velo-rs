@@ -67,7 +67,7 @@ pub fn run(maps: Atlas, seed: u64, n: u32, back: bool, only: (Option<f32>, Optio
             } else {
                 Goal::To(b)
             };
-            let who = Rider { at: a, course: None, taste: Taste { paved: d.roll(2) == 0, lean } };
+            let who = Rider { at: a, course: None, taste: Taste { paved: d.roll(2) == 0, lean, ..Taste::default() } };
             memory::start();
             let t = Instant::now();
             let mut effort = velo_core::sketch::Effort { eager: only.1, rough: rough.0, wide: rough.1, clock: Some(|| T0.elapsed().as_micros() as u32), ..Default::default() };

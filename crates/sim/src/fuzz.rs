@@ -501,7 +501,7 @@ pub fn run(map: &'static [u8], route: Route, samples: Option<&str>, seed: u64, s
                 18 => {
                     use velo_core::roads::{cues, find_and_tell, Goal, Rider};
                     let maps = Atlas::new(Map::open(&bad).into_iter().collect());
-                    let who = Rider { at: ends[0], course: Some(d.roll(360) as f32), taste: velo_core::roads::Taste { paved: d.roll(2) == 0, lean: velo_core::roads::Lean::ALL[d.roll(3) as usize] } };
+                    let who = Rider { at: ends[0], course: Some(d.roll(360) as f32), taste: velo_core::roads::Taste { paved: d.roll(2) == 0, lean: velo_core::roads::Lean::ALL[d.roll(3) as usize], ..Default::default() } };
                     let mut e = Effort::default();
                     let r = find_and_tell(&maps, who, &Goal::To(ends[1]), || 2_500_000, &mut e);
                     let _ = cues(&maps, &route, || 2_500_000);

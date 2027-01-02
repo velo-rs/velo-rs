@@ -91,7 +91,7 @@ options! {
     Remind profile 0 "Fuel reminder" ["Off", "Every 15 min", "Every 20 min", "Every 30 min"] "Eat and drink reminders use moving time.";
     AutoPause profile 2 "Auto-pause" ["Off", "Below 2 km/h", "Below 3 km/h", "Below 4 km/h", "Below 5 km/h"] "Pauses time and distance below this speed. Use a lower speed for steep climbs.";
     Reroute profile 0 "Off course" ["Automatic", "Alert only"] "Alert only keeps the planned route. To change it, open Navigation.";
-    Language unit 0 "Language" ["English", "Deutsch", "Français", "Italiano"] "The names you give stay as they are.";
+    Language unit 0 "Language" ["English", "Deutsch", "Français", "Italiano", "Chinese"] "The names you give stay as they are.";
 }
 impl Opt {
     fn facts(self) -> &'static Facts {
@@ -255,7 +255,7 @@ impl Profile {
 pub fn profile_name(n: &str) -> &str {
     if PROFILE_IDEAS.iter().any(|p| p.0 == n) { sense(n, "profile") } else { n }
 }
-/// The third button has the name of what a sensor measures, too.
+/// Two have the name of a turn, and the third that of what a sensor measures.
 pub fn slot_name(n: &str) -> &str {
     sense(n, "button")
 }

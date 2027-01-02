@@ -6,10 +6,11 @@ use crate::units::passed;
 use crate::dev::Setting;
 use crate::faces::{inside, Alert, Box4, ASK_YES};
 use crate::figures::Figure;
+use crate::hanzi::Hanzi;
 use crate::icons::Icon;
-use crate::net::Wifi;
+use crate::net::{Request, Wifi};
 use crate::nrf::{Button, Press};
-use crate::pages::Page;
+use crate::pages::{For, Page};
 use crate::phone::MESSAGE_MS;
 use crate::raster::P;
 use crate::ride::{Lap, Stage, MOVING_MPS, RIDING_MPS};
@@ -18,6 +19,7 @@ use crate::setup::{cut, Action, Opt, Setup, MAX_PROFILES};
 use crate::ui::{Ask, App};
 use crate::units::span;
 use alloc::{format, string::String, vec::Vec};
+use core::mem::take;
 
 const ALERT_MS: u32 = 6_000;
 /// One that asks something waits longer for an answer.
@@ -56,9 +58,68 @@ impl<'a> App<'a> {
             self.settings.set(Setting::Night, v == 1);
         }
         if o == Opt::Language {
-            crate::lang::speak(self.opt(o));
+            self.speak_chosen();
         }
         self.record_changed(was);
+        self.dirty = true;
+    }
+    /// Speaks the language that is set. One whose characters are not here yet has to wait: until then nothing changes.
+    fn speak_chosen(&mut self) {
+        let n = self.opt(Opt::Language);
+        if !crate::lang::needs_hanzi(n) {
+            self.fonts.write_chinese(None);
+            self.chinese_next = false;
+        }
+        if !crate::lang::needs_hanzi(n) || self.fonts.writes_chinese() { crate::lang::speak(n) } else { self.send(Request::Hanzi) }
+    }
+    /// The rider has chosen this one. Chinese is set once its characters are here: the page for that says what is missing.
+    pub(crate) fn choose_language(&mut self, n: u8) {
+        if !crate::lang::needs_hanzi(n) || self.fonts.writes_chinese() {
+            self.set_opt(Opt::Language, n);
+            return self.back(false);
+        }
+        self.chinese_next = self.letters_here()[0] || self.auxiliary == Some(crate::downloads::Auxiliary::Letters);
+        self.open_page(Page::Letters(For::Screens));
+        self.ask_for_hanzi();
+    }
+    /// This language, with boxes for the characters that the program does not have.
+    #[cfg(test)]
+    pub(crate) fn speaks(&mut self, n: u8) {
+        self.fonts.write_chinese(Hanzi::boxes());
+        self.set_opt(Opt::Language, n);
+        assert_eq!(crate::lang::code(), crate::lang::LANGUAGES[n as usize]);
+    }
+    pub(crate) fn ask_for_hanzi(&mut self) {
+        let wanted = self.chinese_next || crate::lang::needs_hanzi(self.opt(Opt::Language));
+        if wanted && self.letters_here()[0] && !self.fonts.writes_chinese() {
+            self.send(Request::Hanzi);
+        }
+    }
+    pub(crate) fn on_hanzi(&mut self, h: Option<Hanzi>, now: u32) {
+        let (new, now_set) = (take(&mut self.chinese_next), self.opt(Opt::Language));
+        // Another language was chosen meanwhile, or it was asked for twice.
+        if !new && !crate::lang::needs_hanzi(now_set) || self.fonts.writes_chinese() {
+            return;
+        }
+        if h.is_none() {
+            // At the start the chip may have no such file any more. Then it goes on in English.
+            if new {
+                self.say("The letters cannot be read", now);
+            }
+            return;
+        }
+        self.fonts.write_chinese(h);
+        let chinese = (0..crate::lang::LANGUAGES.len() as u8).find(|n| crate::lang::needs_hanzi(*n));
+        self.set_opt(Opt::Language, chinese.unwrap_or(0));
+        if new {
+            self.save_soon();
+        }
+        // Back to where the language was chosen.
+        for done in [|p: &Page| matches!(p, Page::Letters(For::Screens)), |p: &Page| matches!(p, Page::Choice(Opt::Language))] {
+            if self.pages.last().is_some_and(|o| done(&o.page)) {
+                self.back(false);
+            }
+        }
         self.dirty = true;
     }
     /// How rides begin was changed: one that has not begun yet follows.
@@ -85,7 +146,7 @@ impl<'a> App<'a> {
     }
     /// After another profile, or another setup, was chosen.
     pub(crate) fn setup_changed(&mut self) {
-        crate::lang::speak(self.opt(Opt::Language));
+        self.speak_chosen();
         self.settings.take_profile(self.setup.profile().switches);
         let first = self.shown_pages().first().copied().unwrap_or(0);
         self.go_to(first);
@@ -103,11 +164,20 @@ impl<'a> App<'a> {
         self.save_settings();
     }
     /// A setup from the browser. What is open on the screen may be about something that is gone now.
-    pub fn take_setup(&mut self, s: Setup) {
+    pub fn take_setup(&mut self, mut s: Setup) {
         let (used, at) = (self.setup.used, self.at);
         self.back(true);
         self.control = false;
+        // Chinese has to wait for its characters.
+        let (was, new) = (self.opt(Opt::Language), s.options.get(Opt::Language));
+        let waits = new != was && crate::lang::needs_hanzi(new);
+        if waits {
+            s.options.set(Opt::Language, was);
+        }
         self.set_setup(s);
+        if waits {
+            self.choose_language(new);
+        }
         // Whoever arranges a page wants to go on looking at it.
         if self.setup.used == used && self.setup.profile().pages.get(at).is_some_and(|p| p.on) {
             self.go_to(at);

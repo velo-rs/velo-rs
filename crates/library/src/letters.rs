@@ -147,6 +147,30 @@ mod tests {
         (Library::new(&dir, |_| Some((4 << 30, 3 << 30))), dir)
     }
 
+    /// The characters of the screens are drawn once, and from then on come from their own file, until the font is deleted.
+    #[test]
+    fn the_chinese_of_the_screens_is_drawn_once() {
+        let mut files = sample::fonts();
+        files[0] = sample::chinese();
+        let f = faces(&files);
+        let (l, dir) = library("hanzi");
+        assert!(l.hanzi(&f[0]).is_none(), "there is no font yet");
+        let mut s = Server { files: vec![("a", files[0].clone())], most: 1 << 20, parts: true, asked: vec![] };
+        fetch(&l, &f[..1], &mut |u, from| s.open(u, from), &mut |_| true, &mut |_| ()).unwrap();
+        assert!(l.has_letters(&f[0]) && !l.has_letters(&f[1]), "only the first");
+        let (own, font) = (dir.join("VELO/LETTERS/Chinese.font"), dir.join("VELO/LETTERS/cjk.font"));
+        let h = l.hanzi(&f[0]).unwrap();
+        assert!(std::fs::read(&own).unwrap() == h.file());
+        // Damaged, or of a version with other texts: it is drawn anew.
+        for bad in [h.file()[..5000].to_vec(), vec![], h.file().iter().enumerate().map(|(i, b)| b ^ (i == 9) as u8).collect()] {
+            std::fs::write(&own, bad).unwrap();
+            assert!(l.hanzi(&f[0]).as_ref() == Some(&h) && std::fs::read(&own).unwrap() == h.file());
+        }
+        l.delete_letters(&f).unwrap();
+        assert!(!own.exists() && !font.exists() && l.hanzi(&f[0]).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn they_are_fetched_piece_by_piece_and_checked() {
         let files = sample::fonts();

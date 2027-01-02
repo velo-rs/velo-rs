@@ -421,7 +421,7 @@ mod tests {
         app.control_full = true;
         let mut bad = alloc::collections::BTreeSet::new();
         for language in 0..crate::lang::LANGUAGES.len() as u8 {
-            app.set_opt(crate::setup::Opt::Language, language);
+            app.speaks(language);
             for stage in [Stage::Waiting, Stage::Going, Stage::Paused] {
                 app.ride.stage = stage;
                 let mut named = 0;

@@ -5,7 +5,7 @@
 //! Two kinds of files are understood, each as far as these two need it: outlines in the Compact Font Format with several
 //! private parts (Noto Sans CJK), and coloured pictures (Noto Color Emoji). Whatever is wrong in a file only costs the letter.
 use crate::ancs::JOINER;
-use crate::font::Font;
+use crate::font::{is_sign, Font, Inked};
 use crate::map::ReadAt;
 use crate::raster::{mix_spread, rgb, spread, Canvas, Color};
 use crate::units::passed;
@@ -87,6 +87,13 @@ pub struct Picture {
     ink: Vec<u8>,
     /// Its colours, if it has any of its own.
     colours: Vec<Color>,
+}
+
+impl Picture {
+    /// The same for a font file whose letters reach so far above their line.
+    pub(crate) fn inked(self, code: char, ascent: i32) -> Inked {
+        Inked { code, w: self.w as usize, h: self.h as usize, left: self.left as i32, top: ascent - self.up as i32, advance: self.advance as f32, cover: self.ink }
+    }
 }
 
 // ---- reading ----
@@ -323,14 +330,14 @@ impl Outlines {
         self.known.push((i, new));
         Some(new)
     }
-    fn draw(&mut self, s: &mut Source, glyph: u32) -> Option<Picture> {
+    fn draw(&mut self, s: &mut Source, glyph: u32, sizes: &[f32]) -> Option<Vec<Picture>> {
         let script = self.script(s, glyph)?;
         let code = self.glyphs.get(s, glyph)?;
         let mut p = Pen::default();
         p.run(s, &code, (&self.shared, script.parts.as_ref()), 0)?;
         p.close();
         let wide = p.wide.flatten().map_or(script.usual, |w| script.from + w);
-        fill(&p.lines, wide.clamp(0.0, 2000.0) * EM / 1000.0)
+        sizes.iter().map(|em| fill(&p.lines, wide.clamp(0.0, 2000.0), *em).map(|p| bolder(p, *em))).collect()
     }
 }
 
@@ -521,14 +528,14 @@ impl Pen {
 
 /// Fills an outline: how much of each pixel lies inside. Every line says for its row how much is to the right of it, and
 /// adding that up from the left gives the rest.
-fn fill(lines: &[Line], advance: f32) -> Option<Picture> {
-    let k = EM / 1000.0;
+fn fill(lines: &[Line], advance: f32, em: f32) -> Option<Picture> {
+    let k = em / 1000.0;
     let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
     for p in lines.iter().flatten() {
         lo = (lo.0.min(p.0 * k), lo.1.min(p.1 * k));
         hi = (hi.0.max(p.0 * k), hi.1.max(p.1 * k));
     }
-    let advance = libm::roundf(advance).clamp(0.0, 60.0) as u8;
+    let advance = libm::roundf(advance * k).clamp(0.0, 60.0) as u8;
     if lines.is_empty() {
         return Some(Picture { advance, ..Picture::default() });
     }
@@ -557,6 +564,25 @@ fn fill(lines: &[Line], advance: f32) -> Option<Picture> {
         }));
     }
     Some(Picture { w: w as u8, h: h as u8, left: left as i8, up: up as i8, advance, ink, colours: Vec::new() })
+}
+/// A little more on the right and below, an eighth of a pixel for a text: the file has thinner strokes than the letters of the
+/// program beside them.
+fn bolder(p: Picture, em: f32) -> Picture {
+    let (w, h) = (p.w as usize, p.h as usize);
+    if p.ink.is_empty() {
+        return p;
+    }
+    let at = |x: Option<usize>, y: Option<usize>| match (x, y) {
+        (Some(x), Some(y)) if x < w && y < h => p.ink[y * w + x] as u32,
+        _ => 0,
+    };
+    let share = em as u32;
+    let ink = (0..(w + 1) * (h + 1)).map(|i| {
+        let (x, y) = (i % (w + 1), i / (w + 1));
+        let more = at(x.checked_sub(1), Some(y)) + at(Some(x), y.checked_sub(1));
+        (at(Some(x), Some(y)) + more * share / 136).min(255) as u8
+    });
+    Picture { ink: ink.collect(), w: p.w + 1, h: p.h + 1, ..p }
 }
 fn edge(sum: &mut [f32], row: usize, h: usize, a: (f32, f32), b: (f32, f32)) {
     if a.1 == b.1 {
@@ -830,17 +856,24 @@ impl FontFile {
     }
     /// Draws all that it has of these signs, and says for which one each is. They are looked up first and then drawn as they
     /// lie in the file: going back and forth in it costs far more than the drawing.
-    pub fn draw_all(&mut self, signs: &[&str]) -> Vec<(usize, Picture)> {
+    pub(crate) fn draw_sizes(&mut self, signs: &[&str], sizes: &[f32], mut done: impl FnMut(usize, Vec<Picture>)) {
         let mut order: Vec<usize> = (0..signs.len()).collect();
         order.sort_by_key(|i| signs[*i].chars().next());
         let mut all: Vec<(u32, usize)> = order.into_iter().filter_map(|i| Some((self.glyph(signs[i])?, i))).collect();
         all.sort_unstable();
         let s = &mut self.s;
         let mut one = |g| match &mut self.kind {
-            Kind::Outlines(o) => o.draw(s, g),
-            Kind::Pictures(p, _) => p.draw(s, g),
+            Kind::Outlines(o) => o.draw(s, g, sizes),
+            // They have one size.
+            Kind::Pictures(p, _) => Some(vec![p.draw(s, g)?]),
         };
-        all.into_iter().filter_map(|(g, i)| Some((i, one(g)?))).collect()
+        all.into_iter().for_each(|(g, i)| if let Some(p) = one(g) { done(i, p) });
+    }
+    /// At the size of a text.
+    pub fn draw_all(&mut self, signs: &[&str]) -> Vec<(usize, Picture)> {
+        let mut all = Vec::new();
+        self.draw_sizes(signs, &[EM], |i, p| all.extend(p.into_iter().map(|p| (i, p))));
+        all
     }
     pub fn draw(&mut self, sign: &str) -> Option<Picture> {
         self.draw_all(&[sign]).pop().map(|p| p.1)
@@ -898,7 +931,7 @@ impl Letters {
     fn get(&self, sign: &str) -> Option<&Picture> {
         self.have.iter().find(|h| h.0 == sign)?.1.as_ref()
     }
-    fn known(&self, sign: &str) -> bool {
+    pub(crate) fn known(&self, sign: &str) -> bool {
         self.have.iter().any(|h| h.0 == sign)
     }
     pub fn add(&mut self, new: Drawn) {
@@ -951,11 +984,17 @@ enum Piece<'t, 'a> {
 }
 /// They do not stand at the beginning of a line.
 const NOT_FIRST: &str = "、。，．・：；？！ー”’）〕］｝〉》」』】〙〗…‥%‰℃々〻ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ";
+/// And these not at the end of one.
+const NOT_LAST: &str = "“‘（〔［｛〈《「『【〖〘";
 
 impl<'a> Mixed<'a> {
     fn own(&self, sign: &str) -> bool {
         let mut c = sign.chars();
         c.next().is_some_and(|c| self.font.has(c)) && c.next().is_none()
+    }
+    /// A letter of a word, and not a word by itself.
+    fn spells(&self, sign: &str) -> bool {
+        self.own(sign) && !sign.starts_with(is_sign)
     }
     /// Whether this sign can be shown.
     pub fn has(&self, sign: &str) -> bool {
@@ -1033,12 +1072,12 @@ impl<'a> Mixed<'a> {
     fn tail(&self, l: &str) -> usize {
         let all: Vec<&str> = signs(l).collect();
         let mut i = all.iter().rposition(|g| !NOT_FIRST.contains(*g)).unwrap_or(0);
-        while i > 0 && self.own(all[i]) && self.own(all[i - 1]) && all[i - 1] != " " {
+        while i > 0 && all[i - 1] != " " && (self.spells(all[i]) && self.spells(all[i - 1]) || NOT_LAST.contains(all[i - 1])) {
             i -= 1;
         }
         all[..i].iter().map(|g| g.len()).sum()
     }
-    /// In lines of this width. Between two letters that have been drawn it can be broken anywhere, else at a gap.
+    /// In lines of this width. Between two Chinese signs and the like it can be broken anywhere, else at a gap.
     pub fn wrap(&self, s: &str, w: i32) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let mut put = |word: &str, gap: bool| {
@@ -1055,17 +1094,17 @@ impl<'a> Mixed<'a> {
             out.push(before + word);
         };
         for (i, part) in s.split(' ').enumerate() {
-            // A stretch of the font's own letters is one word; every other sign is one by itself.
+            // A stretch of Latin letters is one word; every other sign is one by itself, with the bracket before it.
             let (mut word, mut gap) = (String::new(), i > 0);
             for g in signs(part) {
-                if self.own(g) {
-                    word.push_str(g);
-                    continue;
-                }
-                if !word.is_empty() {
+                let (spells, opens) = (self.spells(g), NOT_LAST.contains(g));
+                if !spells && !word.is_empty() && !word.ends_with(|c| NOT_LAST.contains(c)) {
                     put(&core::mem::take(&mut word), core::mem::take(&mut gap));
                 }
-                put(g, core::mem::take(&mut gap));
+                word.push_str(g);
+                if !spells && !opens {
+                    put(&core::mem::take(&mut word), core::mem::take(&mut gap));
+                }
             }
             if !word.is_empty() || part.is_empty() {
                 put(&word, gap);
@@ -1222,6 +1261,11 @@ pub mod sample {
     pub fn fonts() -> [Vec<u8>; 2] {
         [file(&[(b"CFF ", outlines()), (b"cmap", cmap(&[('一', 1), ('丶', 3), ('口', 2)]))]), pictures()]
     }
+    /// One with every Chinese character of the screens, all of them as a square with a hole.
+    pub fn chinese() -> Vec<u8> {
+        let all: Vec<(char, u32)> = crate::lang::HANZI.chars().map(|c| (c, 2)).collect();
+        file(&[(b"CFF ", outlines()), (b"cmap", cmap(&all))])
+    }
 }
 
 #[cfg(test)]
@@ -1252,7 +1296,8 @@ mod tests {
         for (sign, part, (left, up)) in [("一", 0.08, (1, 8)), ("口", 0.64 - 0.36, (1, 14)), ("丶", 0.5, (1, 14))] {
             let p = f.draw(sign).unwrap();
             let want = part * square;
-            assert!((area(&p) - want).abs() < want * 0.03, "{sign}: {} instead of {want}", area(&p));
+            // A little more, because they are made bolder.
+            assert!((1.01..1.15).contains(&(area(&p) / want)), "{sign}: {} instead of {want}", area(&p));
             assert_eq!((p.left, p.up, p.advance, p.ink.len(), p.colours.len()), (left, up, 17, p.w as usize * p.h as usize, 0), "{sign}");
         }
         // The hole is one.
@@ -1377,6 +1422,27 @@ mod tests {
         }
         m.draw(&mut Canvas::new(&mut px, 40, 40), 2, 2, "口", 0xffff);
         assert!(px.iter().filter(|p| **p == 0xffff).count() > 40);
+    }
+
+    /// Chinese has no gaps. A line does not begin with a full stop and does not end with an opening bracket, and words of Latin
+    /// letters stay whole.
+    #[test]
+    fn chinese_is_broken_between_its_signs() {
+        let mut f = Fonts::load();
+        f.write_chinese(crate::hanzi::Hanzi::boxes());
+        let all = ["请先在网页上保存设置。", "在“地图”中下载海拔数据后可显示地形。", "在 USB 驱动器的 VELO 文件夹中可找到路线、地图和日志。", "已从 {}（部分）"];
+        for s in all {
+            for w in 40..200 {
+                let lines = crate::arrange::wrap(&f.small, s, w);
+                assert_eq!(lines.concat().replace(' ', ""), s.replace(' ', ""));
+                for l in &lines {
+                    assert!(f.small.width(l) <= w, "{l} in {w}");
+                    assert!(!l.starts_with(|c| NOT_FIRST.contains(c)) && !l.ends_with(|c| NOT_LAST.contains(c)), "{lines:?}");
+                }
+                assert!(!s.contains("VELO") || lines.iter().any(|l| l.contains("VELO")) && lines.iter().any(|l| l.contains("USB")), "{lines:?}");
+            }
+        }
+        assert_eq!(crate::arrange::wrap(&f.small, "Keep one map", 1), ["Keep", "one", "map"]);
     }
 
     #[test]

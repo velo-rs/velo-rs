@@ -42,6 +42,22 @@ mod unit;
 #[cfg(test)]
 pub use draw::fitted;
 
+/// What more letters are needed for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum For {
+    Messages,
+    Screens,
+}
+impl For {
+    /// How many of `letters::FACES` that takes.
+    pub fn files(self) -> usize {
+        match self {
+            For::Messages => 2,
+            For::Screens => 1,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Page {
     Menu,
@@ -146,8 +162,8 @@ pub enum Page {
     ForgetPhone,
     /// What it plays, and the keys for it.
     Music,
-    /// The letters that the program does not have.
-    Letters,
+    /// The letters that the program does not have: for messages, or for the screens in Chinese.
+    Letters(For),
     /// What it uses, and how long it lasts.
     Battery,
     Developer,
@@ -252,7 +268,7 @@ pub enum Act {
     PhoneApp(u32),
     /// A key for the music on the iPhone.
     Music(crate::music::Key),
-    GetLetters,
+    GetLetters(For),
     CheckRelease,
     GetRelease,
     DeleteLetters,
@@ -617,14 +633,15 @@ impl<'a> App<'a> {
             Page::Buttons => "Buttons",
             Page::ButtonSets => "Button preset",
             Page::LayerSets => "Layer preset",
-            Page::PickAction(slot) => crate::setup::SLOTS.get(*slot).copied().unwrap_or_default(),
+            Page::PickAction(slot) => crate::setup::slot_name(crate::setup::SLOTS.get(*slot).copied().unwrap_or_default()),
             Page::StartOver => "Start over?",
             Page::Sensors => "Sensors",
             Page::Phone => "Phone",
             Page::ForgetPhone => "Forget iPhone?",
             Page::PairPhone => "Pair iPhone",
             Page::Music => "Music",
-            Page::Letters => "More letters",
+            Page::Letters(For::Messages) => "More letters",
+            Page::Letters(For::Screens) => "Chinese",
             Page::Sensor(a) => return self.sensors.known.iter().find(|s| s.addr == *a).map_or(String::new(), |s| crate::sensors::name_of(&s.name)),
             Page::Battery => "Battery",
             Page::Developer => "Developer",
@@ -753,7 +770,7 @@ impl<'a> App<'a> {
             Page::Sensors | Page::Sensor(_) => self.sensor_rows(p),
             Page::Phone | Page::PairPhone | Page::ForgetPhone => self.phone_rows(p),
             Page::Music => self.music_rows(),
-            Page::Letters => self.letter_rows(),
+            Page::Letters(what) => self.letter_rows(*what),
             Page::Battery => self.battery_rows(),
             Page::Developer if crate::dev::ENABLED => self.developer_page(),
             Page::Developer => vec![],

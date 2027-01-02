@@ -484,14 +484,14 @@ fn heights_and_letters_are_there_afterwards_the_old_ones_or_the_new_ones() {
         l.save_heights(s, 3, &of(300)).unwrap();
         assert_eq!((high(l), l.height_squares().len()), (Some(300), 1));
     });
-    let data = velo_core::letters::sample::fonts()[0].clone();
+    let data = velo_core::letters::sample::chinese();
     let mut sum = Check::default();
     sum.add(&data);
     let face = Face { file: "cjk", name: "", url: "", bytes: data.len() as u32, sha512: sum.sum() };
     let fetch = |l: &Library| {
         use crate::letters::Taker;
         let mut n = l.new_letters(&face)?;
-        data.chunks(300).try_for_each(|d| n.put(d))?;
+        data.chunks(3000).try_for_each(|d| n.put(d))?;
         n.finish()
     };
     at_every_step("letters", |_| (), |l| fetch(l).is_ok() as usize, |l, _, done| {
@@ -499,6 +499,11 @@ fn heights_and_letters_are_there_afterwards_the_old_ones_or_the_new_ones() {
         assert!(l.has_letters(&face) || l.letter_file(&face).is_none(), "nobody reads half a file");
         fetch(l).unwrap();
         assert!(l.letter_file(&face).is_some());
+    });
+    // What is drawn from them gets its own file: whole, or not at all.
+    at_every_step("hanzi", |l| fetch(l).unwrap(), |l| l.hanzi(&face).is_some() as usize, |l, _, _| {
+        let h = l.hanzi(&face).unwrap();
+        assert!(l.hanzi(&face) == Some(h));
     });
 }
 

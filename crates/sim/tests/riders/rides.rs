@@ -56,7 +56,7 @@ impl Town {
 impl Rider {
     /// Whether the unit leads somewhere: Home says so.
     fn led(&self) -> bool {
-        self.app.rows(&Page::Menu).iter().any(|r| r.label == "Navigation")
+        self.app.rows(&Page::Menu).iter().any(|r| r.label == tr("Navigation"))
     }
     fn arrivals(&self) -> usize {
         self.heard.iter().filter(|s| **s == Sound::Arrived).count()
@@ -87,10 +87,13 @@ fn through_an_unfamiliar_town_with_a_map_that_is_not_quite_right() {
     r.menu();
     r.path(&["Where to?", "Find a place"]);
     r.type_in("ecluze");
-    assert!(r.text(Page::Found).contains("is not on the maps"), "{}", r.text(Page::Found));
+    // It is broken into lines, in Chinese between any two characters.
+    let close = |t: String| t.split_whitespace().collect::<String>();
+    let missing = say!("\"{}\" is not on the maps here. Only maps on the unit are searched.", "ecluze");
+    assert!(close(r.text(Page::Found)).contains(&close(missing)), "{}", r.text(Page::Found));
     r.choose("Search again");
     r.type_in("eglixe");
-    assert!(r.text(Page::Found).contains("Testbourg") || r.app.place_of("Rue de l'Église").is_some());
+    assert!(r.text(Page::Found).contains("Testbourg") || r.place_of("Rue de l'Église").is_some());
 
     // The rider changes their mind while the way is still being looked for. Its answer comes too late.
     r.slow = true;
@@ -100,14 +103,14 @@ fn through_an_unfamiliar_town_with_a_map_that_is_not_quite_right() {
     r.buttons(&[Power, Power]);
     r.path(&["Nearby", "Train station", "Gare de Testbourg"]);
     late.into_iter().for_each(|e| r.reply(e));
-    assert!(r.app.place_of("Go").is_none(), "that was the way to the street");
+    assert!(r.place_of("Go").is_none(), "that was the way to the street");
     r.slow = false;
     r.work().into_iter().for_each(|e| r.reply(e));
     let climbs = r.text(Page::Plan);
-    assert!(!climbs.contains("none") && !climbs.contains("looking"), "{climbs}");
+    assert!(!climbs.contains(tr("none")) && !climbs.contains(tr("looking")), "{climbs}");
     for way in ["Quiet", "Direct", "Balanced"] {
         r.choose(way);
-        assert!(r.app.place_of("Go").is_some(), "{way}");
+        assert!(r.place_of("Go").is_some(), "{way}");
     }
     r.choose("Go");
     assert!(r.led() && r.text(Page::Route).contains("Gare de Testbourg"));
@@ -142,7 +145,7 @@ fn through_an_unfamiliar_town_with_a_map_that_is_not_quite_right() {
     r.picture("arrived");
     r.stand(15);
     assert_eq!((r.arrivals(), r.led()), (1, false));
-    assert_eq!(r.app.rows(&Page::Menu)[0].label, "Pause", "the ride goes on");
+    assert_eq!(r.app.rows(&Page::Menu)[0].label, tr("Pause"), "the ride goes on");
 
     // On the way somewhere else the rider ends the ride, and with it the navigation.
     r.menu();
@@ -233,21 +236,21 @@ fn everything_happens_at_once_on_the_way_down() {
                 }
             }
             // These are only there as long as there is a route with heights.
-            if r.arrivals() == 1 && ["Climb page", "Route profile page"].contains(&&*shown) {
-                shown = "Map page".into();
+            if r.arrivals() == 1 && ["Climb page", "Route profile page"].map(screen).contains(&shown) {
+                shown = screen("Map page");
             }
             assert_eq!(r.app.where_now(), shown, "nothing else changes the page");
         }
         println!("shift {shift}, night {night}, {shown}: {said:?}, {braked} s to brake");
         assert!(braked > 1 && r.heard.contains(&Sound::Bend) && r.heard.contains(&Sound::Car));
         assert!(r.heard.contains(&Sound::TurnNow), "the turn right after the bend");
-        let rings = "Mei Incoming call";
-        assert_eq!(said, [rings, "Lap 1", rings, &format!("Arrived {}", route.name)], "it goes on after each of them, and the message can wait");
+        let rings = format!("Mei {}", tr("Incoming call"));
+        assert_eq!(said, [rings.clone(), say!("Lap {}", 1), rings.clone(), format!("{} {}", tr("Arrived"), route.name)], "it goes on after each of them, and the message can wait");
         assert_eq!((r.arrivals(), r.led()), (1, false));
 
         let wait = |r: &mut Rider, seconds| (0..seconds).for_each(|_| ride(r, m, 0.0));
         wait(&mut r, 7);
-        assert_eq!(r.app.says(), Some((rings.into(), true)));
+        assert_eq!(r.app.says(), Some((rings, true)));
         r.buttons(&[Left]);
         assert_eq!(r.pending.pop(), Some(Request::PhoneCall { uid: 5, answer: false }));
         // Now the message has its turn, and the button that closes it does nothing else.
@@ -258,7 +261,7 @@ fn everything_happens_at_once_on_the_way_down() {
         assert_eq!((r.app.says(), &r.app.where_now()), (None, &shown));
         // Last of all, and not at once, the question about the battery, which has been low for all this time.
         wait(&mut r, 6);
-        assert_eq!(r.app.says(), Some(("9% left Battery saver?".into(), false)));
+        assert_eq!(r.app.says(), Some((format!("{} {}", say!("{}% left", 9), tr("Battery saver?")), false)));
         r.picture(&format!("saver-{shift:02}"));
         r.buttons(&[Left]);
         assert_eq!((r.app.says(), r.app.where_now(), r.app.settings.on(Setting::Saver)), (None, shown, false));
@@ -277,7 +280,7 @@ fn a_long_day_with_a_restart_and_a_night_loses_only_what_it_must() {
         r.sensors = Some(Pretend::default());
         r.path(&["Sensors", "Pair sensor"]);
         r.stand(4);
-        for name in ["Strap 4821", "Cadence 1203", "Pedals 77"] {
+        for name in ["Strap 4821", &format!("{} 1203", tr("Cadence")), "Pedals 77"] {
             r.choose(name);
         }
         r.stand(3);
@@ -461,9 +464,9 @@ fn home_again_with_a_browser_on_the_same_network() {
     damaged[9] ^= 1;
     assert_eq!(r.post("setup", &damaged), 422);
     r.boot();
-    let profile = |r: &Rider| r.app.rows(&Page::Menu).iter().find(|row| row.label == "Profile").unwrap().value.clone();
-    assert_eq!(profile(&r), old);
-    assert!(r.web.is_none() || r.app.place_of("Start").is_some());
+    let profile = |r: &Rider| r.app.rows(&Page::Menu).iter().find(|row| row.label == tr("Profile")).unwrap().value.clone();
+    assert_eq!(profile(&r), sense(&old, "profile"));
+    assert!(r.web.is_none() || r.place_of("Start").is_some());
 
     // The page is switched on again. It is still where it was, and now all of it arrives.
     let code = r.app.config().code;

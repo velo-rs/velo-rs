@@ -205,19 +205,23 @@ mod tests {
     /// On the home screen the word at the top says that the ride is paused, so no message covers the time there.
     #[test]
     fn a_pause_does_not_cover_the_top_of_the_home_screen() {
+        (0..crate::lang::LANGUAGES.len() as u8).for_each(pause_in);
+    }
+    fn pause_in(language: u8) {
         let mut a = with_sensors();
+        a.speaks(language);
         a.ride.stage = Stage::Going;
         a.open_page(crate::pages::Page::Menu);
         a.act(crate::setup::Action::Pause, 1000);
         assert!(a.ride.stage == Stage::Paused && a.message_on_page().is_none());
         a.say("Storage full", 1100);
-        assert_eq!(a.message_on_page(), Some("Storage full"), "all else is still said");
+        assert_eq!(a.message_on_page(), Some(tr("Storage full")), "all else is still said");
         a.act(crate::setup::Action::Pause, 1200);
-        assert_eq!(a.message_on_page(), Some("Recording resumed"));
+        assert_eq!(a.message_on_page(), Some(tr("Recording resumed")));
         // No other page has the word.
         a.open_page(crate::pages::Page::Ride);
         a.act(crate::setup::Action::Pause, 1300);
-        assert_eq!(a.message_on_page(), Some(crate::record::RIDE_PAUSED));
+        assert_eq!(a.message_on_page(), Some(tr(crate::record::RIDE_PAUSED)));
         // The position and a full battery have room beside it, whatever the time is.
         a.battery = Some((100, false));
         let mut px = vec![0; 240 * 44];

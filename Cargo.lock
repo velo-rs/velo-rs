@@ -288,7 +288,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "library"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "ed25519-compact",
  "velo-core",
@@ -314,7 +314,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "mapc"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "fontdue",
  "library",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "maps"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "library",
  "serde_json",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "ota"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "ed25519-compact",
  "velo-core",
@@ -679,7 +679,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sim"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "library",
  "maps",
@@ -778,17 +778,18 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "velo-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "ed25519-compact",
  "libm",
  "miniz_oxide 0.9.1",
+ "once_cell",
  "qrcodegen-no-heap",
 ]
 
 [[package]]
 name = "visit"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "rustls",
  "web-page",
@@ -846,7 +847,7 @@ dependencies = [
 
 [[package]]
 name = "web-page"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "ed25519-compact",
  "library",

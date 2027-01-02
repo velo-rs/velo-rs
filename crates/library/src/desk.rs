@@ -49,7 +49,7 @@ impl Desk {
     /// Whether this is one of the things done here.
     pub fn takes(r: &Request) -> bool {
         use Request::*;
-        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | KeepPlace(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters | Ridden)
+        matches!(r, LookAtStorage | DeleteMaps(_) | DeleteRoute(_) | RenameRoute(..) | KeepPlace(..) | DeleteStockMap(_) | OpenRoute(_) | LookAtRoute(_) | Demo | Regions | Outline(_) | ForgetRegion(_) | FindWay(..) | Search(..) | Log(_) | EndRide { .. } | Unfinished | DeleteRide(_) | RideAgain(_) | TakeRides(_) | Story(_) | DeleteRegions(_) | Battery(_) | Zone(_) | Letters(_) | DeleteLetters | Hanzi | Ridden)
     }
 
     fn library(&self) -> Result<Arc<Library>, String> {
@@ -235,6 +235,7 @@ impl Desk {
                     None => none(signs),
                 }));
             }
+            Request::Hanzi => tell(NetEvent::Hanzi(self.library.as_ref().and_then(|l| l.hanzi(&FACES[0])))),
             Request::DeleteLetters => {
                 let r = self.library().and_then(|l| l.delete_letters(&FACES));
                 tell(NetEvent::Say(r.map_or_else(|e| e, |_| "Deleted".into())));

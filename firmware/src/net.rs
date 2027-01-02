@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use library::post::{channel, sync_channel, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use velo_core::letters::FACES;
+use velo_core::letters::{Face, FACES};
 use velo_core::memory::{self, User};
 use velo_core::net::{NetEvent, Request, Secret};
 use velo_core::release::Release;
@@ -55,8 +55,8 @@ pub enum Cmd {
     WholeSize(String),
     /// The heights of the ground, for every square without.
     Heights,
-    /// The files with more letters.
-    Letters,
+    /// The first so many of the files with more letters.
+    Letters(usize),
     /// Which release is the newest.
     Newest,
     /// The files of this one.
@@ -107,7 +107,7 @@ impl Net {
         Self { tx, stop }
     }
     pub fn send(&self, c: Cmd) {
-        if let Cmd::Download(_) | Cmd::Whole(..) | Cmd::Heights | Cmd::Letters | Cmd::Release(_) = c {
+        if let Cmd::Download(_) | Cmd::Whole(..) | Cmd::Heights | Cmd::Letters(_) | Cmd::Release(_) = c {
             self.stop.store(false, Relaxed);
         }
         let _ = self.tx.send(c);
@@ -255,12 +255,12 @@ impl Worker {
                 let r = self.ground(&v, stop, &mut |done| drop(events.send(Event::Net(NetEvent::Progress { done, total: v.len(), bytes: done * 560_000 }))));
                 self.tell(NetEvent::Finished(r.map(|n| say!("Elevation added: {} squares", n))));
             }
-            Cmd::Letters => {
-                let r = self.letters(stop);
+            Cmd::Letters(files) => {
+                let r = self.letters(&FACES[..files.min(FACES.len())], stop);
                 log!("letters: {}", r.as_ref().map_or_else(|e| e.as_str(), |_| "here"));
                 // What the server said is no use to the rider; what is wrong with the file or the chip is.
                 let own = |e: &str| e == library::letters::STOPPED || e.starts_with("The ") || e.contains("storage");
-                self.tell(NetEvent::Finished(r.map(|_| "Letters and emoji downloaded".into()).map_err(|e| if own(&e) { e } else { "The letter server does not answer".into() })));
+                self.tell(NetEvent::Finished(r.map(|_| if files > 1 { "Letters and emoji downloaded" } else { "Letters downloaded" }.into()).map_err(|e| if own(&e) { e } else { "The letter server does not answer".into() })));
             }
             Cmd::Newest => {
                 let r = if self.online.is_some() { self.newest() } else { Err("this needs Wi-Fi".into()) };
@@ -313,7 +313,7 @@ impl Worker {
             Request::Regions => "the list of regions",
             Request::Outline(_) => "an outline",
             Request::Search(..) => "looking for a place",
-            Request::Letters(_) => "drawing letters",
+            Request::Letters(_) | Request::Hanzi => "drawing letters",
             _ => "the storage chip",
         };
         let is_way = matches!(r, Request::FindWay(..));
@@ -366,7 +366,7 @@ impl Worker {
     }
 
     /// Fetches the files with more letters. Each is some megabytes, so it goes to the storage chip as it comes.
-    fn letters(&mut self, stop: &AtomicBool) -> Result<(), String> {
+    fn letters(&mut self, faces: &[Face], stop: &AtomicBool) -> Result<(), String> {
         struct Line(Stream);
         impl Arriving for Line {
             fn next(&mut self) -> Result<&[u8], String> {
@@ -374,7 +374,7 @@ impl Worker {
             }
         }
         let library = self.library.clone().ok_or("The storage chip is not available")?;
-        let total = FACES.iter().filter(|f| !library.has_letters(f)).map(|f| f.bytes).sum::<u32>();
+        let total = faces.iter().filter(|f| !library.has_letters(f)).map(|f| f.bytes).sum::<u32>();
         let _claim = memory::claim(User::Download, 200 << 10);
         self.bluetooth.off();
         self.lines.clear();
@@ -401,7 +401,7 @@ impl Worker {
             Stream::other_server();
             std::thread::sleep(Duration::from_millis(500 * tries as u64));
         };
-        let r = library::letters::fetch(&library, &FACES, &mut open, &mut each, &mut wait);
+        let r = library::letters::fetch(&library, faces, &mut open, &mut each, &mut wait);
         log!("letters: {} KB in {:.1} s", total / 1000, (clock() - began) as f32 / 1e6);
         self.used = clock();
         r

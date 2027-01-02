@@ -1,5 +1,8 @@
 //! Rehearse a task using only the rider's controls. The app, screen, storage worker
 //! and files are real. Radio replies and the passage of time are under test control.
+//!
+//! The scripts name everything in English, and read the screens in the language of `VELO_LANGUAGE`: the number of one of
+//! `LANGUAGES`. `in_every_language` starts all of them again for each.
 use library::{desk::Desk, Library};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,12 +15,14 @@ use velo_core::mvt;
 use velo_core::dev::Setting;
 use velo_core::fit::Story;
 use velo_core::geo::{bearing, Pt};
+use velo_core::hanzi::Hanzi;
 use velo_core::iphone;
+use velo_core::lang::{needs_hanzi, sense, tr, LANGUAGES};
 use velo_core::net::{Config, NetEvent, Network, Request, Secret, Whole};
 use velo_core::nmea::Fix;
 use velo_core::nrf::{Button::{self, Left, Power, Right}, Link, Message, Press};
 use velo_core::online::{Download, Plan, TileId};
-use velo_core::pages::Page;
+use velo_core::pages::{For, Page};
 use velo_core::phone::{PhoneEvent, Want};
 use velo_core::raster::Canvas;
 use velo_core::regions::{self, Outline};
@@ -26,7 +31,21 @@ use velo_core::setup::{self, Opt, Setup};
 use velo_core::sound::Sound;
 use velo_core::storage::{Job, SquareState};
 use velo_core::ui::App;
-use velo_core::{zones, SCREEN_H, SCREEN_W};
+use velo_core::{say, zones, SCREEN_H, SCREEN_W};
+
+/// What all riders of this run read. The language is one for the whole program.
+fn language() -> u8 {
+    std::env::var("VELO_LANGUAGE").map_or(0, |n| n.parse().expect("the number of a language"))
+}
+/// What this may be called on the screen. Some words have a meaning of their own in some places.
+fn names(english: &str) -> impl Iterator<Item = &str> {
+    let meanings = ["button", "place", "profile", "battery"].map(|w| sense(english, w));
+    [english, tr(english)].into_iter().chain(meanings)
+}
+/// What `where_now` says for a page that one rides with.
+fn screen(english: &str) -> String {
+    english.strip_suffix(" page").map_or(english.into(), |n| say!("{} page", tr(n)))
+}
 
 struct Rider {
     app: App<'static>,
@@ -63,6 +82,7 @@ impl Rider {
         let library = Arc::new(Library::new(&folder, |_| Some((4 << 30, 3 << 30))));
         let app = App::new(library.atlas(), None);
         let mut saved = app.config();
+        saved.setup.options.set(Opt::Language, language());
         setup(&mut saved);
         let mut r = Self {
             app, saved, folder, desk: Desk::new(Some(library.clone())), library,
@@ -101,6 +121,7 @@ impl Rider {
                 Request::Save(c) => self.saved = *c,
                 Request::Play(s) => self.heard.push(s),
                 Request::WifiOff => {}
+                Request::Hanzi if needs_hanzi(language()) => app.on_net(NetEvent::Hanzi(Hanzi::boxes()), now),
                 Request::OpenMaps => app.set_maps(self.library.atlas(), self.library.heights()),
                 Request::OpenRidden => app.set_ridden(self.library.ridden()),
                 Request::Scan => app.on_net(NetEvent::Networks(vec![Network { name: "Home".into(), bars: 4, locked: true }]), now),
@@ -123,7 +144,7 @@ impl Rider {
 
     #[track_caller]
     fn at(&self, page: &str) {
-        assert_eq!(self.app.where_now(), page);
+        assert_eq!(self.app.where_now(), screen(page));
     }
 
     fn wait(&mut self, ms: u32) {
@@ -149,7 +170,7 @@ impl Rider {
     /// Goes back with the power button, page by page.
     fn back_to(&mut self, page: &str) {
         for _ in 0..8 {
-            if self.app.where_now() == page {
+            if self.app.where_now() == screen(page) {
                 return;
             }
             self.press(Power, Press::Click);
@@ -189,6 +210,9 @@ impl Rider {
         self.step();
     }
 
+    fn place_of(&self, label: &str) -> Option<(i32, i32)> {
+        names(label).find_map(|n| self.app.place_of(n))
+    }
     fn choose(&mut self, label: &str) {
         let p = self.look_for(label);
         println!("choose {label}");
@@ -200,7 +224,7 @@ impl Rider {
         // The list of cities opens with the current choice in the middle.
         let (from, to) = if label == "Where I am" { (90, 260) } else { (260, 90) };
         for _ in 0..=20 {
-            if let Some(p) = self.app.place_of(label) {
+            if let Some(p) = self.place_of(label) {
                 return p;
             }
             if self.app.scroll_limit() == 0.0 {
@@ -303,7 +327,7 @@ impl Rider {
     }
 
     fn story(&self) -> Story {
-        assert_eq!(self.app.rows(&Page::Menu)[0].label, "Start");
+        assert_eq!(self.app.rows(&Page::Menu)[0].label, tr("Start"));
         let files = self.library.rides();
         assert_eq!(files.len(), 1);
         self.library.story(&files[0].name, 1500).unwrap()
@@ -318,7 +342,7 @@ fn save_after_fifty_metres_even_with_fewer_than_ten_fixes() {
     r.buttons(&[Power, Right, Right]);
     r.at("EndRide");
     assert_eq!(r.app.metres(), 49.0);
-    assert!(r.app.place_of("Save ride").is_none());
+    assert!(r.place_of("Save ride").is_none());
     r.choose("Cancel");
     r.buttons(&[Power, Right]); // It was paused by hand, so it goes on by hand.
     r.fix(0.0);
@@ -335,7 +359,7 @@ fn one_button_to_start_four_to_save_and_one_to_dismiss_a_message() {
     for interrupt in [false, true] {
         let mut r = Rider::new(|c| c.phone = Some(iphone::Pretend::known()));
         r.buttons(&[Right]);
-        assert_eq!(r.app.rows(&Page::Menu)[0].label, "Pause");
+        assert_eq!(r.app.rows(&Page::Menu)[0].label, tr("Pause"));
         r.ride(25, 8.0);
         r.buttons(&[Power, Right, Right]);
         r.at("EndRide");
@@ -359,7 +383,7 @@ fn first_ride_without_maps_pause_cancel_resume_and_find_it_again() {
     r.at("Menu");
     r.wait(5000);
     r.fix(0.0);
-    assert_eq!(r.app.rows(&Page::Menu)[4].value, "No map");
+    assert_eq!(r.app.rows(&Page::Menu)[4].value, tr("No map"));
     r.choose("Start");
     r.ride(15, 5.0);
     r.tap((120, 12));
@@ -374,7 +398,7 @@ fn first_ride_without_maps_pause_cancel_resume_and_find_it_again() {
     r.at("EndRide");
     r.choose("Cancel");
     assert!(r.library.rides().is_empty());
-    assert_eq!(r.app.rows(&Page::Menu)[0].label, "Resume");
+    assert_eq!(r.app.rows(&Page::Menu)[0].label, tr("Resume"));
     r.choose("Resume");
     r.ride(25, 5.0);
     r.tap((120, 12));
@@ -403,7 +427,7 @@ fn ride_off_without_starting_then_answer_the_reminder() {
             r.buttons(&[Power, Right, Right, Right]);
             assert_eq!(r.story().ridden.metres, 100.0);
         } else {
-            assert_eq!(r.app.rows(&Page::Menu)[0].label, "Start");
+            assert_eq!(r.app.rows(&Page::Menu)[0].label, tr("Start"));
             assert!(r.library.unfinished().is_none() && r.library.rides().is_empty());
         }
     }
@@ -508,18 +532,56 @@ fn save_home_on_the_map_and_go_there_after_a_restart() {
     r.menu();
     r.path(&["Where to?", &there[0].1]);
     r.at("Plan");
-    assert!(r.text(Page::Plan).contains("Saved place"));
+    assert!(r.text(Page::Plan).contains(tr("Saved place")));
     r.path(&["Saved place", "Rename"]);
     r.type_in("s");
     r.at("Saved");
     assert_eq!(r.library.places().unwrap()[0].1.to_lowercase(), "homes");
     r.path(&["Delete place", "Delete place"]);
     r.at("Plan");
-    assert!(r.library.places().unwrap().is_empty() && r.text(Page::Plan).contains("Save place"));
+    assert!(r.library.places().unwrap().is_empty() && r.text(Page::Plan).contains(tr("Save place")));
+}
+
+/// Each in a program of its own, for the language is one for all of it.
+#[test]
+fn in_every_language() {
+    if language() != 0 {
+        return;
+    }
+    let riders = |n: usize| std::process::Command::new(std::env::current_exe().unwrap()).env("VELO_LANGUAGE", n.to_string()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let all: Vec<_> = (1..LANGUAGES.len()).map(|n| (LANGUAGES[n], riders(n))).collect();
+    let bad: Vec<_> = all.into_iter().filter_map(|(name, r)| {
+        let r = r.wait_with_output().unwrap();
+        (!r.status.success()).then(|| format!("{name}:\n{}", String::from_utf8_lossy(&r.stdout)))
+    }).collect();
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 fn home_network(c: &mut Config) {
     c.network = Some(("Home".into(), Secret("test only".into())));
+}
+
+/// The language itself is one for the whole program, and other riders are under way: see `chinese_waits_for_its_characters`.
+#[test]
+fn choose_chinese_without_its_letters_and_download_them() {
+    if needs_hanzi(language()) {
+        return;
+    }
+    let mut r = Rider::new(home_network);
+    r.path(&["Settings", "Preferences", "Language", "Chinese"]);
+    r.at("Letters");
+    assert!(r.pending.is_empty(), "nothing is fetched unasked");
+    r.choose("Wi-Fi");
+    r.buttons(&[Power]);
+    r.choose("Download");
+    assert_eq!(r.pending.pop(), Some(Request::GetLetters(1)));
+    r.reply(NetEvent::Finished(Err("Connection lost".into())));
+    r.at("Letters");
+    r.choose("Download");
+    assert_eq!(r.pending.pop(), Some(Request::GetLetters(1)));
+    r.buttons(&[Power, Power]);
+    r.at("Area");
+    assert_eq!(r.app.opt(Opt::Language), language(), "it goes on as before until they are here");
 }
 
 #[test]
@@ -537,15 +599,17 @@ fn read_a_message_retry_missing_letters_then_forget_the_phone() {
     r.choose("Wi-Fi");
     r.buttons(&[Power]);
     r.choose("Download");
-    assert_eq!(r.pending.pop(), Some(Request::GetLetters));
+    assert_eq!(r.pending.pop(), Some(Request::GetLetters(2)));
     r.reply(NetEvent::Finished(Err("Connection lost".into())));
     r.choose("Download");
-    assert_eq!(r.pending.pop(), Some(Request::GetLetters));
+    assert_eq!(r.pending.pop(), Some(Request::GetLetters(2)));
     r.reply(NetEvent::Finished(Ok("Letters are here".into())));
     let mut s = r.library.storage();
     s.letters = [true, true];
     r.reply(NetEvent::Storage(Some(s)));
-    assert!(r.app.rows(&Page::Letters).iter().any(|row| row.label == "Delete letters"));
+    // Whoever reads Chinese needs them for the screens, too.
+    let deletes = r.app.rows(&Page::Letters(For::Messages)).iter().any(|row| row.label == tr("Delete letters"));
+    assert_eq!(deletes, !needs_hanzi(language()));
     r.buttons(&[Power]);
     r.choose("Forget iPhone");
     r.at("ForgetPhone");
@@ -558,7 +622,7 @@ fn read_a_message_retry_missing_letters_then_forget_the_phone() {
     assert_eq!(r.app.wanted_phone(), Want::Nothing);
     r.message(); // A late message from the old phone must not intercept Start.
     r.buttons(&[Right]);
-    assert_eq!(r.app.rows(&Page::Menu)[0].label, "Pause");
+    assert_eq!(r.app.rows(&Page::Menu)[0].label, tr("Pause"));
 }
 
 #[test]
@@ -592,7 +656,7 @@ fn ride_through_midnight_then_switch_back_to_gps_for_summer_time() {
             assert_eq!(name, "2027-03-28 01.59");
             assert_eq!(r.library.rides().len(), 2);
             let cities = r.app.rows(&Page::Zones);
-            assert_eq!(cities.iter().find(|row| row.label == "Paris").unwrap().value, "UTC+2");
+            assert_eq!(cities.iter().find(|row| row.label == tr("Paris")).unwrap().value, "UTC+2");
         } else {
             assert_eq!(name, "2027-03-27 23.59");
         }
@@ -604,6 +668,7 @@ fn ride_through_midnight_then_switch_back_to_gps_for_summer_time() {
 fn start_over_preserves_files_and_the_saved_setup_can_be_restored() {
     let mut r = Rider::new(home_network);
     let mut setup = Setup::default();
+    setup.options.set(Opt::Language, language());
     setup.profile_mut().name = "Été".into();
     setup.profile_mut().pages.swap(0, 1);
     setup.keys = setup::key_set(1);
@@ -630,6 +695,9 @@ fn start_over_preserves_files_and_the_saved_setup_can_be_restored() {
     r.boot();
     assert_eq!(r.app.config(), before);
     r.path(&reset);
+    if language() != 0 {
+        return; // It would be English from here on, for all riders of this run.
+    }
     r.choose("Start over");
     r.boot();
     assert_eq!(r.app.config().setup, Setup::default());
@@ -712,7 +780,7 @@ fn get_a_map_lose_wifi_stop_then_resume_a_square() {
     assert_eq!(r.pending.pop(), Some(Request::WholeSize(o.id.clone())));
     r.reply(NetEvent::WholeSize(o.id.clone(), Ok(20_000_000)));
     let rows = r.app.rows(&Page::Whole(o.id.clone()));
-    assert_eq!(rows.iter().find(|row| row.label == "Map squares").unwrap().value, format!("1 of {}", o.squares.len()));
+    assert_eq!(rows.iter().find(|row| row.label == tr("Map squares")).unwrap().value, say!("{} of {}", 1, o.squares.len()));
     r.choose("Resume download");
     assert_eq!(r.pending.pop(), Some(whole));
     r.choose("Stop download");
@@ -745,13 +813,13 @@ fn get_a_map_lose_wifi_stop_then_resume_a_square() {
     r.choose("Resume download");
     let Some(Request::Download(rest)) = r.pending.pop() else { panic!("no continuation") };
     assert_eq!((rest.square, rest.skipped, rest.tiles.len()), (Some(q), done, 1));
-    assert!(r.app.place_of(&format!("{done} of {total} tiles")).is_some());
+    assert!(r.place_of(&say!("{} of {} tiles", done, total)).is_some());
     let (last, progress) = save_piece(&r.library, &rest, 1);
     r.reply(progress);
-    assert!(r.app.place_of(&format!("{total} of {total} tiles")).is_some());
+    assert!(r.place_of(&say!("{} of {} tiles", total, total)).is_some());
     r.reply(NetEvent::Finished(Ok(last)));
     assert_eq!(r.library.storage().square_state(q), SquareState::Here);
-    assert!(r.app.place_of("Download again").is_some());
+    assert!(r.place_of("Download again").is_some());
     assert!(r.library.open(&map).is_ok());
     for m in r.library.storage().square(q) {
         assert!(r.library.open(&m.name).is_ok());

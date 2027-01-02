@@ -84,7 +84,8 @@ impl App<'_> {
         let mut e = End { near, left: s.remaining, turns, ridden: n.ridden(), place: place.is_some(), home: place.is_none() && n.comes_home(), there: false, over };
         e.there = !over && match s.state {
             State::Finished => true,
-            State::On => !s.backwards && !turns && near < NEAR_M && s.remaining < 2.0 * NEAR_M,
+            // Unless it has only just leapt there: then they ride these metres first, or stop.
+            State::On => !s.backwards && !turns && near < NEAR_M && s.remaining < 2.0 * NEAR_M && !n.leapt(),
             // The next round of a loop begins near its end, but the line need not lead to where the rider does so.
             State::Off => !e.place && n.is_loop() && e.about(),
             State::Joining => false,

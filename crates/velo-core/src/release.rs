@@ -158,7 +158,7 @@ impl App<'_> {
     /// Why the update did not come, or was not installed.
     pub fn no_release(&mut self, why: &str) {
         let mut c = tr(why).chars();
-        self.news_note = c.next().map(|f| format!("{}{}.", f.to_uppercase(), c.as_str()));
+        self.news_note = c.next().map(|f| format!("{}{}{}", f.to_uppercase(), c.as_str(), crate::lang::stop()));
         self.dirty = true;
     }
     /// Opens the page, as from the menu.

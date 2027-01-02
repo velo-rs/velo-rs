@@ -6,7 +6,7 @@
 //! left out, and so is where a road runs exactly.
 use crate::memory::{exactly, holds, list, push, push_heap, User};
 use core::mem::size_of;
-use crate::geo::{bearing, turn, Pt};
+use crate::geo::{bearing, Pt};
 use crate::roads::{can_meet, met, overlaps, portion, Crossing};
 use crate::roads::{filled, part, price, split, tile_at, Goal, Metres, Mix, Need, Rider, Roads, LOST, NONE, SIZE, SNAP, SPARE, Taste, TOO_LITTLE, TOO_MANY, UNIT};
 use crate::shelf::Shelf;
@@ -848,7 +848,7 @@ fn gate(r: &Roads, need: Need, who: Rider, p: Pt, (edge, off, into): (u32, f32, 
     let line: Vec<Pt> = r.line(edge).collect();
     let (j, _) = split(&line, into, k);
     // Riding off against the direction of travel means turning round first.
-    let back = |q: Pt| who.course.map_or(0.0, |c| if turn(c, bearing(p, q)).abs() > 110.0 { 250.0 } else { 0.0 });
+    let back = |q: Pt| who.taste.turning(who.course, bearing(p, q));
     let mut before = part(&line, 0.0, into, k);
     before.reverse();
     // Crossing the street to a door is less than getting onto a road from somewhere.

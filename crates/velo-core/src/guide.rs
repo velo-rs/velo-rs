@@ -10,7 +10,7 @@ use crate::net::Request;
 use crate::nmea::Fix;
 use crate::render::View;
 use crate::icons::Icon;
-use crate::roads::{Goal, Rider, Taste};
+use crate::roads::{on, Goal, Rider, Taste};
 use crate::route::{Route, Turn};
 use crate::figures::Figure;
 use crate::trip::Trip;
@@ -27,8 +27,10 @@ const JOINS_M: f32 = 150.0;
 const TAKEN_M: f32 = 300.0;
 /// How far they go on from where the last way began before there is another one, after so many that they did not take.
 const WAITS_M: [f32; 6] = [0.0, 0.0, 0.0, 500.0, 1000.0, 2000.0];
-/// How far ahead on the route a way back may lead.
+/// How far ahead on the route a way back may lead, for somebody close to where they left it. For every metre that they have
+/// gone away from there it is two more, as long as they are not farther than this.
 const AHEAD_M: f32 = 4_000.0;
+const AWAY_M: f32 = 3_000.0;
 /// After zooming by hand the scale stays for this long.
 const HANDS_OFF_MS: u32 = 60_000;
 /// Leaving the route is beeped for once in this time.
@@ -87,6 +89,8 @@ pub(crate) struct Finder {
     /// Where the rider was when the present way was found, and how many ways one after the other they have not taken.
     pub(crate) set_off: Option<Pt>,
     pub(crate) unused: u8,
+    /// How many ways back they have been shown since they left the route.
+    shown: u8,
     /// The rider has been away from the place they head for, and then right beside it.
     pub(crate) passing: Passing,
     /// The stops after that place.
@@ -128,7 +132,7 @@ impl Finder {
     /// The way has served.
     pub fn end_way(&mut self) {
         (self.way, self.search, self.lost, self.stays) = (None, None, None, None);
-        (self.unused, self.passing) = (0, Passing::Near);
+        (self.unused, self.shown, self.passing) = (0, 0, Passing::Near);
     }
 }
 
@@ -381,7 +385,7 @@ impl<'a> App<'a> {
                 self.finder.left_at = Some(s.along);
                 self.finder.search.take_if(|pending| pending.aim == Aim::Back);
             }
-            self.finder.declined = false;
+            (self.finder.declined, self.finder.shown) = (false, 0);
         }
         if let Some(w) = self.finder.way.as_mut() {
             w.nav.update(pos, f.course, f.speed_mps);
@@ -475,7 +479,7 @@ impl<'a> App<'a> {
         self.dirty = true;
     }
     pub(crate) fn taste(&self) -> Taste {
-        Taste { lean: self.lean, paved: self.settings.on(Setting::Paved) }
+        Taste { lean: self.lean, paved: self.settings.on(Setting::Paved), ..Taste::default() }
     }
 
     /// Ends a way that has served, and starts a search when one is needed.
@@ -594,13 +598,16 @@ impl<'a> App<'a> {
                 // Never been on it: from the start if that is not far from where one is, else from here on.
                 let from = self.finder.left_at.unwrap_or_else(|| Some(n.nearest(at)).filter(|a| *a > 1500.0).unwrap_or(0.0));
                 let skip = if let Aim::Around(m) = aim { m } else { 0.0 };
-                Goal::Rejoin { ahead: samples(&n.route, from, skip + AHEAD_M), skip, start: false }
+                let (from, reach) = if aim == Aim::Back && self.finder.left_at.is_some() { onwards(&n.route, from, at) } else { (from, AHEAD_M) };
+                Goal::Rejoin { ahead: samples(&n.route, from, skip + reach), skip, start: false }
             }
         };
         if let Some(n) = self.nav.as_mut().filter(|_| !matches!(aim, Aim::Place(..))) {
             n.to_start = aim == Aim::Start;
         }
-        let who = Rider { at, course: self.course.filter(|_| self.fix.speed_mps > 1.5), taste: self.taste() };
+        // To a place, a way that they have ridden for a while counts as taken.
+        let passed_up = if matches!(aim, Aim::Place(..)) { self.finder.unused } else { self.finder.shown };
+        let who = Rider { at, course: self.course.filter(|_| self.fix.speed_mps > 1.5), taste: Taste { passed_up, ..self.taste() } };
         self.finder.last_id += 1;
         let id = self.finder.last_id;
         let owner = alloc::sync::Arc::new(());
@@ -652,12 +659,13 @@ impl<'a> App<'a> {
         }
         // Without a way they are as `end_way` or `pass_stop` have left them.
         if self.finder.way.as_ref().is_some_and(|w| w.aim != aim) {
-            (self.finder.unused, self.finder.passing) = (0, Passing::Near);
+            (self.finder.unused, self.finder.shown, self.finder.passing) = (0, 0, Passing::Near);
         }
         self.finder.way = Some(Way { nav, aim, joins, began });
         self.finder.trip.next = None;
         self.finder.set_off = self.pos;
         self.finder.unused = self.finder.unused.saturating_add(1);
+        self.finder.shown = self.finder.shown.saturating_add(1);
         self.finder.lost = None;
         self.beeped = None;
         if let Some(f) = self.fake.as_mut() {
@@ -868,6 +876,17 @@ pub(crate) struct Fake {
     /// Real fixes in a row that say the unit is on the move.
     setting_off: u8,
     at: u32,
+}
+
+/// Where a way back may lead for somebody who is `here` and was on the route last at `left`: from which place on, and over how
+/// many metres. Never back past the place that they are beside.
+fn onwards(r: &Route, left: f32, here: Pt) -> (f32, f32) {
+    let metres = |p: Pt| p.units_to(here) * here.metres_per_unit();
+    let reach = AHEAD_M + 2.0 * metres(on(r, left)).min(AWAY_M);
+    // A place much farther on has to be much nearer: it may be on another leg, which only comes past here.
+    let cost = |s: &(Pt, f32)| metres(s.0) + 0.3 * s.1;
+    let beside = samples(r, left, reach).into_iter().min_by(|a, b| cost(a).total_cmp(&cost(b))).map_or(0.0, |s| s.1);
+    (left + beside, (reach - beside).max(AHEAD_M))
 }
 
 /// Points of a route every 12 metres or so, with their distance from the first.

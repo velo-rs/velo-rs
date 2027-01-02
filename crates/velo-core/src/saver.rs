@@ -67,7 +67,7 @@ impl App<'_> {
     fn something_to_see(&self) -> bool {
         let asked = self.consent.is_some() || self.phone.compare.is_some() || self.leaving.is_some() || self.update.is_some();
         // The word on how to unlock the glass comes with every drop of rain.
-        let said = self.alert.is_some() || self.message.as_ref().is_some_and(|m| m.0 != UNLOCK);
+        let said = self.alert.is_some() || self.message.is_some() && !self.being_said(UNLOCK);
         let cars = self.behind.cars.as_ref().is_some_and(|c| !c.is_empty());
         let shown = self.logo.is_some() || self.charge.is_some() || self.in_demo() || self.previewing() || self.web_page_on();
         // Whoever takes a break just before a turn does not need to see it all the time.

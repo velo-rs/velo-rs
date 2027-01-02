@@ -31,26 +31,26 @@ const CONTROL: &[(Button, Press)] = &[(Power, Press::Click)];
 const FULL: &[(Button, Press)] = &[(Power, Press::Click), (Power, Press::Click)];
 
 fn page(r: &Rider, p: &str) -> bool {
-    r.app.where_now() == p
+    r.app.where_now() == screen(p)
 }
 fn road(r: &Rider) -> bool {
-    r.app.where_now().ends_with(" page")
+    r.app.where_now().ends_with(say!("{} page", "").trim_start())
 }
 
 const TASKS: &[Task] = &[
-    Task { what: "Start a ride", most: (1, 1), from: Home, finger: &["Start"], buttons: (&[], &["Start"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Pause" },
+    Task { what: "Start a ride", most: (1, 1), from: Home, finger: &["Start"], buttons: (&[], &["Start"]), done: |r| r.app.rows(&Page::Menu)[0].label == tr("Pause") },
     Task { what: "Next page", most: (1, 1), from: Road, finger: &["swipe"], buttons: (&[(Right, Press::Click)], &[]), done: |r| road(r) && !page(r, "Map page") },
     Task { what: "Zoom the map", most: (1, 1), from: Road, finger: &["closer"], buttons: (&[(Left, Press::Click)], &[]), done: road },
-    Task { what: "Pause", most: (2, 2), from: Road, finger: &["pull", "Pause"], buttons: (CONTROL, &["Pause"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Resume" },
-    Task { what: "Pause and go on", most: (3, 4), from: Road, finger: &["pull", "Pause", "Resume"], buttons: (CONTROL, &["Pause", "Resume"]), done: |r| r.app.rows(&Page::Menu)[0].label == "Pause" },
-    Task { what: "Mark a lap", most: (2, 3), from: Road, finger: &["pull", "New lap"], buttons: (CONTROL, &["New lap"]), done: |r| r.text(Page::Ride).contains("Laps 2") },
+    Task { what: "Pause", most: (2, 2), from: Road, finger: &["pull", "Pause"], buttons: (CONTROL, &["Pause"]), done: |r| r.app.rows(&Page::Menu)[0].label == tr("Resume") },
+    Task { what: "Pause and go on", most: (3, 4), from: Road, finger: &["pull", "Pause", "Resume"], buttons: (CONTROL, &["Pause", "Resume"]), done: |r| r.app.rows(&Page::Menu)[0].label == tr("Pause") },
+    Task { what: "Mark a lap", most: (2, 3), from: Road, finger: &["pull", "New lap"], buttons: (CONTROL, &["New lap"]), done: |r| r.text(Page::Ride).contains(&format!("{} 2", tr("Laps"))) },
     Task { what: "Finish and save", most: (4, 4), from: Road, finger: &["pull", "Pause", "Finish", "Save ride"], buttons: (CONTROL, &["Pause", "Finish", "Save ride"]), done: |r| r.library.rides().len() == 1 },
     Task { what: "Finish at home", most: (4, 6), from: Road, finger: &["menu", "Pause", "Finish", "Save ride"], buttons: (MENU, &["Pause", "Finish", "Save ride"]), done: |r| r.library.rides().len() == 1 },
     Task { what: "This ride's figures", most: (2, 3), from: Road, finger: &["menu", "This ride"], buttons: (MENU, &["This ride"]), done: |r| page(r, "Ride") },
     Task { what: "Go to a recent place", most: (3, 8), from: Road, finger: &["menu", "Where to?", "Café"], buttons: (MENU, &["Where to?", "Café"]), done: |r| page(r, "Plan") },
     Task { what: "Go to a saved place", most: (3, 5), from: Kept, finger: &["menu", "Where to?", "Home"], buttons: (MENU, &["Where to?", "Home"]), done: |r| page(r, "Plan") },
     Task { what: "Water nearby", most: (4, 7), from: Road, finger: &["menu", "Where to?", "Nearby", "Water"], buttons: (MENU, &["Where to?", "Nearby", "Water"]), done: |r| page(r, "Found") },
-    Task { what: "Follow a saved route", most: (5, 9), from: Road, finger: &["menu", "Where to?", "Routes", "Tour", "Start route"], buttons: (MENU, &["Where to?", "Routes", "Tour", "Start route"]), done: |r| road(r) && r.app.rows(&Page::Menu)[2].label == "Navigation" },
+    Task { what: "Follow a saved route", most: (5, 9), from: Road, finger: &["menu", "Where to?", "Routes", "Tour", "Start route"], buttons: (MENU, &["Where to?", "Routes", "Tour", "Start route"]), done: |r| road(r) && r.app.rows(&Page::Menu)[2].label == tr("Navigation") },
     Task { what: "Back to the start", most: (3, 5), from: Road, finger: &["menu", "Where to?", "Back to start"], buttons: (MENU, &["This ride", "Back to start"]), done: road },
     Task { what: "Move the map", most: (1, 3), from: Road, finger: &["drag"], buttons: (FULL, &["Browse map"]), done: |r| road(r) || page(r, "Browse") },
     Task { what: "Dark colours", most: (2, 4), from: Road, finger: &["pull", "Dark"], buttons: (CONTROL, &["Dark"]), done: |r| r.app.settings.on(Setting::Night) },
@@ -72,6 +72,12 @@ impl Rider {
         self.app.on_touch(&[], self.now);
         self.step();
     }
+    fn in_control(&self, name: &str) -> Option<(i32, i32)> {
+        names(name).find_map(|n| self.app.place_in_control(n))
+    }
+    fn is_marked(&self, name: &str) -> bool {
+        self.app.marked().is_some_and(|m| names(name).any(|n| n == m))
+    }
     /// How often the finger touched the glass.
     fn with_a_finger(&mut self, steps: &[&str]) -> usize {
         let mut n = 0;
@@ -85,7 +91,7 @@ impl Rider {
                 "closer" => self.tap((218, 254)),
                 "layers" => self.tap((22, 298)),
                 name => {
-                    if let Some(p) = self.app.place_in_control(name) {
+                    if let Some(p) = self.in_control(name) {
                         self.tap(p);
                         continue;
                     }
@@ -93,15 +99,15 @@ impl Rider {
                     if self.app.where_now() == "control centre" {
                         self.drag((120, 250), (120, 150));
                         n += 1;
-                        self.tap(self.app.place_in_control(name).unwrap());
+                        self.tap(self.in_control(name).unwrap());
                         continue;
                     }
-                    while self.app.place_of(name).is_none() {
+                    while self.place_of(name).is_none() {
                         assert!(self.app.scroll_limit() > 0.0 && n < 30, "{name} missing on {}", self.app.where_now());
                         self.drag((100, 270), (100, 90));
                         n += 1;
                     }
-                    self.tap(self.app.place_of(name).unwrap());
+                    self.tap(self.place_of(name).unwrap());
                 }
             }
         }
@@ -115,14 +121,14 @@ impl Rider {
             // Down with the left button or up with the right one, whichever is nearer.
             let blank = usize::from(self.app.marked().is_none());
             let mut seen = vec![];
-            while self.app.marked().as_deref() != Some(*name) {
+            while !self.is_marked(name) {
                 self.press(Left, Press::Click);
                 seen.push(self.app.marked());
                 assert!(seen.len() < 60, "{name} not reached on {}, marked is {:?}", self.app.where_now(), self.app.marked());
             }
             let down = seen.len();
             let mut up = 0;
-            while up == 0 || self.app.marked().as_deref() != Some(*name) {
+            while up == 0 || !self.is_marked(name) {
                 self.press(Left, Press::Click);
                 up += 1;
                 assert!(up < 60, "{name} only once on {}", self.app.where_now());

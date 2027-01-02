@@ -582,6 +582,8 @@ impl Monkey {
                     let late = if self.dice.roll(3) == 0 { self.dice.roll(4000) } else { 100 };
                     self.app.on_net(NetEvent::Letters(velo_core::letters::Drawn(d)), self.now.wrapping_add(late));
                 }
+                // The file for them is a large one: boxes will do.
+                Request::Hanzi if self.letters.is_some() => self.app.on_net(NetEvent::Hanzi(velo_core::hanzi::Hanzi::boxes()), self.now),
                 r if Desk::takes(&r) => self.answer(r),
                 Request::Save(mut c) => {
                     // This test keeps the simulated secrets in memory and exercises the flash format separately.
@@ -606,7 +608,7 @@ impl Monkey {
                     assert!(self.whole.is_none() && self.download.is_none(), "one after the other");
                     self.whole = Some(velo_core::net::Whole { id, name: "Bretagne".into(), ..Default::default() });
                 }
-                Request::GetLetters => {
+                Request::GetLetters(_) => {
                     let r = if self.dice.roll(3) == 0 { Err("The connection broke".into()) } else { Ok("Letters and emoji are here".into()) };
                     self.app.on_net(NetEvent::Progress { done: 9_000, total: 27_000, bytes: 9_000_000 }, self.now);
                     self.app.on_net(NetEvent::Finished(r), self.now);
@@ -763,6 +765,8 @@ pub fn run(map: &str, folder: PathBuf, samples: Option<&str>, seed: u64, steps: 
     m.iphone.shy = seed % 9 == 1;
     // Two of five ride with the battery saver, and find the screen dark at any moment.
     m.app.set(velo_core::dev::Setting::Saver, seed % 5 < 2);
+    // Each rider has a language. Chinese is only spoken where its characters are; the others are asked to download them.
+    m.app.set_opt(velo_core::setup::Opt::Language, ((seed + seed / 5) % velo_core::lang::LANGUAGES.len() as u64) as u8);
     m.desk.room = crate::memory::room;
     let mut px = vec![0u16; SCREEN_W * SCREEN_H];
     let mut worst = (0, String::new());

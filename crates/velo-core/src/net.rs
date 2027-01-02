@@ -138,9 +138,11 @@ pub enum Request {
     PhoneKey(crate::music::Key),
     /// Draw these letters, which the program does not have. Answers with `NetEvent::Letters`.
     Letters(crate::letters::Signs),
-    /// Fetch the files that have them; and delete them.
-    GetLetters,
+    /// Fetch the first so many of the files that have them (see `letters::FACES`); and delete them.
+    GetLetters(usize),
     DeleteLetters,
+    /// Get the Chinese characters of the screens. Answers with `NetEvent::Hanzi`.
+    Hanzi,
     /// Ask which release is the newest. Answers with `NetEvent::Release`.
     Release,
     /// Fetch its files, and install them without another question.
@@ -172,6 +174,8 @@ pub enum NetEvent {
     /// `None` if the chip does not work.
     Storage(Option<Storage>),
     Letters(crate::letters::Drawn),
+    /// `None` without the file that they are drawn from.
+    Hanzi(Option<crate::hanzi::Hanzi>),
     Route(String, Result<Box<Route>, String>),
     /// The demo's route, if it is on the chip.
     Demo(Option<Box<Route>>),

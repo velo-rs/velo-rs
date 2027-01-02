@@ -208,14 +208,19 @@ fn every_text_is_in_every_language_and_none_is_left_over() {
     assert!(unused.is_empty(), "in tests/english.txt, but nowhere in the sources: {unused:#?}");
 }
 
+/// The mark that a Chinese one stands for.
+fn latin(c: char) -> char {
+    "。？：，".chars().zip(".?:,".chars()).find(|m| m.0 == c).map_or(c, |m| m.1)
+}
+
 #[test]
 fn a_text_ends_as_the_english_one_does() {
-    let end = |t: &str| t.trim_end_matches(['\u{a0}', '“', '”', '»', '"']).chars().last().filter(|c| ".?…:,".contains(*c));
+    let end = |t: &str| t.trim_end_matches(['\u{a0}', '“', '”', '»', '"']).chars().last().map(latin).filter(|c| ".?…:,".contains(*c));
     let mut bad = vec![];
     for n in 1..LANGUAGES.len() {
         speak(n as u8);
         for (english, other) in all() {
-            let edges = |t: &str| (t.starts_with(' '), t.ends_with(' '), t.starts_with(','));
+            let edges = |t: &str| (t.starts_with(' '), t.ends_with(' '), t.starts_with([',', '，']));
             // A single word may be shortened.
             let long = english.split(' ').count() > 3;
             if long && end(english) != end(other) || edges(english) != edges(other) || other.contains("  ") && !english.contains("  ") {

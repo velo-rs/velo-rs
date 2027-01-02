@@ -22,7 +22,7 @@ mapc region --osm EXTRACT.osm.pbf --poly OUTLINE.poly --out FOLDER [--square X-Y
     https://download.geofabrik.de. A square at the edge holds only what the extract has of it.
 mapc roads --osm EXTRACT.osm.pbf --centre LAT,LON --km WIDTH --out ROADS.json
     Only the roads, for tools/make_demo_route.py.
-mapc font FONT.ttf INDEX small|text|title|big OUT.vfnt
+mapc font FONT.ttf INDEX small|text|title|d13 OUT.vfnt
     Makes one of the built-in fonts.
 mapc icons crates/velo-core/icons crates/velo-core/fonts
     Makes the built-in icons from their drawings.";

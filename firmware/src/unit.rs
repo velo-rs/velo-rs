@@ -207,7 +207,7 @@ impl Unit {
                 Request::Whole { id, update } => self.net.send(Cmd::Whole(id, update)),
                 Request::WholeSize(id) => self.net.send(Cmd::WholeSize(id)),
                 Request::Heights => self.net.send(Cmd::Heights),
-                Request::GetLetters => self.net.send(Cmd::Letters),
+                Request::GetLetters(files) => self.net.send(Cmd::Letters(files)),
                 Request::Release => self.net.send(Cmd::Newest),
                 Request::GetRelease(r) => self.net.send(Cmd::Release(r)),
                 Request::OpenMaps => self.open_maps(),

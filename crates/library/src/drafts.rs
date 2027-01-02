@@ -220,7 +220,30 @@ impl Library {
         Ok(NewLetters { library: self, face, file: Some(file), path, check: Check::default() })
     }
     pub fn delete_letters(&self, faces: &[Face]) -> Result<(), String> {
+        // What was drawn from them goes first: without them it would be of no use.
+        let drawn = self.path(Letters, Hanzi::FILE, Letters.ext())?;
+        if fs::metadata(drawn).is_ok() {
+            self.delete(Letters, Hanzi::FILE)?;
+        }
         faces.iter().filter(|f| self.has_letters(f)).try_for_each(|f| self.delete(Letters, f.file))
+    }
+    /// The Chinese characters of the screens. They are drawn once from the file with the letters, and then have their own.
+    /// Where that cannot be written, they are drawn again the next time.
+    pub fn hanzi(&self, face: &Face) -> Option<Hanzi> {
+        let to = self.path(Letters, Hanzi::FILE, Letters.ext()).ok()?;
+        let mut font = self.letter_file(face)?;
+        let mut d = Vec::new();
+        if let Ok(mut f) = File::open(&to) {
+            let len = f.metadata().map_or(0, |m| m.len().min(Hanzi::MOST)) as usize;
+            velo_core::memory::exactly(&mut d, len).ok()?;
+            d.resize(len, 0);
+            let _ = f.read_exact(&mut d);
+        }
+        Hanzi::from_file(d).or_else(|| {
+            let h = Hanzi::draw(&mut font)?;
+            let _ = self.files.change(&to, || self.replace(&to, |f| f.write_all(h.file())).map_err(io::Error::other));
+            Some(h)
+        })
     }
     /// Starts a new map file. It appears in the list only once it is complete and checked.
     pub fn create(&self, name: &str) -> Result<Draft<'_>, String> {

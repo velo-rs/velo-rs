@@ -104,7 +104,7 @@ pre { margin: 0; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; 
 <main>
   <div id="live">
     <canvas id="picture" width="240" height="320"></canvas>
-    <div class="line"><button data-k="left">Left</button><button data-k="power" id="powerkey">Power</button><button data-k="right">Right</button></div>
+    <div class="line"><button data-k="left">Left</button><button data-k="power">Power</button><button data-k="right">Right</button></div>
     <p class="dim">Tap or click the screen. On the map, drag to move, and pinch or use the mouse wheel to zoom.</p>
     <label class="line" id="demo-control" hidden style="flex-wrap: nowrap; align-items: start"><input type="checkbox" id="demo" disabled style="flex: none; margin-top: 4px"> <span>Demo: a made-up ride up to Alpe d'Huez instead of the GPS</span></label>
   </div>
@@ -182,7 +182,7 @@ let lang = 'en', texts = new Map();
 const T = (t, ...v) => { let i = 0; t = texts.get(t) ?? t; return v.length ? t.replace(/{(\d*)}/g, (_, n) => v[(i = n ? +n : i + 1) - 1]) : t; };
 const sense = (t, what) => texts.get(`${t} (${what})`) ?? T(t);
 const many = (n, one, more, ...v) => n === 1 ? T(one, ...v) : T(more, n, ...v);
-const num = (v, decimals) => (decimals == null ? `${v}` : v.toFixed(decimals)).replace('.', lang === 'en' ? '.' : ',');
+const num = (v, decimals) => (decimals == null ? `${v}` : v.toFixed(decimals)).replace('.', lang === 'en' || lang === 'zh' ? '.' : ',');
 const percent = v => T('{}%', v);
 const date = (seconds, how) => new Date(seconds * 1000).toLocaleDateString(lang === 'en' ? undefined : lang, how);
 async function language() {
@@ -192,7 +192,7 @@ async function language() {
   const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n; n = all.nextNode();) { const t = n.data.trim(); if (texts.has(t)) n.data = n.data.replace(t, () => texts.get(t)); }
   for (const a of ['placeholder', 'aria-label']) document.querySelectorAll(`[${a}]`).forEach(e => e.setAttribute(a, T(e.getAttribute(a))));
-  $('powerkey').textContent = sense('Power', 'button');
+  for (const [k, n] of [['left', 'Left'], ['power', 'Power'], ['right', 'Right']]) document.querySelector(`button[data-k=${k}]`).textContent = sense(n, 'button');
   document.body.hidden = false;
 }
 document.body.hidden = true;
@@ -201,7 +201,9 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const lost = 'No answer from the unit.';
 let quiet = 0, missed = 0;
 // The unit's own answers are short notes without a capital letter or a full stop.
-const sentence = t => t && t[0].toUpperCase() + t.slice(1) + (/[.!?…%]$/.test(t) ? '' : '.');
+const sentence = t => t && t[0].toUpperCase() + t.slice(1) + (/[.!?…%。！？]$/.test(t) ? '' : stop().trim());
+// What ends a sentence before the next one begins, and what stands between two that have their own end.
+const stop = () => lang === 'zh' ? '。' : '. ', gap = () => lang === 'zh' ? '' : ' ';
 const say = (t, keep) => { t = sentence(T(t)); $('said').textContent = t; clearTimeout(quiet); if (!keep) quiet = setTimeout(() => $('said').textContent = missed > 1 ? T(lost) : '', 3500 + t.length * 40); };
 const button = (label, f, may = true, title) => { const b = el('button', T(label)); b.onclick = f; b.disabled = !may; if (title) b.title = T(title); return b; };
 const sure = (question, more) => confirm(`${T(question)}\n\n${more}`);
@@ -369,7 +371,7 @@ const rename = async old => {
 let store = null, bySquare = new Map();
 const filesOf = q => bySquare.get(q) ?? [];
 // A ride is called by its beginning. It is shown as on the unit.
-const when = n => { const t = n.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)(.*)$/); return t && +t[2] >= 1 && +t[2] <= 12 ? `${T('{} {}', +t[3], T('Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[t[2] - 1]))} ${t[1]}, ${+t[4]}:${t[5]}${t[6]}` : n; };
+const when = n => { const t = n.match(/^(\d{4})-(\d\d)-(\d\d) (\d\d)\.(\d\d)(.*)$/); return t && +t[2] >= 1 && +t[2] <= 12 ? T('{} {} {}, {}', +t[3], T('Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[t[2] - 1]), t[1], `${+t[4]}:${t[5]}${t[6]}`) : n; };
 const month = d => date(d, { month: 'short', year: 'numeric' });
 const squares = n => many(n, '1 map square', '{} map squares'), someSquares = (n, all) => all === 1 ? T('{} of 1 map square', n) : T('{} of {} map squares', n, all);
 const noWifi = 'The unit needs Wi-Fi for this.', stays = 'Maps shared with other regions will stay.';
@@ -382,7 +384,7 @@ function saved(s) {
     const bytes = here.flat().reduce((a, m) => a + m.bytes, 0), old = Math.min(...here.flat().map(m => m.date).filter(d => d));
     const about = here.length ? [r.parts[1] ? T('{} of {} regions', ...r.parts) : '', here.length === all ? many(all, '1 map square', 'all {} map squares') : someSquares(here.length, all), size(bytes), Number.isFinite(old) ? T('map date {}', month(old)) : ''].filter(x => x).join(', ') : T('{}, not downloaded', squares(all));
     const get = (what, label) => { const b = button(label, () => start(what, r.id), !!state?.online && !state?.progress, state?.online ? '' : noWifi); b.dataset.net = 1; return b; };
-    const away = r.goes ? button('Delete', () => sure('Delete maps?', `${r.name}, ${size(r.goes)}. ${T(stays)}`) && drop([r.id])) : button('Remove from list', () => post('forget-region', r.id));
+    const away = r.goes ? button('Delete', () => sure('Delete maps?', `${r.name}, ${size(r.goes)}${stop()}${T(stays)}`) && drop([r.id])) : button('Remove from list', () => post('forget-region', r.id));
     if (r.goes) away.className = 'bad';
     const c = card(r.name, about, button('Show', () => { region(r.id); $('load').scrollIntoView({ behavior: 'smooth', block: 'center' }); }), !done ? get('whole', here.length ? 'Resume download' : 'Download') : get('update-whole', 'Update'), away);
     const l = el('label'), t = el('input'); t.type = 'checkbox'; t.className = 'pick'; t.value = r.id; t.checked = chosen.has(r.id); t.ariaLabel = r.name;
@@ -424,7 +426,7 @@ $('saved').onchange = e => {
 $('gone').onclick = async () => {
   const every = $('every').checked, names = picked().filter(t => !t.dataset.of || !ticks().some(o => o.checked && o.value === t.dataset.of)).map(t => t.dataset.name), ids = picked().map(t => t.value);
   if (every) ids.push('');
-  if (!(every ? sure('Delete all maps?', T('Navigation needs maps. Your saved routes and rides will stay.')) : sure('Delete maps?', `${names.join(', ')}. ${T(stays)}`))) return;
+  if (!(every ? sure('Delete all maps?', T('Navigation needs maps. Your saved routes and rides will stay.')) : sure('Delete maps?', `${names.join(', ')}${stop()}${T(stays)}`))) return;
   pick(false); await drop(ids);
 };
 // It takes the unit a while: it is asked now and then what is still there.
@@ -457,20 +459,20 @@ async function readStorage() {
   $('room').textContent = T('{} of {} free. Maps use {}.', size(s.free), size(s.total), size(ours));
   fill('myroutes', s.routes.map(r => card(r.name, r.climb == null ? `${num(r.km)} km` : T('{} km, {} m up', num(r.km), r.climb),
     button('Start route', () => post('ride', r.name)), button('Ride in reverse', () => post('ride', '<' + r.name)), button('Save GPX file', () => save('route', r.name, '.gpx')), button('Rename', () => rename(r.name)),
-    remove('delete-route', r.name, 'Delete route?', `${r.name}. ${T(forGood)}`))), 'No saved routes.');
+    remove('delete-route', r.name, 'Delete route?', `${r.name}${stop()}${T(forGood)}`))), 'No saved routes.');
   const long = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')} h`;
   totals(s.rides, long);
   $('stockrides').hidden = !s.stockRides;
   $('copyrides').textContent = many(s.stockRides, 'Copy 1 stock ride', 'Copy {} stock rides');
   fill('myrides', s.rides.map(r => card(when(r.name), T('{} km in {}, {} m up', num(r.km), long(r.seconds), r.climb),
     button('Details', e => story(e.target.closest('.card'), r.name)), button('Save FIT file', () => save('activity', r.name, '.fit')), button('Save as route', () => post('again', r.name)),
-    remove('delete-ride', r.name, 'Delete ride?', `${when(r.name)}. ${T(forGood)}`))), 'No saved rides.');
+    remove('delete-ride', r.name, 'Delete ride?', `${when(r.name)}${stop()}${T(forGood)}`))), 'No saved rides.');
   $('mapcount').textContent = T('Map files ({})', s.maps.length);
   listMaps();
   saved(s);
   paint();
   $('old').hidden = !s.stockMaps.length;
-  fill('stockmaps', s.stockMaps.map(m => card(m.name, size(m.bytes), remove('delete-stock', m.name, 'Delete map?', `${m.name}. ${T('To get it back, use the app for the stock firmware.')}`))), '');
+  fill('stockmaps', s.stockMaps.map(m => card(m.name, size(m.bytes), remove('delete-stock', m.name, 'Delete map?', `${m.name}${stop()}${T('To get it back, use the app for the stock firmware.')}`))), '');
   fill('stock', s.stock.map(f => card(f.name, `${many(f.files, '1 file', '{} files')}, ${size(f.bytes)}`)), '');
 }
 // The same sums as on the unit. A week begins on Monday.
@@ -745,8 +747,8 @@ function paint() {
   $('all').textContent = T(done ? 'Check for updates' : have ? 'Resume download' : 'Download region');
   $('all').dataset.what = done ? 'update-whole' : 'whole';
   $('allnote').textContent = !state?.online ? T(noWifi) : typeof ask === 'string' ? sentence(T(ask)) : !ask ? T('Asking for the size…')
-    : `${have < all ? T('Download size {}, about {} on the unit.', size(ask), size(ask / 3 * (all - have) / all)) : T('Download size {}.', size(ask))} ${store ? T('{} free.', size(store.free)) : ''}`;
-  $('load').textContent = T('{}: {} downloaded.', shape.name, (parts[1] ? T('{} of {} regions', ...parts) + ', ' : '') + someSquares(n, all)) + (state?.progress ? '' : ' ' + T('Click a square to download only that one.'));
+    : `${have < all ? T('Download size {}, about {} on the unit.', size(ask), size(ask / 3 * (all - have) / all)) : T('Download size {}.', size(ask))}${store ? gap() + T('{} free.', size(store.free)) : ''}`;
+  $('load').textContent = T('{}: {} downloaded.', shape.name, (parts[1] ? T('{} of {} regions', ...parts) + ', ' : '') + someSquares(n, all)) + (state?.progress ? '' : gap() + T('Click a square to download only that one.'));
 }
 $('stop').onclick = () => fetch(base + 'stop', { method: 'POST' });
 // What is on its way, whatever it is.
@@ -764,13 +766,15 @@ function going() {
   const more = (state.waiting?.length || 0) + (state.updates || 0);
   $('goingto').textContent = T(name); $('goingat').textContent = about + (more ? T(', {} more waiting', more) : ''); $('goingbar').style.width = 100 * part + '%';
 }
-let had = false, waiting = false;
+let had = false, waiting = false, letters = false;
 async function progress() {
   if (paused || waiting) return;
   waiting = true;
   try { state = await (await fetch(base + 'state')).json(); } catch { return; } finally { waiting = false; }
   if (state) {
     if (state.language && state.language !== lang) return location.reload();
+    // Chinese was chosen here, and the unit asks for its characters.
+    if (letters !== !!state.wants_letters && (letters = !letters)) say('Download the letters for Chinese on the unit.');
     const developer = !!state.developer, tab = $('tab-developer');
     const startText = developer && tab.hidden;
     tab.hidden = $('demo-control').hidden = !developer;

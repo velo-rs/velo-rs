@@ -182,6 +182,14 @@ pub struct Taste {
     pub lean: Lean,
     /// Prefer paved roads, still allowing unpaved links.
     pub paved: bool,
+    /// How many ways this rider has been shown and has not taken: they do not want to turn round.
+    pub passed_up: u8,
+}
+impl Taste {
+    /// What it costs to set off against the direction of travel. Somebody who has just missed a turn goes back to it.
+    pub(crate) fn turning(self, course: Option<f32>, to: f32) -> f32 {
+        if course.is_some_and(|c| turn(c, to).abs() > 110.0) { 250.0 + 500.0 * self.passed_up.min(6) as f32 } else { 0.0 }
+    }
 }
 
 /// Metres of a way by what it goes on: cycleways, quiet streets, roads, busy roads, and paths, tracks or known unpaved sections.
@@ -1047,7 +1055,7 @@ impl Roads {
             }
         }
         // Riding off against the direction of travel means turning round first.
-        let back = |p: Pt| who.course.map_or(0.0, |c| if turn(c, bearing(who.at, p)).abs() > 110.0 { 250.0 } else { 0.0 });
+        let back = |p: Pt| who.taste.turning(who.course, bearing(who.at, p));
         let [with, against] = [s.a, s.b].map(|n| self.cost(s, n, who.taste) / s.metres);
         let line: Vec<Pt> = self.line(start).collect();
         let (i, _) = split(&line, into, who.at.metres_per_unit());

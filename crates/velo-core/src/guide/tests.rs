@@ -83,7 +83,7 @@ fn a_way_back_is_found_followed_and_forgotten() {
     (0..15).for_each(|i| { now = go(&mut a, 354.0, i as f32 * 12.0, 0.0); });
     let q = asked(&mut a);
     let [(id, Goal::Rejoin { ahead, skip, start: false })] = &q[..] else { panic!("{q:?}") };
-    assert!(*skip == 0.0 && (300..350).contains(&ahead.len()));
+    assert!(*skip == 0.0 && (330..370).contains(&ahead.len()), "{}", ahead.len());
     assert!((ahead[0].0.units_to(at(354.0, 0.0)) * at(0.0, 0.0).metres_per_unit()) < 20.0, "it starts where the route was left");
     assert!(a.finder.search.is_some());
     // An answer to an older question does not count.
@@ -98,6 +98,30 @@ fn a_way_back_is_found_followed_and_forgotten() {
     (0..30).for_each(|i| { go(&mut a, 800.0, 168.0 - i as f32 * 6.0, 180.0); });
     assert!(!a.on_a_way() && a.status().unwrap().state == State::On);
     assert!(asked(&mut a).is_empty());
+}
+
+#[test]
+fn whoever_rides_on_is_not_sent_back_again_and_again() {
+    let mut a = app();
+    let mut t = along(&mut a, &[(0.0, 0.0), (600.0, 0.0)], 0);
+    // They ride along another road, 250 m beside it. Each way back that they are shown leads to where they left it.
+    let mut asks = vec![];
+    for m in 0..500 {
+        let here = (600.0 + (m * 6) as f32 - 250.0f32.min((m * 6) as f32), 250.0f32.min((m * 6) as f32));
+        t += 1000;
+        a.on_fix(fix(here.0, here.1, if m < 42 { 0.0 } else { 90.0 }), t);
+        let q: Vec<_> = core::iter::from_fn(|| a.next_request()).filter_map(|r| if let Request::FindWay(i, who, Goal::Rejoin { ahead, .. }, _) = r { Some((i, who, ahead)) } else { None }).collect();
+        for (i, who, ahead) in q {
+            asks.push((who.taste.passed_up, metres(ahead[0].0, at(here.0, 0.0))));
+            a.on_net(NetEvent::Way(i, Ok(Box::new(Route::new("".into(), vec![at(here.0, here.1), at(600.0, 250.0), at(600.0, 0.0)], vec![], vec![])))), t);
+        }
+    }
+    assert!(asks.len() > 3 && asks.iter().enumerate().all(|(i, q)| q.0 as usize == i), "{asks:?}");
+    assert!(asks.iter().all(|q| q.1 < 130.0), "from the place beside them on: {asks:?}");
+    // Back on the route all of that is forgotten.
+    along(&mut a, &[(3350.0, 240.0), (3350.0, 0.0), (3700.0, 0.0), (3700.0, 120.0)], t + 1000);
+    let last = core::iter::from_fn(|| a.next_request()).filter_map(|r| if let Request::FindWay(_, who, ..) = r { Some(who.taste.passed_up) } else { None }).last();
+    assert_eq!(last, Some(0));
 }
 
 /// A big loop that ends 600 m beside its start; its last kilometres run past the rider's home.

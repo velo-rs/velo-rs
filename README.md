@@ -18,7 +18,7 @@ Custom cycling computer firmware for the GEOID CC700 Pro, written in Rust from s
 - **Listens to your sensors.** Heart rate, power, cadence and speed over ANT+ and Bluetooth, radar and electronic gears over ANT+.
 - **Works with your iPhone.** Answer or decline calls, read messages, and control the [music](docs/MANUAL.md#music).
 - **Keeps your rides.** They are FIT files, written every five seconds. If the unit restarts on the way, the ride goes on. It adds them up, and can show the roads you have ridden on the map.
-- **Speaks your language,** if it is English, German, French or Italian.
+- **Speaks your language,** if it is English, German, French, Italian or Chinese.
 - **Keeps to itself.** No account, no app, and it sends no statistics. It goes online only for maps, letters and updates, and only when you ask for them.
 
 The **[manual](docs/MANUAL.md)** explains everything, from the first ride to the last setting.
@@ -129,7 +129,7 @@ The code of this project is dedicated to the public domain under [CC0 1.0 Univer
 | Signs of apps in messages | [Simple Icons](https://simpleicons.org) 16.41.0 | CC0 1.0. App names and logos are trademarks of their owners. |
 | Libraries in the firmware: Espressif's ESP-IDF with what it brings, Rust packages, and Project Nayuki's [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) | Their authors, each named in `licenses/LIBRARIES.txt` of a [release](docs/DEVELOPING.md#making-a-release) | MIT, Apache 2.0, BSD, Zlib and similar |
 | Ferris the crab | Drawn by Karen Rustad Tölva. The one on the start screen is drawn anew from the unit's own shapes. | CC0 |
-| Chinese, Japanese and Korean letters | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) 2.004. Not included: the unit downloads them if you want them. | SIL Open Font Licence |
+| Chinese, Japanese and Korean letters | [Noto Sans CJK](https://github.com/notofonts/noto-cjk) 2.004. Not included: the unit downloads them if you want them, or if you choose Chinese. | SIL Open Font Licence |
 | Emoji | [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) 2.047. Not included either. | SIL Open Font Licence |
 
 The turn arrows are our own.

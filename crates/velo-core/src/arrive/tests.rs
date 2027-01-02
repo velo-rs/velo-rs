@@ -82,6 +82,23 @@ fn the_last_turn_comes_first() {
 }
 
 #[test]
+fn a_zigzag_before_the_end_has_to_be_ridden() {
+    // The line of the map lies 30 m south of the road, so its last leg is the nearest one to whoever rides the first.
+    let way = [(0.0, 0.0), (1000.0, 0.0), (950.0, 35.0), (1020.0, 35.0)];
+    let road = way.map(|p| (p.0, p.1 + 30.0));
+    let mut a = going(&way, way[3]);
+    let t = along(&mut a, &road[..3], 0);
+    assert!(a.on_a_way() && heard(&mut a).0 == 0);
+    along(&mut a, &road[2..], t);
+    assert!(!a.on_a_way() && heard(&mut a).0 == 1);
+    // Whoever cuts it short and stops there has arrived as well.
+    let mut a = going(&way, way[3]);
+    let t = along(&mut a, &[road[0], (995.0, 30.0)], 0);
+    assert!(a.on_a_way());
+    assert!(stays(&mut a, Some(at(995.0, 30.0)), t).is_some_and(|s| s <= 15));
+}
+
+#[test]
 fn one_fast_second_is_the_receiver_and_two_are_the_rider() {
     let way = [(0.0, 0.0), (1000.0, 0.0)];
     for (fast, want) in [(1, Some(60)), (2, None)] {

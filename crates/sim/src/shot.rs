@@ -15,9 +15,10 @@ pub fn shot(a: &Args, u: &mut Unit) -> Result<(), String> {
     let page = page_named(a, app);
     connections(a, app, now)?;
     fields(a, app)?;
-    // In another language: "--language 1" is German, 2 French, 3 Italian.
+    // In another language: "--language 1" is German, 2 French, 3 Italian, 4 Chinese. That needs the letters in the storage folder.
     if let Some(n) = a.num("--language") {
         app.set_opt(velo_core::setup::Opt::Language, n as u8);
+        letters(a, app, now);
     }
     state(a, app, now);
     open(a, app, page, now);
@@ -161,7 +162,8 @@ fn page_named(a: &Args, app: &App) -> Option<Page> {
         Some("phone") => Some(Page::Phone),
         Some("forgetphone") => Some(Page::ForgetPhone),
         Some("music") => Some(Page::Music),
-        Some("letters") => Some(Page::Letters),
+        Some("letters") => Some(Page::Letters(velo_core::pages::For::Messages)),
+        Some("chinese") => Some(Page::Letters(velo_core::pages::For::Screens)),
         Some("sensor") => Some(Page::Sensor(velo_core::sensors::Pretend::ALL[0].0)),
         // The first of its kind on the storage chip.
         Some("ridefile") => a.get("--storage").and_then(|f| library::Library::new(f, |_| None).rides().first().map(|r| Page::RideFile(r.name.clone()))),
@@ -499,7 +501,7 @@ fn phone(a: &Args, app: &mut App, now: u32) {
 fn letters(a: &Args, app: &mut App, now: u32) {
     if let Some(f) = a.get("--storage") {
         let mut desk = library::desk::Desk::new(Some(std::sync::Arc::new(library::Library::new(f, |_| None))));
-        let asked: Vec<Request> = std::iter::from_fn(|| app.next_request()).filter(|r| matches!(r, Request::Letters(_))).collect();
+        let asked: Vec<Request> = std::iter::from_fn(|| app.next_request()).filter(|r| matches!(r, Request::Letters(_) | Request::Hanzi)).collect();
         for r in asked {
             desk.answer(r, &mut |_| Err("no network".into()), |e| app.on_net(e, now));
         }

@@ -12,11 +12,12 @@ use crate::faces::{Alert, ANSWER, DECLINE, STRIP_LINES, STRIP_ROOM};
 use crate::guide::Hint;
 use crate::icons::Icon;
 use crate::lang::tr;
+use crate::font::is_sign;
 use crate::letters::{signs, Drawn, Mixed, Signs, FACES};
 use crate::music::Music;
 use crate::net::{Request, Wifi};
 use crate::nrf::{Button, Press};
-use crate::pages::{answers, button, go, head, info, main, row, switch, text, Act, Kind, Mark, Page, Row};
+use crate::pages::{answers, button, go, head, info, main, row, switch, text, Act, For, Kind, Mark, Page, Row};
 use crate::raster::{Canvas, P};
 use crate::sensors::{Address, Wanted};
 use crate::sound::Sound;
@@ -529,6 +530,7 @@ impl<'a> App<'a> {
     pub(crate) fn letters_changed(&mut self, now: u32) {
         self.fonts.letters.forget();
         self.ask_for_music_letters(now);
+        self.ask_for_hanzi();
     }
     /// They are drawn. What is on the screen already had to do without them.
     pub(crate) fn on_letters(&mut self, d: Drawn, now: u32) {
@@ -848,7 +850,7 @@ impl<'a> App<'a> {
                 self.paragraph(&mut v, if k.apps.is_empty() { "Other apps appear here with their first notification." } else { "New apps start turned on." });
                 v.push(head("More"));
                 v.push(set("Sound", Setting::PhoneSound, Icon::Sound));
-                v.push(go("More letters", self.letters_text(), Page::Letters).with(Mark::Icon(Icon::Globe)));
+                v.push(go("More letters", self.letters_text(), Page::Letters(For::Messages)).with(Mark::Icon(Icon::Globe)));
                 v.push(button("Forget iPhone", true, Act::Open(Page::ForgetPhone)));
             }
         }
@@ -859,38 +861,47 @@ impl<'a> App<'a> {
         match self.letters_here() {
             _ if self.auxiliary == Some(Auxiliary::Letters) => crate::units::percent(self.coming().unwrap_or(0)),
             [true, true] => "Downloaded".into(),
-            here => crate::pages::size(missing_bytes(here)),
+            here => crate::pages::size(missing_bytes(&here)),
         }
     }
-    /// Chinese, Japanese and Korean letters and emoji: two files that are fetched once.
-    pub(crate) fn letter_rows(&self) -> Vec<Row> {
+    /// Chinese, Japanese and Korean letters and emoji: two files that are fetched once. The screens need only the first.
+    pub(crate) fn letter_rows(&self, what: For) -> Vec<Row> {
         let mut v = Vec::new();
         let here = self.letters_here();
-        self.paragraph(&mut v, "Names, messages and titles in Chinese, Japanese and Korean, and emoji.");
-        for (f, here) in FACES.iter().zip(here) {
+        let here = &here[..what.files()];
+        let screens = what == For::Screens;
+        if screens && here == [true] {
+            self.paragraph(&mut v, "Chinese is almost ready.");
+            return v;
+        }
+        self.paragraph(&mut v, if screens { "Chinese needs more letters. Download them once. Messages use them, too." } else { "Names, messages and titles in Chinese, Japanese and Korean, and emoji." });
+        for (f, here) in FACES.iter().zip(here.iter().copied()).filter(|_| !screens) {
             v.push(text(say!("{}: {}", tr(f.name), if here { tr("Downloaded").into() } else { crate::pages::size(f.bytes as u64) })));
         }
         if self.auxiliary == Some(Auxiliary::Letters) {
             let (done, all, _) = self.progress.unwrap_or_default();
             v.push(row(&crate::units::percent(done * 100 / all.max(1)), "", Kind::Progress(done as f32 / all.max(1) as f32), Act::None));
             v.push(button("Stop download", true, Act::StopDownload));
-        } else if here != [true; 2] {
+        } else if here.contains(&false) {
             self.wifi_row(&mut v);
             let ready = self.storage.is_some() && self.progress.is_none() && self.wifi_ready();
-            v.push(Row { value: crate::pages::size(missing_bytes(here)), ..main("Download", ready, Act::GetLetters) });
+            v.push(Row { value: crate::pages::size(missing_bytes(here)), ..main("Download", ready, Act::GetLetters(what)) });
         }
-        if here != [false; 2] && self.auxiliary != Some(Auxiliary::Letters) {
+        if self.fonts.writes_chinese() {
+            self.paragraph(&mut v, "The screens in Chinese need these letters.");
+        } else if here.contains(&true) && self.auxiliary != Some(Auxiliary::Letters) {
             v.push(button("Delete letters", true, Act::DeleteLetters));
         }
-        self.paragraph(&mut v, "Noto Sans CJK and Noto Color Emoji, SIL Open Font License. They come from jsDelivr.");
+        self.paragraph(&mut v, if screens { "Noto Sans CJK, SIL Open Font License. It comes from jsDelivr." } else { "Noto Sans CJK and Noto Color Emoji, SIL Open Font License. They come from jsDelivr." });
         v
     }
-    pub(crate) fn get_letters(&mut self, now: u32) {
+    pub(crate) fn get_letters(&mut self, what: For, now: u32) {
         if self.progress.is_some() {
             return self.say("Another download is running", now);
         }
-        (self.progress, self.auxiliary, self.dirty) = (Some((0, (missing_bytes(self.letters_here()) / 1000) as usize, 0)), Some(Auxiliary::Letters), true);
-        self.send(Request::GetLetters);
+        (self.progress, self.auxiliary, self.dirty) = (Some((0, (missing_bytes(&self.letters_here()[..what.files()]) / 1000) as usize, 0)), Some(Auxiliary::Letters), true);
+        self.chinese_next |= what == For::Screens;
+        self.send(Request::GetLetters(what.files()));
     }
 
     /// The number, as large as it goes, with the answers right above their buttons.
@@ -912,14 +923,14 @@ impl<'a> App<'a> {
 }
 
 /// How much of the files with letters is not here yet.
-fn missing_bytes(here: [bool; 2]) -> u64 {
-    FACES.iter().zip(here).filter(|f| !f.1).map(|f| f.0.bytes as u64).sum()
+fn missing_bytes(here: &[bool]) -> u64 {
+    FACES.iter().zip(here).filter(|f| !*f.1).map(|f| f.0.bytes as u64).sum()
 }
 fn or(s: String, or: &str) -> String {
     if s.is_empty() { or.into() } else { s }
 }
 fn legible(s: &str, m: Mixed) -> String {
-    let (mut o, mut kept, mut lost) = (String::new(), 0, 0);
+    let (mut o, mut kept, mut lost, mut holes) = (String::new(), 0, 0, false);
     for g in signs(s) {
         if g == " " {
             if !o.is_empty() && !o.ends_with(' ') {
@@ -929,6 +940,7 @@ fn legible(s: &str, m: Mixed) -> String {
             o.push_str(g);
             kept += (g.chars().any(char::is_alphanumeric) || !m.plain(g)) as u32;
         } else {
+            holes |= !m.more.known(g) && g.contains(|c: char| is_sign(c) && c.is_alphabetic());
             // Of several signs in one, perhaps some alone: a figure with a frame around it.
             for c in g.chars() {
                 if m.font.has(c) {
@@ -940,8 +952,9 @@ fn legible(s: &str, m: Mixed) -> String {
             }
         }
     }
-    // "OK" beside a smiley is all right, a single number out of a Chinese sentence is not.
-    if lost > kept { String::new() } else { o.trim_end().into() }
+    // "OK" beside a smiley is all right, a single number out of a Chinese sentence is not. The unit has the signs of its own texts
+    // only: a sentence without the others could say the opposite.
+    if lost > kept || holes && o.contains(is_sign) { String::new() } else { o.trim_end().into() }
 }
 
 #[cfg(test)]

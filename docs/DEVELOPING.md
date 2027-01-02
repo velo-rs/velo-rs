@@ -156,7 +156,8 @@ Neither the map nor the receiver is exact, so no single position decides anythin
 
 - **Loops** ([round.rs](../crates/velo-core/src/round.rs)) may be begun anywhere, and are over where you came onto them. They cannot be over before you have ridden on them.
 - **Laps** ([laps.rs](../crates/velo-core/src/laps.rs)): all laps of a circuit are on the same road, and which line is nearest is chance. So the way there decides: each possible lap costs something for every metre that does not fit the metres ridden, and the cheapest one wins. Whoever goes aside comes back to the same lap. If somebody rides fewer laps than the route has, the unit can only guess until they leave the circuit.
-- **Arrival** ([arrive.rs](../crates/velo-core/src/arrive.rs)): near is near enough, because the map may have the end some metres beside the door.
+- **A way back** ([guide.rs](../crates/velo-core/src/guide.rs)) may lead to any place on the next kilometres of the route. They count from the place beside the rider, not from where the route was left, because most riders who leave it come back farther on. The first way may well begin with turning round: after a missed turn, that is right. But each way that the rider does not take makes turning round cost more, so nobody is sent back again and again.
+- **Arrival** ([arrive.rs](../crates/velo-core/src/arrive.rs)): near is near enough, because the map may have the end some metres beside the door. Where the route makes a zigzag just before it, its last piece may be nearer to the rider than the one they are on, and the place on the route leaps ahead. Then they have to ride these metres, or stop there, before they have arrived.
 - **Several places** ([trip.rs](../crates/velo-core/src/trip.rs)): each leg is a way of its own, so one search never has to hold more than one of them. The way onwards is looked for 1.5 km before a stop, and shown where the rider is as near to it as the road goes. A stop is passed more easily than a destination, within 50 m on any road, because the ride goes on anyway and being sent back is worse. Nothing happens as long as they are still on their way to it: then it may be on the other bank of a river.
 - **Without satellites** ([reckon.rs](../crates/velo-core/src/reckon.rs)) the position goes on along the route, at the speed of the wheel sensor or at the last speed, for a limited time. The motion sensor tells riding from standing, because the road shakes a bicycle that rolls.
 
@@ -219,7 +220,7 @@ A new file is written beside the old one, checked, and then takes its name. A [t
 
 ### Memory
 
-The unit has 8 MB, and the program itself runs from it, because that is faster than the flash. About 5 MB are left. A tile of a city centre can need 2 MB while it is converted.
+The unit has 8 MB, and the program itself runs from it, because that is faster than the flash. So every kilobyte of firmware is one less to work with. About 4.6 MB are left, 30 KB less in another language than English, and about 410 KB less in Chinese. A tile of a city centre can need 2 MB while it is converted.
 
 - [memory.rs](../crates/velo-core/src/memory.rs) shares it out. If there is not enough, a search ends with a message, and a download waits. Before a search reads a tile, it estimates from the size of the tile and its number of roads whether there is room for it.
 - [heap.rs](../firmware/src/heap.rs) keeps a reserve for all small requests.
@@ -263,6 +264,7 @@ The limits are checked against 173 public recordings of real rides, 13,097 km in
 | --- | --- | --- |
 | Off the route: 35 m | Two recordings of one road are within 12 m of each other for 95 % of the time, and within 30 m for 99 %. With 50 m, a wrong turn is noticed three seconds later. | 30 to 60 m |
 | Wrong way: 60 m. Arrived: 40 m | | 50 m. 15 to 40 m |
+| A way back that begins with turning round counts 250 m more, and 500 m more again for each way that the rider did not take | On 251 rides in the Alps whose riders left the route and came back, 27 % of all ways now begin with turning round, and not 50 %. The riders rode the first 120 m of 58 % of them, and not of 39 %. | |
 | Climbing: 2 m with the barometer, 10 m with the satellites | With sensor errors added, they find 105 and 101 % of the true climbing. With 6 m, the satellites found 114 %. | 2 and 10 m |
 | A climb: 500 m at 3 % | | 400 to 500 m at 3 % |
 | Sharp bends: 3 m/s² to the side | With a radius of 10 to 15 m, the card says 22 km/h, and half of the riders were faster than 20. | 1.7 to 2.9 m/s² |
@@ -323,7 +325,7 @@ The code is laid out by hand. Do not run `cargo fmt`.
 
 ### Simulating rides
 
-The [rider tests](../crates/sim/tests/riders) follow a task from Home with the same buttons and touches as on the unit. Some of them are whole rides: through an unfamiliar town, down a pass with calls and cars, a long day with a restart, and home to the web page. They draw the screens and check the files in a temporary folder. GPS, sensors, Wi-Fi and phone replies are simulated. To see the inputs in order, run
+The [rider tests](../crates/sim/tests/riders) follow a task from Home with the same buttons and touches as on the unit. Some of them are whole rides: through an unfamiliar town, down a pass with calls and cars, a long day with a restart, and home to the web page. They draw the screens and check the files in a temporary folder. GPS, sensors, Wi-Fi and phone replies are simulated. The same tests then run once more in each of the other languages. With `VELO_LANGUAGE=1`, for example, they run in German only. To see the inputs in order, run
 
 ```sh
 cargo test --locked --profile strict -p sim --test riders -- --nocapture --test-threads 1
@@ -392,7 +394,7 @@ ALL=1 tools/screens.sh STORAGE GEO      # out/screens-all.png: every screen ther
 
 ### Changing a text or adding a language
 
-The English texts stand in the code, where they are used. The other languages are files in [crates/velo-core/lang](../crates/velo-core/lang), with one text on each line: `Free space = Freier Platz`. The build makes tables from them, and stops if a text is missing in one of the languages, is there twice, or has another number of values.
+The English texts stand in the code, where they are used. The other languages are files in [crates/velo-core/lang](../crates/velo-core/lang), with one text on each line: `Free space = Freier Platz`. The build packs them, and the unit unpacks only the language that it speaks. One that was spoken stays in memory until the next start, about 30 KB. The build stops if a text is missing in one of the languages, is there twice, or has another number of values.
 
 - **Rows, titles, buttons and messages** look up what they are given. Anything else needs `tr("Free space")`, or `say!("{} free", size)` if there are values in it. On the web page, it is `T('…')`.
 - **A word with two meanings** gets a hint: `sense("Finish", "place")` looks for `Finish (place)`, and then for `Finish`.
@@ -402,6 +404,8 @@ The English texts stand in the code, where they are used. The other languages ar
 [tests/languages.rs](../crates/velo-core/tests/languages.rs) reads the sources and lists every text that is in no language file, and every line there that nothing uses. What has to stay English, such as names, goes into [tests/english.txt](../crates/velo-core/tests/english.txt). Other tests open every page in every language, and fail if a name or a message is cut off. Many places have little room: 48 pixels for a name in the control centre, 72 above a figure.
 
 For another language, add a file with all the texts, its code at the end of `LANGUAGES` in `lang.rs`, its line in `build.rs`, and its own name at the end of the choices of `Opt::Language` in `setup.rs`. The letters on the unit cover the languages of western and central Europe.
+
+Chinese characters are not in the firmware: it runs from memory, so they would take 370 KB of it from everybody. The unit draws them from the font that messages use, once it is downloaded, in the three sizes of the texts ([hanzi.rs](../crates/velo-core/src/hanzi.rs)). It keeps them in `VELO/LETTERS/Chinese.font`. The build lists which ones `zh.txt` needs, so a new text needs nothing else: after an update the unit sees that the list has changed, and draws them again. Until they are there, it speaks the language it had before, or English after a start. The tests have no font and use boxes of the same width.
 
 ## Making maps and routes
 
@@ -502,7 +506,7 @@ The emulator test signs its updates with a key that is made for it and thrown aw
 
 ### Making a release
 
-1. Set the same version in [Cargo.toml](../Cargo.toml) and [firmware/Cargo.toml](../firmware/Cargo.toml), and add a row for it to the [version history](HISTORY.md).
+1. Set the same version in [Cargo.toml](../Cargo.toml) and [firmware/Cargo.toml](../firmware/Cargo.toml), and add a section for it at the top of the [version history](HISTORY.md). List the changes under **Added**, **Changed**, **Removed**, **Fixed** and **Security**, in this order, and leave out the groups that are empty. Write impersonally, without "you".
 2. Push a tag with that version, such as `v1.2.3`.
 
 If all jobs pass, GitHub signs both builds, and publishes a ZIP file for each and `SHA256SUMS`. Each ZIP file has the three files from [Building the firmware](#building-the-firmware), the signatures `velo-fw.sig` and `velo-page.sig`, the README and the folder `licenses` with `LIBRARIES.txt` and the licences of the fonts and icons. With the signatures, everybody can [send a release to a unit](MANUAL.md#updating-vélo-rs) that has one already.

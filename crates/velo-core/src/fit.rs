@@ -340,7 +340,7 @@ impl Unpacker {
 
 /// It is made on the stack, 11 KB of it, before it gets to its place: by itself, so that nothing else has to carry that.
 #[inline(never)]
-fn room() -> Box<DecompressorOxide> {
+pub(crate) fn room() -> Box<DecompressorOxide> {
     Box::default()
 }
 

@@ -331,15 +331,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "web-page"
-version = "1.1.1"
-dependencies = [
- "library",
- "miniz_oxide",
- "velo-core",
-]
-
-[[package]]
 name = "defmt"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -889,7 +880,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "library"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "velo-core",
 ]
@@ -1470,25 +1461,26 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "velo-core"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
  "ed25519-compact",
  "libm",
  "miniz_oxide",
+ "once_cell",
  "qrcodegen-no-heap",
 ]
 
 [[package]]
 name = "velo-fw"
-version = "1.1.1"
+version = "1.1.2"
 dependencies = [
- "web-page",
  "embuild",
  "esp-idf-svc",
  "esp-idf-sys",
  "libc",
  "library",
  "velo-core",
+ "web-page",
 ]
 
 [[package]]
@@ -1555,6 +1547,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "web-page"
+version = "1.1.2"
+dependencies = [
+ "library",
+ "miniz_oxide",
+ "velo-core",
 ]
 
 [[package]]

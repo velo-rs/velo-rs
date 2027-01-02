@@ -489,7 +489,7 @@ When you leave the route, a red prompt shows the distance and the direction back
 
 <p><img src="images/prompt-off-course.png" width="240" alt="Red: an arrow pointing back, 90 m, Off the route"></p>
 
-If you ride on, the unit looks for a new way after eight seconds: back to your route, or to your place.
+If you ride on, the unit looks for a new way after eight seconds: back to your route, or to your place. If you do not follow it, the next one is more likely to go on ahead than to send you back.
 
 Maps and satellite positions can be some metres off, so the line on the map may run beside the road. As long as you ride along it, up to about 50 metres away, the unit takes it for your road. A wrong road that runs so close beside the right one is noticed only when it leads away from it.
 
@@ -784,12 +784,12 @@ Tap **DND** in the control centre. Calls and messages stay away until you turn i
 
 ### Chinese, Japanese, Korean and emoji
 
-The unit does not contain these letters. You can add them once:
+The unit itself has Latin letters only. For calls, messages and music, you can add the others once:
 
 1. Select **Settings > Phone > More letters**.
 2. Select **Download**. This needs Wi-Fi and 27 MB.
 
-To remove them, select **Delete letters** on the same page.
+To remove them, select **Delete letters** on the same page. This is not possible while the unit is in Chinese, because its screens use them, too.
 
 ### Music
 
@@ -1035,7 +1035,7 @@ Select **Settings > Preferences**. These settings are the same for all profiles.
 | **Theme** | Light or dark colours, or dark from sunset to sunrise. |
 | **Auto-brightness** | Adjusts the screen to the light around you. |
 | **Sound** | Turns the tones on or off. |
-| **Language** | English, German, French or Italian, on the unit and on the web page. The names of places, routes and profiles stay as they are. |
+| **Language** | English, German, French, Italian or Chinese (simplified), on the unit and on the web page. The names of places, routes and profiles stay as they are. |
 | **Units** | Kilometres and metres, or miles and feet. |
 | **Clock** | 24 or 12 hours. |
 | **Time zone** | **Where I am** follows your position and summer time. You can also choose a city. |
@@ -1047,11 +1047,15 @@ Select **Settings > Preferences**. These settings are the same for all profiles.
 ### Changing the language
 
 1. Select **Settings > Preferences > Language**.
-2. Select **English**, **Deutsch**, **Français** or **Italiano**.
+2. Select **English**, **Deutsch**, **Français**, **Italiano** or **Chinese**.
 
-The screens and the web page change at once. Numbers get a decimal comma. Names stay as they are: places, streets, routes, map regions, and what you have named yourself. The pages for developers, the log and the tools on a computer are always in English.
+The screens and the web page change at once. For Chinese, the unit first asks you to download its characters: this needs Wi-Fi and 16 MB, and only once. If you have [more letters](#chinese-japanese-korean-and-emoji) for your messages already, nothing is downloaded. The unit stays in its language until the characters are ready, and then changes by itself. In German, French and Italian, numbers get a decimal comma. Names stay as they are: places, streets, routes, map regions, and what you have named yourself. The pages for developers, the log and the tools on a computer are always in English.
 
-This manual uses the English names. If the unit is in a language that you cannot read, select the gear on the home screen, scroll down to the symbol with the three sliders, and then select the fourth item. It has the symbol with two letters, and each language is listed under its own name.
+If the unit is in Chinese, its screens are in English while it is a USB drive: the characters are on the storage that the computer uses then.
+
+The keyboard of the unit has Latin letters. Use them also for routes, profiles and places that you name on the web page or in a file: the unit shows **?** for every Chinese character that is not on its own screens. [More letters](#chinese-japanese-korean-and-emoji) are only for calls, messages and music.
+
+This manual uses the English names. If the unit is in a language that you cannot read, select the gear on the home screen, scroll down to the symbol with the three sliders, and then select the fourth item. It has the symbol with two letters. The languages are listed under their own names, except Chinese, which is the last one.
 
 ### Saving your setup
 

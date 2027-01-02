@@ -460,7 +460,7 @@ impl App<'_> {
                 self.back(false);
                 self.back(false);
             }
-            Act::GetLetters => self.get_letters(now),
+            Act::GetLetters(what) => self.get_letters(what, now),
             Act::CheckRelease => self.check_release(),
             Act::GetRelease => self.want_release(now),
             Act::DeleteLetters => self.send(Request::DeleteLetters),
@@ -482,11 +482,15 @@ impl App<'_> {
 /// "Dec 2026"
 fn month(date: u32) -> String {
     let (_, m, y) = calendar(date);
-    format!("{} {y}", tr(MONTHS[(m as usize).clamp(1, 12) - 1]))
+    say!("{} {}", month_name(m), y)
 }
 /// "14 Dec 2026"
 fn day(date: u32) -> String {
-    say!("{} {}", calendar(date).0, month(date))
+    let (d, m, y) = calendar(date);
+    say!("{} {} {}", d, month_name(m), y)
+}
+fn month_name(m: u32) -> &'static str {
+    tr(MONTHS[(m as usize).clamp(1, 12) - 1])
 }
 /// "1 map", "12 maps".
 fn count(n: usize, what: &str) -> String {

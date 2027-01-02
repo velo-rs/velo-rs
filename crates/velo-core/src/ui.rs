@@ -232,6 +232,8 @@ pub struct App<'a> {
     /// When `tick` was last called.
     pub(crate) now: u32,
     pub(crate) fonts: Fonts,
+    /// Chinese was chosen, and its characters are still to come.
+    pub(crate) chinese_next: bool,
     pub(crate) mpp: f32,
     pub settings: Settings,
     /// The open pages, the last one on top. Empty shows the map.
@@ -409,6 +411,7 @@ impl<'a> App<'a> {
             zone_from: None,
             now: 0,
             fonts: Fonts::load(),
+            chinese_next: false,
             logo: None,
             leaving: None,
             charge: None,
@@ -807,8 +810,9 @@ impl<'a> App<'a> {
             Err(why) => format!("[{id:?},{why:?}]"),
         });
         format!(
-            "{{\"language\":{:?},\"online\":{},\"developer\":{},\"demo\":{},\"progress\":{progress},\"arriving\":{arriving},\"fetching\":{},\"waiting\":[{}],\"whole\":{whole},\"size\":{asked},\"heights\":{},\"updates\":{},\"battery\":{}}}",
+            "{{\"language\":{:?},\"wants_letters\":{},\"online\":{},\"developer\":{},\"demo\":{},\"progress\":{progress},\"arriving\":{arriving},\"fetching\":{},\"waiting\":[{}],\"whole\":{whole},\"size\":{asked},\"heights\":{},\"updates\":{},\"battery\":{}}}",
             crate::lang::code(),
+            matches!(self.pages.last().map(|o| &o.page), Some(Page::Letters(crate::pages::For::Screens))) && !self.letters_here()[0],
             matches!(self.wifi, Wifi::Online(_)),
             crate::dev::ENABLED,
             self.in_demo(),
@@ -947,6 +951,7 @@ impl<'a> App<'a> {
             NetEvent::Say(t) => self.say(&t, now),
             NetEvent::Release(r) => self.on_release(r),
             NetEvent::Letters(d) => self.on_letters(d, now),
+            NetEvent::Hanzi(h) => self.on_hanzi(h, now),
             NetEvent::Storage(s) => {
                 let letters = self.letters_here();
                 self.storage = s;
@@ -1250,7 +1255,11 @@ impl<'a> App<'a> {
     /// What is said on the page that is open. That the ride is paused, the top of the home screen shows by itself.
     pub(crate) fn message_on_page(&self) -> Option<&str> {
         let home = self.pages.last().is_some_and(|o| matches!(o.page, Page::Menu));
-        self.message.as_ref().map(|(m, _)| &m[..]).filter(|m| !home || *m != crate::record::RIDE_PAUSED)
+        self.message.as_ref().map(|(m, _)| &m[..]).filter(|_| !home || !self.being_said(crate::record::RIDE_PAUSED))
+    }
+    /// Whether this is what is being said. The message itself is in the language of the rider.
+    pub(crate) fn being_said(&self, text: &str) -> bool {
+        self.message.as_ref().is_some_and(|m| m.0 == tr(text))
     }
     /// A line of text over the map for a few seconds.
     pub fn say(&mut self, text: &str, now: u32) {

@@ -45,6 +45,7 @@ use velo_core::pack;
 use velo_core::regions::{self, Outline, Region};
 use velo_core::route::Route as RouteData;
 use velo_core::heights::{self, Sheet};
+use velo_core::hanzi::Hanzi;
 use velo_core::letters::{Check, Face, FontFile, FACES};
 use velo_core::memory::NO_ROOM;
 // KEEP_FREE is for the stock firmware, which records rides here, and for the ride that is going on.

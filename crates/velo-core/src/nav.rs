@@ -39,6 +39,8 @@ const LATELY_M: f32 = 50.0;
 /// Below this speed a GPS heading is noise.
 const MOVING_MPS: f32 = 1.5;
 const ARRIVE_M: f32 = 20.0;
+/// So much farther than the rider rode, the place on the route goes in one step where the line bends beside the road.
+const AHEAD_OF_M: f32 = 40.0;
 /// So far against the direction of the route is no wandering of the GPS, and so far with it is a new beginning.
 const AGAINST_M: f32 = 60.0;
 const WITH_M: f32 = 25.0;
@@ -205,6 +207,9 @@ pub struct Navigator {
     /// Fixes in a row in which the rider went on in about the same direction, and the last of these.
     steady: u8,
     heading: f32,
+    /// The place on the route went farther ahead than the rider, past a turn: so many metres they have to ride until it is
+    /// certain that they are there.
+    leapt: f32,
 }
 
 impl Navigator {
@@ -263,6 +268,7 @@ impl Navigator {
             beside: false,
             steady: 0,
             heading: 0.0,
+            leapt: 0.0,
         };
         n.take(route);
         n
@@ -518,6 +524,11 @@ impl Navigator {
         let along = self.route.dist[m.seg] + (self.route.dist[m.seg + 1] - self.route.dist[m.seg]) * m.t;
         // A fix too far away to trust must not drag the progress along.
         if matches!(self.state, State::Off | State::Joining) || m.metres <= self.width(&m) {
+            self.leapt = match self.state {
+                State::On if along - self.along > moved + AHEAD_OF_M && self.turns_between(self.along, along) => (along - self.along - moved).min(LEAP_M),
+                State::On | State::Finished => (self.leapt - moved).max(0.0),
+                State::Off | State::Joining => 0.0,
+            };
             self.along = along;
             self.seg = m.seg;
         }
@@ -525,7 +536,7 @@ impl Navigator {
         if self.state == State::On {
             self.began.get_or_insert(self.along);
         }
-        if self.state == State::On && total - self.along < ARRIVE_M && self.unsure.is_none() {
+        if self.state == State::On && total - self.along < ARRIVE_M && self.unsure.is_none() && self.leapt == 0.0 {
             self.state = State::Finished;
             self.arrived = self.ridden();
         } else if self.state == State::Finished && total - self.along > 4.0 * ARRIVE_M && m.metres <= ON_M {
@@ -553,6 +564,14 @@ impl Navigator {
         s
     }
 
+    fn turns_between(&self, from: f32, to: f32) -> bool {
+        self.route.cues.iter().any(|c| c.turn != crate::route::Turn::Arrive && (from..to).contains(&self.route.dist[c.point as usize]))
+    }
+    /// The place on the route has come nearer to the end than the rider has ridden. Where it winds and the line is beside the
+    /// road, that may be a piece of it that is still to come.
+    pub(crate) fn leapt(&self) -> bool {
+        self.leapt > 0.0
+    }
     /// Metres ridden along it since the rider came onto it.
     pub(crate) fn taken(&self) -> f32 {
         self.began.map_or(0.0, |b| self.along - b)

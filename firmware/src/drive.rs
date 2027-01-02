@@ -75,6 +75,11 @@ pub fn run(changes: bool, mut screen: Display, mut frame: Frame) {
     let night = config.setup.options.get(velo_core::setup::Opt::Colours) == 1;
     let theme = if night { &velo_core::theme::NIGHT } else { &velo_core::theme::DAY };
     let fonts = velo_core::font::Fonts::load();
+    // The characters for Chinese are on the chip, which belongs to the computer now: then it is English.
+    let language = config.setup.options.get(velo_core::setup::Opt::Language);
+    if !velo_core::lang::needs_hanzi(language) {
+        velo_core::lang::speak(language);
+    }
     let mut cable = Cable::new(changes, now_ms());
     match chip::open() {
         Ok(card) => {

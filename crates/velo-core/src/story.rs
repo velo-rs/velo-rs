@@ -342,7 +342,7 @@ pub fn day_of(name: &str) -> String {
         return name.into();
     }
     let (Some(y), Some(m @ 1..=12), Some(d @ 1..=31), Some(h), Some(min)) = (n(0, 4), n(5, 7), n(8, 10), n(11, 13), n(14, 16)) else { return name.into() };
-    say!("{} {}", d, format!("{} {y}, {h}:{min:02}{}", tr(crate::pages::MONTHS[m as usize - 1]), &name[16..]))
+    say!("{} {} {}, {}", d, tr(crate::pages::MONTHS[m as usize - 1]), y, format!("{h}:{min:02}{}", &name[16..]))
 }
 
 #[cfg(test)]

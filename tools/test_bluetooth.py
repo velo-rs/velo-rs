@@ -1049,6 +1049,10 @@ async def sensors(unit, air):
     journal = (await unit.ask("log")).decode(errors="replace")
     memory = [line for line in journal.splitlines() if "memory:" in line and "stack never used:" in line]
     check("Bluetooth stack headroom is recorded", any(re.search(r", bluetooth [1-9]\d*", line) for line in memory))
+    least = {}
+    for task, left in re.findall(r"(\w+) (\d+)", " ".join(line.split("stack never used:")[1].split(";")[0] for line in memory)):
+        least[task] = min(int(left), least.get(task, 1 << 20))
+    check("every task has 3 KB of its stack left", "page" in least and min(least.values()) >= 3000, least)
     (EMU / "memory.txt").write_text("\n".join(memory) + "\n")
     await unit.picture("4-later")
 
