@@ -180,7 +180,8 @@ fn way(t: &Tags, class: Option<Class>, mut nodes: Vec<i64>) -> Way {
     }
 }
 
-/// Runs `f` over every block of the file on all cores and collects the results.
+/// Runs `f` over every block of the file on all cores and collects the results, in the order of the file: which core is
+/// done first is chance, and the same data has to make the same map.
 fn blocks<T: Send>(path: &Path, f: impl Fn(&PrimitiveBlock) -> T + Sync) -> Result<Vec<T>, String> {
     let n = std::thread::available_parallelism().map_or(4, |n| n.get());
     let (tx, rx) = mpsc::sync_channel(n * 2);
@@ -189,25 +190,25 @@ fn blocks<T: Send>(path: &Path, f: impl Fn(&PrimitiveBlock) -> T + Sync) -> Resu
     std::thread::scope(|s| {
         let workers: Vec<_> = (0..n)
             .map(|_| {
-                s.spawn(|| -> Result<Vec<T>, String> {
+                s.spawn(|| -> Result<Vec<(usize, T)>, String> {
                     let mut out = Vec::new();
                     loop {
-                        let blob: osmpbf::Blob = match rx.lock().unwrap().recv() {
+                        let (i, blob): (usize, osmpbf::Blob) = match rx.lock().unwrap().recv() {
                             Ok(b) => b,
                             Err(_) => return Ok(out),
                         };
                         if let BlobDecode::OsmData(b) = blob.decode().map_err(|e| e.to_string())? {
-                            out.push(f(&b));
+                            out.push((i, f(&b)));
                         }
                     }
                 })
             })
             .collect();
         let mut failed = None;
-        for blob in reader {
+        for (i, blob) in reader.enumerate() {
             match blob {
                 Ok(b) => {
-                    if tx.send(b).is_err() {
+                    if tx.send((i, b)).is_err() {
                         break;
                     }
                 }
@@ -222,7 +223,8 @@ fn blocks<T: Send>(path: &Path, f: impl Fn(&PrimitiveBlock) -> T + Sync) -> Resu
         for w in workers {
             all.extend(w.join().map_err(|_| "a reader thread failed")??);
         }
-        failed.map_or(Ok(all), Err)
+        all.sort_unstable_by_key(|x| x.0);
+        failed.map_or(Ok(all.into_iter().map(|x| x.1).collect()), Err)
     })
 }
 
@@ -460,6 +462,26 @@ mod tests {
         assert_eq!(road(&[("oneway", "-1")]).nodes, [2, 1]);
     }
 
+    #[test]
+    fn the_blocks_stay_in_the_order_of_the_file() {
+        let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/fixtures/liechtenstein-260101.osm.pbf"));
+        let first = |b: &PrimitiveBlock| {
+            let mut first = None;
+            b.for_each_element(|e| {
+                first.get_or_insert(match e {
+                    Element::Node(n) => (0, n.id()),
+                    Element::DenseNode(n) => (0, n.id()),
+                    Element::Way(w) => (1, w.id()),
+                    Element::Relation(r) => (2, r.id()),
+                });
+            });
+            first
+        };
+        for _ in 0..3 {
+            let all = blocks(path, first).unwrap();
+            assert!(all.len() > 20 && all.is_sorted(), "{all:?}");
+        }
+    }
     #[test]
     fn joins_pieces_in_any_order_and_direction() {
         let r = join(&[&[1, 2, 3], &[5, 4, 3], &[5, 6, 1], &[10, 11, 12, 10], &[20, 21]]);
